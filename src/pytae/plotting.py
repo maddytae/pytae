@@ -249,6 +249,15 @@ def _format_scaled_pct(val: float, _pos: Any = None) -> str:
     return f"{val:.1f}%"
 
 
+def _format_abs(val: float, _pos: Any = None) -> str:
+    if not math.isfinite(val):
+        return str(val)
+    a = abs(val)
+    if a == int(a):
+        return str(int(a))
+    return f"{a:.2g}"
+
+
 def _make_formatter(fmt: Any) -> mticker.Formatter:
     """Build a matplotlib Formatter from a shorthand string, callable, or Formatter."""
     if isinstance(fmt, mticker.Formatter):
@@ -258,6 +267,10 @@ def _make_formatter(fmt: Any) -> mticker.Formatter:
     if isinstance(fmt, str):
         if fmt in ("compact", "si"):
             return mticker.FuncFormatter(_format_compact)
+        if fmt in ("abs_compact", "abs_si"):
+            return mticker.FuncFormatter(lambda v, p: _format_compact(abs(v), p))
+        if fmt == "abs":
+            return mticker.FuncFormatter(_format_abs)
         if fmt == "%":
             return mticker.FuncFormatter(_format_scaled_pct)
         if fmt.startswith("$"):
@@ -266,11 +279,98 @@ def _make_formatter(fmt: Any) -> mticker.Formatter:
                 return mticker.FuncFormatter(
                     lambda v, p: f"-${_format_compact(abs(v), p)}" if v < 0 else f"${_format_compact(v, p)}"
                 )
+            if spec in ("abs_compact", "abs_si"):
+                return mticker.FuncFormatter(lambda v, p: f"${_format_compact(abs(v), p)}")
             return mticker.FuncFormatter(
                 lambda v, _p, s=spec: f"-${format(abs(v), s)}" if v < 0 else f"${format(v, s)}"
             )
         return mticker.FuncFormatter(lambda v, _p, s=fmt: format(v, s))
     raise TypeError(f"Plotter: formatter must be str, callable, or matplotlib.ticker.Formatter, got {type(fmt).__name__}")
+
+
+def _format_data_label(val: Any, fmt: Any) -> str:
+    """Format a single numeric value for bar/scatter/line data labels."""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(num):
+        return ""
+    if fmt is True:
+        return f"{num:.1f}"
+    if callable(fmt):
+        return str(fmt(num))
+    if isinstance(fmt, str):
+        if fmt in ("compact", "si"):
+            return _format_compact(num)
+        if fmt in ("abs_compact", "abs_si"):
+            return _format_compact(abs(num))
+        if fmt == "abs":
+            return _format_abs(num)
+        if fmt == "%":
+            return _format_scaled_pct(num)
+        if fmt.startswith("%"):
+            return fmt % num
+        if fmt.endswith("%") and len(fmt) >= 2 and fmt[-2] in "fFgGdDeE":
+            return f"{format(num, fmt[:-1])}%"
+        if fmt.startswith("$"):
+            spec = fmt[1:]
+            if spec in ("compact", "si"):
+                return f"-${_format_compact(abs(num))}" if num < 0 else f"${_format_compact(num)}"
+            if spec in ("abs_compact", "abs_si"):
+                return f"${_format_compact(abs(num))}"
+            return f"-${format(abs(num), spec)}" if num < 0 else f"${format(num, spec)}"
+        return format(num, fmt)
+    return str(num)
+
+
+def _add_data_labels(ax: Any, fmt: Any, kws: dict[str, Any] | None = None) -> None:
+    """Annotate bar containers, scatter collections, or line points on `ax`."""
+    extra = dict(kws or {})
+    if ax.containers:
+        bar_kws = {"fontsize": 8, "padding": 3, **extra}
+        for container in ax.containers:
+            raw_vals = getattr(container, "datavalues", None)
+            if raw_vals is None:
+                raw_vals = [patch.get_height() for patch in container]
+            labels = [_format_data_label(v, fmt) for v in raw_vals]
+            ax.bar_label(container, labels=labels, **bar_kws)
+        return
+
+    if ax.collections:
+        ann_kws = {"textcoords": "offset points", "xytext": (0, 6), "ha": "center", "fontsize": 8, **extra}
+        for coll in ax.collections:
+            if not hasattr(coll, "get_offsets"):
+                continue
+            for pt_xy in coll.get_offsets():
+                if len(pt_xy) < 2:
+                    continue
+                x_pos, y_pos = pt_xy[0], pt_xy[1]
+                try:
+                    y_f = float(y_pos)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(y_f):
+                    continue
+                text = _format_data_label(y_f, fmt)
+                if text:
+                    ax.annotate(text, (x_pos, y_f), **ann_kws)
+        return
+
+    ann_kws = {"textcoords": "offset points", "xytext": (0, 6), "ha": "center", "fontsize": 8, **extra}
+    for line in ax.get_lines():
+        if getattr(line, "_pytae_refline", False):
+            continue
+        for x_pos, y_pos in zip(line.get_xdata(), line.get_ydata()):
+            try:
+                y_f = float(y_pos)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(y_f):
+                continue
+            text = _format_data_label(y_f, fmt)
+            if text:
+                ax.annotate(text, (x_pos, y_f), **ann_kws)
 
 
 def _normalize_col_label(c: object) -> str:
@@ -329,7 +429,7 @@ class Plotter:
     """
     Fluent, chainable Matplotlib wrapper for pytae DataFrames.
 
-    Chain `.data()` -> `.plot()` -> `.configure()` / `.apply()` / `.hline()` / `.vline()` -> `.save()` / `.show()`.
+    Chain `.data()` -> `.plot()` -> `.set()` / `.apply()` / `.hline()` / `.vline()` / `.hspan()` / `.vspan()` -> `.save()` / `.show()`.
     Figure-level layout, legend consolidation, and scoped `rcParams` overrides live in `style={...}`
     and are applied automatically whenever the figure is displayed, saved, or accessed via `.fig`.
     """
@@ -1049,13 +1149,33 @@ class Plotter:
                 plot_data[self.x] = plot_data[self.x].astype("object")
 
         palette = self._current_call_kwargs.get("palette")
-        if palette and "color" not in plot_dict:
-            data_cols = [c for c in plot_data.columns if c != self.x]
+        data_cols = [c for c in plot_data.columns if c != self.x]
+        category_bar_colors: dict[Any, Any] | None = None
+        if (
+            self.kind in ("bar", "barh")
+            and self.by is None
+            and len(data_cols) == 1
+            and self.x is not None
+            and self.x in plot_data.columns
+            and isinstance(plot_dict.get("color"), dict)
+            and data_cols[0] not in plot_dict["color"]
+        ):
+            category_bar_colors = plot_dict.pop("color")
+
+        if palette and "color" not in plot_dict and category_bar_colors is None:
             colors = self._get_palette_colors(data_cols, palette=palette)
             plot_dict["color"] = [colors.get(c) for c in data_cols]
         if "x" in plot_dict:
             plot_dict["x"] = _remap_coord_if_needed(plot_data.columns, plot_dict["x"])
+        n_before = len(ax.patches)
         self.ax = plot_data.plot(ax=ax, **plot_dict)
+        if category_bar_colors is not None:
+            str_map = {str(k): v for k, v in category_bar_colors.items()}
+            new_patches = ax.patches[n_before:]
+            for patch, cat in zip(new_patches, plot_data[self.x]):
+                c = category_bar_colors.get(cat, str_map.get(str(cat)))
+                if c is not None:
+                    patch.set_facecolor(c)
         self._apply_axis_labels(ax)
         self._handle_data_output(plot_data, ax)
 
@@ -1118,7 +1238,7 @@ class Plotter:
         self._handle_data_output(k, ax)
 
     # ------------------------------------------------------------------
-    # Subplot control API: .configure(), .apply(), .hline(), .vline()
+    # Subplot control API: .set(), .apply(), .hline(), .vline(), .hspan(), .vspan()
     # ------------------------------------------------------------------
 
     def _resolve_axes(
@@ -1155,13 +1275,15 @@ class Plotter:
 
         return [(k, ax) for k, ax in matched if k not in exclude_set]
 
-    def configure(
+    def set(
         self,
         on: str | list[str] | tuple[str, ...] = "all",
         *,
         exclude: str | list[str] | tuple[str, ...] | None = None,
         xlim: Any = None,
         ylim: Any = None,
+        xmargin: float | None = None,
+        ymargin: float | None = None,
         xlabel: Any = None,
         ylabel: Any = None,
         title: Any = None,
@@ -1170,6 +1292,8 @@ class Plotter:
         yticks: Any = None,
         xticklabels: Any = None,
         yticklabels: Any = None,
+        xtick_every: int | None = None,
+        xtick_fn: Any = None,
         xrot: float | None = None,
         yrot: float | None = None,
         xha: str | None = None,
@@ -1179,8 +1303,23 @@ class Plotter:
         grid: bool | str | None = None,
         xscale: str | None = None,
         yscale: str | None = None,
+        data_labels: Any = None,
+        data_labels_kws: dict[str, Any] | None = None,
     ) -> Plotter:
-        """Declaratively configure properties across matched subplots. Chainable."""
+        """Declaratively configure properties across matched subplots in `self.axd`. Chainable.
+
+        Replaces manual `for ax_key, ax in k.axd.items():` loops by iterating over all
+        subplots/twin axes selected by `on=` and `exclude=`:
+        - `on="all"` (default): every subplot and secondary (`^`) axis (excluding colorbars)
+        - `on="primary"`: only main subplots (keys without `^`)
+        - `on="secondary"` / `"^"`: only secondary twin y-axes (keys with `^`)
+        - `on="A"` or `on=["B", "C"]`: explicit subplot key(s)
+        - `exclude="X"` / `["X", "X^"]`: skip specific subplot(s)
+
+        Per-subplot values (`xlim`, `ylim`, `xlabel`, `ylabel`, `title`, `xticks`, `yticks`,
+        `xticklabels`, `yticklabels`) accept either a scalar applied to all matched subplots
+        or a `dict` keyed by subplot label (e.g. `title={"A": "Panel A", "B": "Panel B"}`).
+        """
         targets = self._resolve_axes(on=on, exclude=exclude)
         xfmt_obj = _make_formatter(xfmt) if xfmt is not None else None
         yfmt_obj = _make_formatter(yfmt) if yfmt is not None else None
@@ -1194,17 +1333,41 @@ class Plotter:
                 return False, None
             return True, val
 
+        if xtick_every is not None and (not isinstance(xtick_every, int) or isinstance(xtick_every, bool) or xtick_every < 1):
+            raise ValueError(f"Plotter.set(): xtick_every must be a positive int, got {xtick_every!r}")
+        if xtick_fn is not None and not callable(xtick_fn):
+            raise TypeError(f"Plotter.set(): xtick_fn must be callable, got {type(xtick_fn).__name__}")
+
         for ax_key, ax in targets:
             cfg_set = self._configured_axes.setdefault(ax_key, set())
 
+            if xmargin is not None:
+                ax.margins(x=xmargin)
+                ax.autoscale_view(scalex=True, scaley=False)
+            if ymargin is not None:
+                ax.margins(y=ymargin)
+                ax.autoscale_view(scalex=False, scaley=True)
+
             ok, v = _pick(xlim, ax_key)
             if ok:
-                ax.set_xlim(v)
+                if v == "symmetric":
+                    lo, hi = ax.get_xlim()
+                    bound = max(abs(lo), abs(hi))
+                    if bound > 0:
+                        ax.set_xlim(-bound, bound)
+                else:
+                    ax.set_xlim(v[0], v[1])
                 cfg_set.add("xlim")
 
             ok, v = _pick(ylim, ax_key)
             if ok:
-                ax.set_ylim(v)
+                if v == "symmetric":
+                    lo, hi = ax.get_ylim()
+                    bound = max(abs(lo), abs(hi))
+                    if bound > 0:
+                        ax.set_ylim(-bound, bound)
+                else:
+                    ax.set_ylim(v[0], v[1])
                 cfg_set.add("ylim")
 
             ok, v = _pick(xlabel, ax_key)
@@ -1248,6 +1411,24 @@ class Plotter:
                     for lbl in ax.get_xticklabels():
                         lbl.set_ha(xha)
 
+            if xtick_fn is not None or xtick_every is not None:
+                cur_ticks = ax.get_xticks()
+                cur_labels = [lbl.get_text() for lbl in ax.get_xticklabels()]
+                if xtick_fn is not None:
+                    cur_labels = [str(xtick_fn(s)) for s in cur_labels]
+                if xtick_every is not None:
+                    cur_labels = [s if idx % xtick_every == 0 else "" for idx, s in enumerate(cur_labels)]
+                lbl_kw = {}
+                if xrot is not None:
+                    lbl_kw["rotation"] = xrot
+                if xha is not None:
+                    lbl_kw["ha"] = xha
+                if fontsize is not None:
+                    lbl_kw["fontsize"] = fontsize
+                ax.set_xticks(cur_ticks)
+                ax.set_xticklabels(cur_labels, **lbl_kw)
+                cfg_set.add("xticklabels")
+
             if xrot is not None:
                 cfg_set.add("xrot")
 
@@ -1282,15 +1463,28 @@ class Plotter:
                 elif grid in ("x", "y", "both"):
                     ax.grid(True, axis=grid)
                 else:
-                    raise ValueError(f"Plotter.configure(): grid must be bool or 'x'/'y'/'both', got {grid!r}")
+                    raise ValueError(f"Plotter.set(): grid must be bool or 'x'/'y'/'both', got {grid!r}")
 
             if xscale is not None:
                 ax.set_xscale(xscale)
             if yscale is not None:
                 ax.set_yscale(yscale)
 
+            ok, v = _pick(data_labels, ax_key)
+            if ok and v is not False:
+                _add_data_labels(ax, v, data_labels_kws)
+
         self._layout_dirty = True
         return self
+
+    def configure(self, *args: Any, **kwargs: Any) -> Plotter:
+        """Deprecated alias for `Plotter.set()`."""
+        warnings.warn(
+            "Plotter.configure() is deprecated and will be removed in a future release; use Plotter.set() instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.set(*args, **kwargs)
 
     def apply(
         self,
@@ -1331,7 +1525,8 @@ class Plotter:
     ) -> Plotter:
         """Draw a horizontal reference line across matched axes. Chainable."""
         for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
-            ax.axhline(y=y, **kwargs)
+            line = ax.axhline(y=y, **kwargs)
+            line._pytae_refline = True
         self._layout_dirty = True
         return self
 
@@ -1345,7 +1540,42 @@ class Plotter:
     ) -> Plotter:
         """Draw a vertical reference line across matched axes. Chainable."""
         for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
-            ax.axvline(x=x, **kwargs)
+            line = ax.axvline(x=x, **kwargs)
+            line._pytae_refline = True
+        self._layout_dirty = True
+        return self
+
+    def hspan(
+        self,
+        ymin: float,
+        ymax: float,
+        on: str | list[str] | tuple[str, ...] = "primary",
+        *,
+        exclude: str | list[str] | tuple[str, ...] | None = None,
+        alpha: float = 0.15,
+        color: str = "grey",
+        **kwargs,
+    ) -> Plotter:
+        """Shade a horizontal band `[ymin, ymax]` across matched axes. Chainable."""
+        for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
+            ax.axhspan(ymin, ymax, alpha=alpha, color=color, **kwargs)
+        self._layout_dirty = True
+        return self
+
+    def vspan(
+        self,
+        xmin: Any,
+        xmax: Any,
+        on: str | list[str] | tuple[str, ...] = "primary",
+        *,
+        exclude: str | list[str] | tuple[str, ...] | None = None,
+        alpha: float = 0.15,
+        color: str = "grey",
+        **kwargs,
+    ) -> Plotter:
+        """Shade a vertical band `[xmin, xmax]` across matched axes. Chainable."""
+        for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
+            ax.axvspan(xmin, xmax, alpha=alpha, color=color, **kwargs)
         self._layout_dirty = True
         return self
 

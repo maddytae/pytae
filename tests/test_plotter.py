@@ -295,7 +295,7 @@ def test_plotter_pt_namespace_chaining():
     df = pd.DataFrame({"day": ["Thur", "Fri"], "bill": [10, 20]})
 
     # Fluent .pt namespace throughout the entire pipeline
-    p = df.pt.plot(kind="bar", x="day", y="bill").pt.configure(ylabel="USD")
+    p = df.pt.plot(kind="bar", x="day", y="bill").pt.set(ylabel="USD")
     assert isinstance(p, pt.Plotter)
     _ = p.fig
     assert not p.ax.spines["top"].get_visible()
@@ -1018,10 +1018,10 @@ def test_configure_chaining_selectors_and_formatters():
     (
         p.hline(0, on="primary", color="black", linestyle="--", linewidth=0.5)
         .vline(0, on="A", color="grey")
-        .configure(on="all", xlabel="", xrot=45, xha="right", fontsize=9)
-        .configure(on="primary", exclude="B", ylim=(-1_000_000, 2_000_000), yfmt="compact")
-        .configure(on="secondary", ylim=(0, 20), yfmt="%")
-        .configure(title={"A": "Panel A", "B": "Panel B"})
+        .set(on="all", xlabel="", xrot=45, xha="right", fontsize=9)
+        .set(on="primary", exclude="B", ylim=(-1_000_000, 2_000_000), yfmt="compact")
+        .set(on="secondary", ylim=(0, 20), yfmt="%")
+        .set(title={"A": "Panel A", "B": "Panel B"})
     )
 
     fig = p.fig
@@ -1038,11 +1038,11 @@ def test_configure_chaining_selectors_and_formatters():
     # Formatters work cleanly
     assert p.axd["A"].yaxis.get_major_formatter()(1_500_000, 0) == "1.5M"
     assert p.axd["A^"].yaxis.get_major_formatter()(12.5, 0) == "12.5%"
-    # Explicit xrot=45 from .configure() is NOT overwritten by default bar rot=90
+    # Explicit xrot=45 from .set() is NOT overwritten by default bar rot=90
     assert p.axd["A"].get_xticklabels()[0].get_rotation() == 45
 
-    # Calling .configure() AFTER accessing .fig still works and doesn't duplicate legends
-    p.configure(on="B", ylim=(-2_000_000, 2_000_000))
+    # Calling .set() AFTER accessing .fig still works and doesn't duplicate legends
+    p.set(on="B", ylim=(-2_000_000, 2_000_000))
     _ = p.fig
     assert p.axd["B"].get_ylim() == (-2_000_000.0, 2_000_000.0)
     p.close()
@@ -1106,6 +1106,132 @@ def test_consolidate_legends_figure_idempotent():
     )
     fig1 = p.fig
     assert len(fig1.legends) == 1
-    p.configure(on="A", ylim=(0, 50))
+    p.set(on="A", ylim=(0, 50))
     fig2 = p.fig
     assert len(fig2.legends) == 1
+
+
+def test_configure_data_labels_bar_scatter_line():
+    df_bar = pd.DataFrame({"cat": ["X", "Y"], "val": [12.34, 45.67]})
+    df_scat = pd.DataFrame({"cat": ["X", "Y"], "rate": [3.5, float("nan")]})
+    df_line = pd.DataFrame({"x": [1, 2], "y": [10.0, 20.0]})
+
+    p = (
+        pt.Plotter(mosaic="AB")
+        .data(df_bar)
+        .plot(on="A", kind="bar", x="cat", y="val")
+        .data(df_scat)
+        .plot(on="A^", kind="scatter", x="cat", y="rate", color="black")
+        .data(df_line)
+        .plot(on="B", kind="line", x="x", y="y")
+        .hline(15.0, on="B", color="grey")
+        .set(on="A", data_labels=".1f", data_labels_kws={"fontsize": 8, "padding": 3})
+        .set(on="A^", data_labels=".1f%", data_labels_kws={"xytext": (0, -12), "color": "black"})
+        .set(on="B", data_labels="compact")
+    )
+    _ = p.fig
+
+    bar_texts = [t.get_text() for t in p.axd["A"].texts]
+    assert "12.3" in bar_texts and "45.7" in bar_texts
+
+    # Scatter skips NaN and formats finite value with %
+    scat_texts = [t.get_text() for t in p.axd["A^"].texts]
+    assert scat_texts == ["3.5%"]
+
+    # Line annotates its 2 data points and skips the hline reference line
+    line_texts = [t.get_text() for t in p.axd["B"].texts]
+    assert line_texts == ["10", "20"]
+
+
+def test_configure_margins_partial_and_symmetric_limits():
+    df_pos = pd.DataFrame({"x": [1, 2, 3], "y": [10.0, 20.0, 30.0]})
+    df_mix = pd.DataFrame({"x": [1, 2, 3], "y": [-10.0, 5.0, 40.0]})
+
+    p = (
+        pt.Plotter(mosaic="AB")
+        .data(df_pos)
+        .plot(on="A", kind="line", x="x", y="y")
+        .data(df_mix)
+        .plot(on="B", kind="bar", x="x", y="y")
+        .set(on="A", ymargin=0.2, ylim=(0, None))
+        .set(on="B", ylim="symmetric")
+    )
+    _ = p.fig
+    lo_a, hi_a = p.axd["A"].get_ylim()
+    assert lo_a == 0.0
+    assert hi_a > 30.0
+
+    lo_b, hi_b = p.axd["B"].get_ylim()
+    assert lo_b == pytest.approx(-hi_b)
+    assert hi_b >= 40.0
+
+
+def test_configure_xtick_every_and_xtick_fn():
+    df = pd.DataFrame({"q": [f"2023-Q{i}" for i in range(1, 5)] + [f"2024-Q{i}" for i in range(1, 5)], "v": range(8)})
+    p1 = pt.Plotter(df).plot(kind="bar", x="q", y="v").set(xtick_every=2, xrot=0)
+    _ = p1.fig
+    lbls1 = [t.get_text() for t in p1.axd["A"].get_xticklabels()]
+    assert lbls1 == ["2023-Q1", "", "2023-Q3", "", "2024-Q1", "", "2024-Q3", ""]
+
+    p2 = pt.Plotter(df).plot(kind="bar", x="q", y="v").set(xtick_fn=lambda s: s if "Q4" in s else "")
+    _ = p2.fig
+    lbls2 = [t.get_text() for t in p2.axd["A"].get_xticklabels()]
+    assert lbls2 == ["", "", "", "2023-Q4", "", "", "", "2024-Q4"]
+
+    with pytest.raises(ValueError, match="xtick_every must be a positive int"):
+        pt.Plotter(df).plot(kind="bar", x="q", y="v").set(xtick_every=0)
+
+
+def test_configure_abs_formatters():
+    df = pd.DataFrame({"x": ["a", "b"], "v": [-1_500_000.0, 2_000_000.0]})
+    p = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="abs_compact")
+    _ = p.fig
+    fmt = p.axd["A"].yaxis.get_major_formatter()
+    assert fmt(-1_500_000.0, 0) == "1.5M"
+    assert fmt(2_000_000.0, 0) == "2M"
+
+    p2 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="$abs_compact")
+    _ = p2.fig
+    assert p2.axd["A"].yaxis.get_major_formatter()(-500_000.0, 0) == "$500K"
+
+    p3 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="abs")
+    _ = p3.fig
+    assert p3.axd["A"].yaxis.get_major_formatter()(-42.0, 0) == "42"
+
+
+def test_bar_per_category_color_dict():
+    import matplotlib.colors as mcolors
+
+    df = pd.DataFrame({"point": ["actual", "minimum", "ending"], "val": [12.0, 8.0, 10.5]})
+    cmap = {"actual": "grey", "minimum": "red", "ending": "green"}
+    p = pt.Plotter(df).plot(kind="bar", x="point", y="val", color=cmap)
+    _ = p.fig
+    patches = p.axd["A"].patches
+    assert len(patches) == 3
+    assert mcolors.to_hex(patches[0].get_facecolor()) == mcolors.to_hex("grey")
+    assert mcolors.to_hex(patches[1].get_facecolor()) == mcolors.to_hex("red")
+    assert mcolors.to_hex(patches[2].get_facecolor()) == mcolors.to_hex("green")
+
+
+def test_hspan_and_vspan():
+    df = pd.DataFrame({"x": [1, 2, 3, 4], "y": [10, 20, 30, 40]})
+    p = (
+        pt.Plotter(df, mosaic="AB")
+        .plot(on="A", kind="line", x="x", y="y")
+        .plot(on="B", kind="line", x="x", y="y")
+        .hspan(15, 25, on="primary", color="green", alpha=0.1)
+        .vspan(2, 3, on="A", color="blue", alpha=0.15)
+    )
+    _ = p.fig
+    # Panel A got both hspan and vspan patches; panel B got only hspan
+    assert len(p.axd["A"].patches) == 2
+    assert len(p.axd["B"].patches) == 1
+
+
+def test_configure_deprecated_alias():
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+    p = pt.Plotter(df).plot(kind="line", x="x", y="y")
+    with pytest.warns(DeprecationWarning, match="Plotter.configure\(\) is deprecated"):
+        p.configure(ylabel="Deprecated")
+    _ = p.fig
+    assert p.axd["A"].get_ylabel() == "Deprecated"

@@ -93,11 +93,11 @@ penguins = pt.sample("penguins")
     penguins
     .filter("body_mass_g.is_not_null()")
     .by("species")
-    .agg(avg_mass="body_mass_g:mean")
+    .agg(avg_mass="mean(body_mass_g)")
     .plot(kind="bar", x="species", y="avg_mass", title="Average Penguin Mass (g)", save="mass_by_species.png")
 )
 
-# 2. Multi-panel dashboard layouts with pt.Plotter + style={} + .configure()
+# 2. Multi-panel dashboard layouts with pt.Plotter + style={} + .set()
 plotter = (
     pt.Plotter(
         """
@@ -110,12 +110,12 @@ plotter = (
     .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
     .data(penguins.by("species").count()).plot(on="B", kind="bar", x="species", y="n")
     .data(penguins).plot(on="C", kind="box", x="species", y="body_mass_g")
-    .configure(on="all", fontsize=9)
+    .set(on="all", fontsize=9)
     .save("dashboard.png")
 )
 ```
 
-👉 **Plotting Guides**: [Plotting Notebook](https://github.com/maddytae/pytae/blob/master/docs/notebooks/plotting/plotting.ipynb) | [CLI Plotting Guide](https://github.com/maddytae/pytae/blob/master/docs/guides/cli_plots.md)
+👉 **Plotting Guides**: [Plotting Guide](https://github.com/maddytae/pytae/blob/master/docs/guides/plotting.md) | [Plotting Notebook](https://github.com/maddytae/pytae/blob/master/docs/notebooks/plotting/plotting.ipynb) | [CLI Plotting Guide](https://github.com/maddytae/pytae/blob/master/docs/guides/cli_plots.md)
 
 ---
 
