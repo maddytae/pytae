@@ -187,7 +187,7 @@ pytae data.parquet -corr
 
 # Generate publication-quality Matplotlib figures headlessly
 pytae data.parquet -by species -agg "avg_mass=mean(body_mass_g)" \
-  -plot "kind=bar, x=species, y=avg_mass" -finalize "save=chart.png"
+  -plot "kind=bar, x=species, y=avg_mass, title='Avg Mass'" -o chart.png
 ```
 
 ---
