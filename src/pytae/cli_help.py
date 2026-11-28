@@ -1264,23 +1264,27 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
     "plot": KeywordHelp(
         name="plot",
         flag="-plot SPEC",
-        syntax='pytae <path> -plot "kind=<type>, x=<col>[, y=<col>]"',
-        summary="Generate terminal-rendered or graphical plots (histogram, bar, scatter, line, box, etc.).",
+        syntax='pytae <path> -plot "kind=<type>, x=<col>[, y=<col>, by=<col>, style=<style>]"',
+        summary="Generate publication-grade Matplotlib plots (line, bar, scatter, box, hist, kde, heatmap, etc.).",
         description=(
-            "Creates visual data charts. Supports terminal ASCII/ANSI plots or graphical popups/exports. "
-            "Kinds include: hist, bar, scatter, line, box, kde, heatmap, corr."
+            "Creates visual data charts via pytae Plotter with automatic spine/layout cleanup. "
+            "Kinds include: line, bar, barh, area, scatter, hexbin, pie, box, hist, kde, density, heatmap."
         ),
         options=[
-            "kind=<type> : Chart type (hist, bar, scatter, line, box, kde, heatmap, corr).",
-            "x=<col> : X-axis column name.",
-            "y=<col> : Y-axis column name (optional for 1D distributions).",
-            "color=<col> : Grouping / hue categorical column.",
-            "save=<path> : Save image directly to file (e.g. plot.png).",
+            "kind=<type> : Chart type (line, bar, barh, area, scatter, hexbin, pie, box, hist, kde, heatmap).",
+            "x=<col> : X-axis column name (or value column for hist/kde).",
+            "y=<col> : Y-axis column name (optional for 1D distributions or wide data).",
+            "by=<col> : Grouping / hue categorical column (combine with ncols=<n> to facet).",
+            "title=<str> : Chart or figure title.",
+            "xlabel=<str>, ylabel=<str> : Axis labels.",
+            "style=<bool|str> : True (pytae clean defaults), False (raw matplotlib), or matplotlib stylesheet name.",
+            "save=<path> : Save image directly to file (or use -o plot.png).",
         ],
         examples=[
-            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, color=species"',
-            'pytae sample:penguins -plot "kind=hist, x=body_mass_g"',
-            'pytae sample:tips -plot "kind=bar, x=day, y=total_bill"',
+            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species" -o scatter.png',
+            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" -o facet.png',
+            'pytae sample:penguins -plot "kind=hist, x=body_mass_g, style=seaborn-v0_8-whitegrid" -o hist.png',
+            'pytae sample:tips -by day -agg "avg_bill=mean(total_bill)" -plot "kind=bar, x=day, y=avg_bill, title=\'Avg Bill\'" -o bar.png',
         ],
         see_also=["-hist", "-bar", "-scatter", "-corr"],
     ),
@@ -1632,9 +1636,6 @@ KEYWORD_ALIASES: dict[str, str] = {
     "progress": "output",
     "-progress": "output",
     "--progress": "output",
-    "finalize": "output",
-    "-finalize": "output",
-    "--finalize": "output",
     "sessions": "session",
     "-sessions": "session",
     "--sessions": "session",

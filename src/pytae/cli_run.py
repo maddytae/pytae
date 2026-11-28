@@ -1763,31 +1763,17 @@ def _process_path(
         elif op == "plot":
             plot_spec = _next_op_val("plot", getattr(args, "plot", None))
             plot_kwargs = parse_kv_spec(plot_spec, flag="-plot")
-            finalize_kwargs = parse_kv_spec(getattr(args, "finalize", None), flag="-finalize")
 
             source_df = pipeline.dataframe()
             import matplotlib
 
-            from pytae.plotting import Plotter
-
             if is_image_out or not should_print(idx):
                 matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
 
-            if isinstance(finalize_kwargs.get("style"), str):
-                try:
-                    plt.style.use(finalize_kwargs["style"])
-                except Exception as exc:
-                    return _fail(parser, batch, f"-finalize style: {exc}")
-
-            plotter_keys = {"mosaic", "figsize", "sharex", "sharey", "nrows", "ncols"}
-            init_kwargs = {k: v for k, v in plot_kwargs.items() if k in plotter_keys}
-            chart_kwargs = {k: v for k, v in plot_kwargs.items() if k not in plotter_keys}
+            from pytae.plotting import create_plot
 
             try:
-                p = Plotter(source_df, **init_kwargs)
-                p.plot(**chart_kwargs)
-                p.finalize(**finalize_kwargs)
+                p = create_plot(source_df, **plot_kwargs)
             except Exception as exc:
                 return _fail(parser, batch, str(exc))
 

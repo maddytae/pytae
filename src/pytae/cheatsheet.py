@@ -77,7 +77,7 @@ CHEATSHEET_TEXT = """\
   pytae data.parquet -scatter "bill_length_mm,bill_depth_mm"     # ASCII scatter
   pytae data.parquet -corr                                        # Correlation matrix
   pytae data.parquet -by species -agg "avg=mean(body_mass_g)" \\
-    -plot "kind=bar, x=species, y=avg" -finalize "save=chart.png" # PNG figure
+    -plot "kind=bar, x=species, y=avg" -o chart.png                # PNG figure
 
 6. 📈 AGGREGATION & GROUPING (-by, -agg)
 --------------------------------------------------------------------------------

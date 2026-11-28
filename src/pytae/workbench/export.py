@@ -493,7 +493,7 @@ def _build_notebook_json(cells: list[str]) -> dict[str, Any]:
 # AST dead-assignment & duplicate pruning + CLI post-hoc export from SQLite
 # ---------------------------------------------------------------------------
 
-_SIDE_EFFECT_CALLS = frozenset({"to", "write", "write_parquet", "write_csv", "write_ipc", "print", "finalize", "save"})
+_SIDE_EFFECT_CALLS = frozenset({"to", "write", "write_parquet", "write_csv", "write_ipc", "print", "save", "show"})
 
 
 def _analyze_python_cell(py_code: str) -> tuple[str | None, set[str], bool]:

@@ -526,7 +526,7 @@ sys.modules[__name__].__class__ = _PytaeModule
 
 
 def __getattr__(name: str) -> Any:
-    if name in ("Plotter", "plot", "finalize"):
+    if name in ("Plotter", "plot"):
         try:
             from . import plotting
 

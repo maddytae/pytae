@@ -2296,55 +2296,13 @@ class GroupedDataFrame:
 
 
 def _plot_impl(pdf: Any, *args: Any, **kwargs: Any) -> Any:
-    """Shared Plotter bridge implementation handling faceting and kwargs splitting."""
+    """Shared Plotter bridge implementation delegating to pytae.plotting.create_plot."""
     try:
-        from pytae.plotting import Plotter
+        from pytae.plotting import create_plot
     except ImportError as exc:
         raise ImportError("plot() requires matplotlib. Install with: pip install 'pytae[plot]'") from exc
 
-    import pandas as pd
-
-    if not isinstance(pdf, pd.DataFrame):
-        if hasattr(pdf, "_to_pandas_internal"):
-            pdf = pdf._to_pandas_internal()
-        elif hasattr(pdf, "to") and callable(pdf.to):
-            pdf = pdf.to("pandas")
-        elif hasattr(pdf, "to_pandas"):
-            pdf = pdf.to_pandas()
-        else:
-            pdf = pd.DataFrame(pdf)
-
-    by_col = kwargs.get("by") if kwargs.get("by") is not None else kwargs.get("col")
-    has_facet_trigger = kwargs.get("ncols") is not None or kwargs.get("facet") is True or "col" in kwargs
-    is_plot_call = bool({"kind", "x", "y", "column"}.intersection(kwargs.keys()))
-
-    if by_col is not None and by_col in pdf.columns and has_facet_trigger and is_plot_call:
-        if "mosaic" in kwargs or (len(args) > 0 and args[0] is not None):
-            raise ValueError("Cannot combine 'mosaic' with faceting ('by' with 'ncols'/'facet'/'col').")
-        if "nrows" in kwargs:
-            raise ValueError(
-                "Cannot combine 'nrows' with faceting ('by' with 'ncols'/'facet'/'col'). Use 'ncols' to control grid columns."
-            )
-
-        facet_kwargs = dict(kwargs)
-        facet_kwargs.pop("by", None)
-        facet_kwargs.pop("col", None)
-        facet_kwargs.pop("facet", None)
-        ncols = facet_kwargs.pop("ncols", None)
-        return Plotter.facet(pdf, by=by_col, ncols=ncols, **facet_kwargs)
-
-    save_path = kwargs.pop("save", None)
-    plotter_keys = {"mosaic", "figsize", "aggregate", "sharex", "sharey", "nrows", "ncols"}
-    init_kwargs = {k: v for k, v in kwargs.items() if k in plotter_keys}
-    plot_kwargs = {k: v for k, v in kwargs.items() if k not in plotter_keys}
-
-    plotter = Plotter(*args, **init_kwargs)
-    plotter.data(pdf)
-    if plot_kwargs:
-        plotter.plot(**plot_kwargs)
-    if save_path:
-        plotter.finalize().save(save_path)
-    return plotter
+    return create_plot(pdf, *args, **kwargs)
 
 
 # -----------------------------------------------------------------------------

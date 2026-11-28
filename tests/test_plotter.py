@@ -85,9 +85,10 @@ def test_facet_no_groups_raises():
         Plotter.facet(df[0:0], by="species", x="x", y="y", kind="line")
 
 
-def test_facet_chains_into_finalize():
+def test_facet_auto_layout_on_fig():
     plotter = Plotter.facet(_facet_frame(), by="species", ncols=2, x="x", y="y", kind="line")
-    assert plotter.finalize() is plotter
+    assert plotter.fig is not None
+    assert len(plotter.axd) == 5
 
 
 def test_facet_restores_full_df_not_just_last_group():
@@ -152,27 +153,27 @@ def test_supported_kwargs_kde_alias_matches_density():
 def test_save_writes_figure(tmp_path):
     df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
     out = tmp_path / "out.png"
-    plotter = Plotter().data(df).plot(kind="scatter", x="a", y="b").finalize().save(str(out))
+    plotter = Plotter().data(df).plot(kind="scatter", x="a", y="b").save(str(out))
     assert out.exists()
     assert isinstance(plotter, Plotter)
 
 
-def test_finalize_style_false_skips_spine_and_tick_cleanup():
+def test_style_false_skips_spine_and_tick_cleanup():
     df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
-    plotter = Plotter(mosaic="AB").data(df)
+    plotter = Plotter(mosaic="AB", style=False).data(df)
     plotter.plot(kind="scatter", x="a", y="b", on="A")
-    plotter.finalize(style=False)
+    _ = plotter.fig
     unused_ax = plotter.axd["B"]
     # style=False means the blank second axis keeps matplotlib's own default
     # ticks/spines instead of pytae hiding them.
     assert unused_ax.spines["bottom"].get_visible()
 
 
-def test_finalize_style_true_hides_blank_axis_ticks():
+def test_style_true_hides_blank_axis_ticks():
     df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
     plotter = Plotter(mosaic="AB").data(df)
     plotter.plot(kind="scatter", x="a", y="b", on="A")
-    plotter.finalize()
+    _ = plotter.fig
     unused_ax = plotter.axd["B"]
     assert not unused_ax.has_data()
     assert unused_ax.xaxis.get_tick_params()["length"] == 0
@@ -193,9 +194,10 @@ def test_df_pt_plot_accessor():
     import pytae  # noqa: F401 registers df.pt
 
     df = pd.DataFrame({"x": ["a", "b", "c"], "y": [10, 20, 30]})
-    p = df.pt.plot(kind="bar", x="x", y="y").finalize()
+    p = df.pt.plot(kind="bar", x="x", y="y")
     assert isinstance(p, Plotter)
     assert p.ax is not None
+    assert p.fig is not None
 
 
 def test_box_plot_distribution_not_aggregated():
@@ -240,7 +242,7 @@ def test_heatmap_rendering():
 
 def test_repr_png_returns_bytes():
     df = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
-    p = Plotter(df).plot(kind="scatter", x="a", y="b").finalize()
+    p = Plotter(df).plot(kind="scatter", x="a", y="b")
     png_bytes = p._repr_png_()
     assert isinstance(png_bytes, bytes)
     assert png_bytes.startswith(b"\x89PNG")
@@ -256,9 +258,10 @@ def test_pt_plot_top_level_function():
     import pytae as pt
 
     df = pd.DataFrame({"day": ["Thur", "Fri"], "bill": [10, 20]})
-    p = pt.plot(df, kind="bar", x="day", y="bill").finalize()
+    p = pt.plot(df, kind="bar", x="day", y="bill")
     assert isinstance(p, Plotter)
     assert p.ax is not None
+    assert not p.fig.axes[0].spines["top"].get_visible()
 
 
 def test_plotter_nrows_ncols_without_mosaic():
@@ -267,7 +270,7 @@ def test_plotter_nrows_ncols_without_mosaic():
     assert set(p.axd.keys()) == {"A", "B"}
     p.plot(on="A", kind="scatter", x="x", y="y")
     p.plot(on="B", kind="line", x="x", y="y")
-    p.finalize()
+    _ = p.fig
     assert len(p.axd) == 2
 
 
@@ -279,38 +282,11 @@ def test_scatter_continuous_c_preserves_numeric_ticks():
             "val": [float(i * 1.5) for i in range(50)],
         }
     )
-    p = Plotter(df).plot(kind="scatter", x="x", y="y", c="val", cmap="viridis").finalize()
+    p = Plotter(df).plot(kind="scatter", x="x", y="y", c="val", cmap="viridis")
     # Colorbar axis should have normal small number of ticks, not 50 category ticks
     cb_axes = [ax for ax in p.fig.axes if ax != p.axd["A"]]
     assert len(cb_axes) == 1
     assert len(cb_axes[0].get_yticks()) < 15
-
-
-def test_pt_finalize_function_explicit_and_implicit():
-    import pytae as pt
-
-    df = pd.DataFrame({"day": ["Thur", "Fri"], "bill": [10, 20]})
-
-    # 1. Explicit plotter passed
-    p1 = pt.plot(df, kind="bar", x="day", y="bill")
-    res1 = pt.finalize(p1)
-    assert res1 is p1
-    assert not p1.ax.spines["top"].get_visible()
-
-    # 2. Implicit active plotter (zero args)
-    p2 = pt.plot(df, kind="bar", x="day", y="bill")
-    res2 = pt.finalize()
-    assert res2 is p2
-    assert not p2.ax.spines["top"].get_visible()
-
-    # 3. Type error when invalid object passed
-    with pytest.raises(TypeError, match="Expected a Plotter instance"):
-        pt.finalize("not a plotter")
-
-    # 4. Error when no active plotter exists
-    Plotter._last_active = None
-    with pytest.raises(ValueError, match="No active pytae Plotter"):
-        pt.finalize()
 
 
 def test_plotter_pt_namespace_chaining():
@@ -319,9 +295,11 @@ def test_plotter_pt_namespace_chaining():
     df = pd.DataFrame({"day": ["Thur", "Fri"], "bill": [10, 20]})
 
     # Fluent .pt namespace throughout the entire pipeline
-    p = df.pt.plot(kind="bar", x="day", y="bill").pt.finalize()
+    p = df.pt.plot(kind="bar", x="day", y="bill").pt.configure(ylabel="USD")
     assert isinstance(p, pt.Plotter)
+    _ = p.fig
     assert not p.ax.spines["top"].get_visible()
+    assert p.ax.get_ylabel() == "USD"
 
 
 def test_control_kwargs_secondary_y_and_print_clip(capsys):
@@ -334,8 +312,8 @@ def test_control_kwargs_secondary_y_and_print_clip(capsys):
         pt.Plotter(df, figsize=(8, 4))
         .plot(on="A", kind="bar", x="day", y="bill")
         .plot(kind="line", x="day", y="tip", secondary_y=True, print_data=True, clip_data=True)
-        .finalize()
     )
+    _ = p.fig
     assert "A^" in p.axd
     captured = capsys.readouterr()
     assert "tip" in captured.out
@@ -353,20 +331,20 @@ def test_auto_facet_by_and_ncols():
     )
 
     # 1. Top-level pt.plot with by and ncols auto-facets
-    p1 = pt.plot(df, by="grp", ncols=3, kind="scatter", x="x", y="y", title="Facet Title").finalize()
+    p1 = pt.plot(df, by="grp", ncols=3, kind="scatter", x="x", y="y", title="Facet Title")
     assert set(p1.axd.keys()) == {"g1", "g2", "g3"}
     assert p1.fig._suptitle.get_text() == "Facet Title"
 
     # 2. DataFrame accessor df.pt.plot with by and ncols auto-facets
-    p2 = df.pt.plot(by="grp", ncols=3, kind="scatter", x="x", y="y").pt.finalize()
+    p2 = df.pt.plot(by="grp", ncols=3, kind="scatter", x="x", y="y")
     assert set(p2.axd.keys()) == {"g1", "g2", "g3"}
 
     # 3. Class constructor Plotter(df, by=..., ncols=...) auto-facets
-    p3 = pt.Plotter(df, by="grp", ncols=3, kind="scatter", x="x", y="y").finalize()
+    p3 = pt.Plotter(df, by="grp", ncols=3, kind="scatter", x="x", y="y")
     assert set(p3.axd.keys()) == {"g1", "g2", "g3"}
 
     # 4. col="grp" alias auto-facets
-    p4 = pt.plot(df, col="grp", ncols=3, kind="scatter", x="x", y="y").finalize()
+    p4 = pt.plot(df, col="grp", ncols=3, kind="scatter", x="x", y="y")
     assert set(p4.axd.keys()) == {"g1", "g2", "g3"}
 
     # 5. Non-faceted subplots (no by) still creates standard panels A, B
@@ -382,13 +360,15 @@ def test_plot_line_color_string_and_list():
     df = pd.DataFrame({"day": ["Thur", "Fri", "Sat"], "bill": [10, 20, 30], "tip": [2, 4, 6]})
 
     # String color
-    p = pt.Plotter(df).plot(kind="line", x="day", y="bill", color="crimson").finalize()
+    p = pt.Plotter(df).plot(kind="line", x="day", y="bill", color="crimson")
+    _ = p.fig
     line_color = p.axd["A"].get_lines()[0].get_color()
     assert mcolors.to_hex(line_color) == mcolors.to_hex("crimson")
 
     # List of colors for multiple lines
     df_multi = pd.DataFrame({"day": ["Thur", "Fri"], "A": [1, 2], "B": [3, 4]})
-    p2 = pt.Plotter(df_multi).plot(kind="line", x="day", y=["A", "B"], color=["crimson", "navy"]).finalize()
+    p2 = pt.Plotter(df_multi).plot(kind="line", x="day", y=["A", "B"], color=["crimson", "navy"])
+    _ = p2.fig
     lines = p2.axd["A"].get_lines()
     assert mcolors.to_hex(lines[0].get_color()) == mcolors.to_hex("crimson")
     assert mcolors.to_hex(lines[1].get_color()) == mcolors.to_hex("navy")
@@ -406,19 +386,16 @@ def test_plot_scatter_by_title_labels_kwargs():
         }
     )
 
-    p = (
-        pt.Plotter(df)
-        .plot(
-            kind="scatter",
-            x="bill_len",
-            y="bill_dep",
-            by="species",
-            title="Penguin Bill Dimensions",
-            s=df["size_col"],
-            edgecolors="black",
-        )
-        .finalize()
+    p = pt.Plotter(df).plot(
+        kind="scatter",
+        x="bill_len",
+        y="bill_dep",
+        by="species",
+        title="Penguin Bill Dimensions",
+        s=df["size_col"],
+        edgecolors="black",
     )
+    _ = p.fig
     ax = p.axd["A"]
     assert ax.get_title() == "Penguin Bill Dimensions"
     assert ax.get_xlabel() == "bill_len"
@@ -438,19 +415,16 @@ def test_heatmap_title_vmin_vmax_and_contrast():
             "C": [-1.0, 0.5, 1.0],
         }
     )
-    p = (
-        pt.Plotter(df)
-        .plot(
-            kind="heatmap",
-            annot=True,
-            fmt=".2f",
-            cmap="coolwarm",
-            title="Correlation Heatmap",
-            vmin=-1,
-            vmax=1,
-        )
-        .finalize()
+    p = pt.Plotter(df).plot(
+        kind="heatmap",
+        annot=True,
+        fmt=".2f",
+        cmap="coolwarm",
+        title="Correlation Heatmap",
+        vmin=-1,
+        vmax=1,
     )
+    _ = p.fig
     ax = p.axd["A"]
     assert ax.get_title() == "Correlation Heatmap"
     images = ax.get_images()
@@ -470,7 +444,7 @@ def test_unknown_palette_warning():
 
     df = pd.DataFrame({"day": ["Thur", "Fri"], "bill": [10, 20]})
     with pytest.warns(UserWarning, match="Unknown palette 'non_existent_palette'"):
-        pt.Plotter(df).plot(kind="bar", x="day", y="bill", palette="non_existent_palette").finalize()
+        _ = pt.Plotter(df).plot(kind="bar", x="day", y="bill", palette="non_existent_palette").fig
 
 
 def test_facet_layout_kwargs_conflict_error():
@@ -521,7 +495,8 @@ def test_box_palette_colors():
             "body_mass": [3000, 4500, 3200, 4700],
         }
     )
-    p = pt.Plotter(df).plot(kind="box", x="species", y="body_mass", palette="Set1").finalize()
+    p = pt.Plotter(df).plot(kind="box", x="species", y="body_mass", palette="Set1")
+    _ = p.fig
     ax = p.axd["A"]
     assert len(ax.patches) == 2
     # Verify patches have facecolors assigned from palette
@@ -530,9 +505,10 @@ def test_box_palette_colors():
     assert c0 != c1
 
 
-def test_plotter_finalize_reapplies_rot_and_fontsize():
+def test_plotter_layout_reapplies_rot_and_fontsize():
     df = pd.DataFrame({"day": ["Thursday", "Friday", "Saturday"], "bill": [10, 20, 30]})
-    p = pt.Plotter(df).plot(kind="bar", x="day", y="bill", rot=45, fontsize=8).finalize()
+    p = pt.Plotter(df).plot(kind="bar", x="day", y="bill", rot=45, fontsize=8)
+    _ = p.fig
     ax = p.axd["A"]
     labels = ax.get_xticklabels()
     assert labels[0].get_rotation() == 45
@@ -541,18 +517,21 @@ def test_plotter_finalize_reapplies_rot_and_fontsize():
 
 def test_plotter_manage_legend_respects_legend_false():
     df = pd.DataFrame({"day": ["Thur", "Fri"], "bill": [10, 20], "sex": ["M", "F"]})
-    p = pt.Plotter(df).plot(kind="bar", x="day", y="bill", by="sex", legend=False).finalize()
+    p = pt.Plotter(df).plot(kind="bar", x="day", y="bill", by="sex", legend=False)
+    _ = p.fig
     ax = p.axd["A"]
     assert ax.get_legend() is None
 
 
-def test_plotter_default_kind_finalize_does_not_raise_keyerror():
+def test_plotter_default_kind_layout_does_not_raise_keyerror():
     df = pd.DataFrame({"a": [1, 2, 3], "b": [3, 1, 2]})
-    p = pt.Plotter(df).plot(x="a", y="b").finalize()
+    p = pt.Plotter(df).plot(x="a", y="b")
+    _ = p.fig
     assert p.axd["A"].has_data()
 
     df_facet = pd.DataFrame({"g": ["x", "y"], "x": [1, 2], "y": [3, 4]})
-    pf = pt.Plotter.facet(df_facet, by="g", x="x", y="y").finalize()
+    pf = pt.Plotter.facet(df_facet, by="g", x="x", y="y")
+    _ = pf.fig
     assert len(pf.axd) == 2
 
 
@@ -673,10 +652,11 @@ def test_plotter_hist_and_kde_with_by_on_duplicate_index():
     assert p_kde.axd["A"].has_data()
 
 
-def test_plotter_finalize_fontsize_both_axes_and_rot():
+def test_plotter_layout_fontsize_both_axes_and_rot():
     # Plot Issue 1 (Review 2ec5bbba): fontsize applies to both axes, rot to category axis
     df = pd.DataFrame({"day": ["Thursday", "Friday", "Saturday"], "bill": [10, 20, 30]})
-    p = pt.Plotter(df).plot(kind="bar", x="day", y="bill", rot=45, fontsize=8).finalize()
+    p = pt.Plotter(df).plot(kind="bar", x="day", y="bill", rot=45, fontsize=8)
+    _ = p.fig
     ax = p.axd["A"]
     yticks = ax.yaxis.get_major_ticks()
     if yticks:
@@ -720,10 +700,14 @@ def test_plotter_pie_with_dropna():
     assert len(p2.get_data("A")) == 2
 
 
-def test_plotter_finalize_with_title_and_tight_layout():
+def test_plotter_style_dict_with_title_and_tight_layout():
     df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
-    p = pt.Plotter(df).plot(kind="scatter", x="x", y="y")
-    p.finalize(title="Custom Title", tight_layout=True, xlabel="X Axis", ylabel="Y Axis")
+    p = pt.Plotter(
+        df,
+        style={"title": "Custom Title", "tight_layout": True, "xlabel": "X Axis", "ylabel": "Y Axis"},
+    ).plot(kind="scatter", x="x", y="y")
+    _ = p.fig
+    assert p.axd["A"].get_title() == "Custom Title"
     assert p.axd["A"].get_xlabel() == "X Axis"
     assert p.axd["A"].get_ylabel() == "Y Axis"
 
@@ -765,11 +749,13 @@ def test_plotter_falsy_column_name_zero():
     assert p_bar_int.axd["A"].has_data()
 
 
-def test_plotter_finalize_invalid_style():
+def test_plotter_invalid_style():
     df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
-    p = pt.Plotter(df).plot(kind="line", x="x", y="y")
     with pytest.raises(ValueError, match="stylesheet 'non_existent_style_xyz' not recognized"):
-        p.finalize(style="non_existent_style_xyz")
+        pt.Plotter(df, style="non_existent_style_xyz")
+
+    with pytest.raises(ValueError, match="unknown style key 'bogus_key'"):
+        pt.Plotter(df, style={"bogus_key": 123})
 
 
 def test_plotter_normalized_by_category_collision_with_x():
@@ -842,14 +828,13 @@ def test_plotter_kde_minimum_count_check():
         pt.Plotter(df).plot(kind="kde", column="v", by="g")
 
 
-def test_plotter_finalize_sharex_and_sharey():
-    # Issue 12: finalize(sharex=True, sharey=True) links axes
+def test_plotter_sharex_and_sharey():
     df1 = pd.DataFrame({"x": [1, 2], "y": [10, 20]})
     df2 = pd.DataFrame({"x": [1, 2], "y": [100, 200]})
-    p = pt.Plotter(mosaic="AB")
+    p = pt.Plotter(mosaic="AB", sharey=True)
     p.data(df1).plot(on="A", kind="bar", x="x", y="y")
     p.data(df2).plot(on="B", kind="bar", x="x", y="y")
-    p.finalize(sharey=True)
+    _ = p.fig
     ax_a = p.axd["A"]
     ax_b = p.axd["B"]
     assert ax_a.get_shared_y_axes().joined(ax_a, ax_b)
@@ -905,14 +890,13 @@ def test_plotter_grouped_kde_singleton_raises_value_error():
         pt.Plotter(df).plot(kind="kde", column="v", by="g")
 
 
-def test_plotter_finalize_sharex_and_sharey_three_axes():
-    # Issue 8: finalize(sharex=True, sharey=True) with 3+ axes
+def test_plotter_sharex_and_sharey_three_axes():
     df = pd.DataFrame({"x": [1, 2], "y": [10, 20]})
-    p = pt.Plotter(mosaic="ABC")
+    p = pt.Plotter(mosaic="ABC", sharex=True, sharey=True)
     p.data(df).plot(on="A", kind="line", x="x", y="y")
     p.data(df).plot(on="B", kind="line", x="x", y="y")
     p.data(df).plot(on="C", kind="line", x="x", y="y")
-    p.finalize(sharex=True, sharey=True)
+    _ = p.fig
     ax_a = p.axd["A"]
     ax_b = p.axd["B"]
     ax_c = p.axd["C"]
@@ -997,3 +981,131 @@ def test_plotter_remap_coord_pandas2_and_3():
     mock_cols_pd3.get_loc.side_effect = lambda k: ["x", 0, "g"].index(k)
     assert _remap_coord_if_needed(mock_cols_pd3, 0) == 1
     assert _remap_coord_if_needed(mock_cols_pd3, "x") == "x"
+
+
+
+def test_style_scoped_rcparams_no_global_mutation():
+    import matplotlib.pyplot as plt
+
+    orig_bg = plt.rcParams["axes.facecolor"]
+    orig_grid = plt.rcParams["axes.grid"]
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+
+    p1 = pt.Plotter(df, style="dark_background").plot(kind="line", x="x", y="y")
+    _ = p1.fig
+    assert plt.rcParams["axes.facecolor"] == orig_bg
+
+    p2 = pt.Plotter(df, style={"axes.grid": True, "font.size": 13, "title": "Scoped"}).plot(kind="line", x="x", y="y")
+    _ = p2.fig
+    assert plt.rcParams["axes.grid"] == orig_grid
+    assert p2.axd["A"].get_title() == "Scoped"
+    p1.close()
+    p2.close()
+
+
+def test_configure_chaining_selectors_and_formatters():
+    df_bar = pd.DataFrame({"q": ["Q1", "Q2"], "val": [1_500_000, -500_000]})
+    df_line = pd.DataFrame({"q": ["Q1", "Q2"], "ratio": [12.5, 14.0]})
+
+    p = pt.Plotter(
+        mosaic="AB",
+        style={"consolidate_legends": "panel", "title": "Dashboard", "title_kws": {"fontsize": 14}},
+    )
+    p.data(df_bar).plot(on="A", kind="bar", x="q", y="val")
+    p.data(df_line).plot(on="A^", kind="line", x="q", y="ratio", color="red")
+    p.data(df_bar).plot(on="B", kind="bar", x="q", y="val")
+
+    (
+        p.hline(0, on="primary", color="black", linestyle="--", linewidth=0.5)
+        .vline(0, on="A", color="grey")
+        .configure(on="all", xlabel="", xrot=45, xha="right", fontsize=9)
+        .configure(on="primary", exclude="B", ylim=(-1_000_000, 2_000_000), yfmt="compact")
+        .configure(on="secondary", ylim=(0, 20), yfmt="%")
+        .configure(title={"A": "Panel A", "B": "Panel B"})
+    )
+
+    fig = p.fig
+    assert fig._suptitle.get_text() == "Dashboard"
+    assert p.axd["A"].get_title() == "Panel A"
+    assert p.axd["B"].get_title() == "Panel B"
+    assert p.axd["A"].get_ylim() == (-1_000_000.0, 2_000_000.0)
+    assert p.axd["A^"].get_ylim() == (0.0, 20.0)
+    # Panel-level consolidated legend merges A and A^ onto A and removes A^ legend
+    assert p.axd["A"].get_legend() is not None
+    leg_labels = [t.get_text() for t in p.axd["A"].get_legend().get_texts()]
+    assert "val" in leg_labels and "ratio" in leg_labels
+    assert p.axd["A^"].get_legend() is None
+    # Formatters work cleanly
+    assert p.axd["A"].yaxis.get_major_formatter()(1_500_000, 0) == "1.5M"
+    assert p.axd["A^"].yaxis.get_major_formatter()(12.5, 0) == "12.5%"
+    # Explicit xrot=45 from .configure() is NOT overwritten by default bar rot=90
+    assert p.axd["A"].get_xticklabels()[0].get_rotation() == 45
+
+    # Calling .configure() AFTER accessing .fig still works and doesn't duplicate legends
+    p.configure(on="B", ylim=(-2_000_000, 2_000_000))
+    _ = p.fig
+    assert p.axd["B"].get_ylim() == (-2_000_000.0, 2_000_000.0)
+    p.close()
+
+
+def test_apply_one_and_two_arg_helpers():
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+    p = pt.Plotter(df, mosaic="AB").plot(on="A", kind="line", x="x", y="y").plot(on="B", kind="line", x="x", y="y")
+
+    seen_keys = []
+    p.apply(lambda ax: ax.set_ylabel("val"), on="primary")
+    p.apply(lambda k, ax: seen_keys.append(k), on="primary", exclude="B")
+    _ = p.fig
+    assert p.axd["A"].get_ylabel() == "val"
+    assert p.axd["B"].get_ylabel() == "val"
+    assert seen_keys == ["A"]
+
+
+def test_no_per_panel_kwarg_bleed():
+    df = pd.DataFrame({"x": [1, 2], "a": [10, 20], "b": [1, 2]})
+    p = (
+        pt.Plotter(df, mosaic="AB")
+        .plot(on="A", kind="line", x="x", y="a", title="Only A", secondary_y=True)
+        .plot(on="B", kind="line", x="x", y="b")
+    )
+    _ = p.fig
+    assert "A^" in p.axd
+    assert "B^" not in p.axd
+    assert p.axd["B"].get_title() == ""
+
+
+def test_unsupported_kind_raises_clear_error():
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+    with pytest.raises(ValueError, match="unsupported kind 'corr'"):
+        pt.Plotter(df).plot(kind="corr", x="x", y="y")
+
+
+def test_heatmap_colorbar_toggle_and_flush_spines():
+    df = pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]})
+    p = pt.Plotter(df).plot(kind="heatmap", colorbar=False)
+    assert len(p.fig.axes) == 1
+    # Heatmap spines should NOT be pushed outward
+    assert p.axd["A"].spines["bottom"].get_position() != ("outward", 5)
+
+
+def test_facet_auto_figsize_and_save(tmp_path):
+    df = pd.DataFrame({"g": ["a", "a", "b", "b", "c", "c", "d", "d"], "x": [1, 2] * 4, "y": [3, 4] * 4})
+    out = tmp_path / "facet.png"
+    p = df.pt.plot(by="g", ncols=2, kind="line", x="x", y="y", save=str(out))
+    assert out.exists()
+    w, h = p.fig.get_size_inches()
+    assert w >= 8.0 and h >= 6.0
+
+
+def test_consolidate_legends_figure_idempotent():
+    df = pd.DataFrame({"x": [1, 2], "a": [10, 20], "b": [30, 40]})
+    p = (
+        pt.Plotter(df, mosaic="AB", style={"consolidate_legends": True})
+        .plot(on="A", kind="line", x="x", y="a")
+        .plot(on="B", kind="line", x="x", y="b")
+    )
+    fig1 = p.fig
+    assert len(fig1.legends) == 1
+    p.configure(on="A", ylim=(0, 50))
+    fig2 = p.fig
+    assert len(fig2.legends) == 1
