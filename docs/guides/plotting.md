@@ -197,16 +197,28 @@ Declaratively sets properties across matched axes *(note: `.configure()` is a de
   - `xticks`, `yticks`, `xticklabels`, `yticklabels`, `xrot`, `yrot`, `xha`, `fontsize`, `xlabel`, `ylabel`, `title`, `title_kws`.
   - `xtick_every=N`: show every `N`th x-tick label (blanks out the rest in place).
   - `xtick_fn=callable`: transform existing x-tick labels in place (e.g. `xtick_fn=lambda s: s if "Q4" in s else ""`).
-- **Built-in `xfmt` / `yfmt` formatters**:
-  - `"compact"` / `"si"` → `1.5B`, `450M`, `12K`
-  - `"abs_compact"` / `"abs_si"` → unsigned compact (`-1.5e6` → `"1.5M"`, ideal for mirrored numerator/denominator bar charts)
-  - `"abs"` → unsigned numeric (`-120` → `"120"`)
-  - `"%"` → already-scaled percentage (`12.5` → `"12.5%"`)
-  - `".1%"` / `".0%"` → fractional percentage (`0.125` → `"12.5%"`)
-  - `"$,.0f"`, `"$.2f"`, `"$compact"`, `"$abs_compact"` → currency formatting
-  - Any Python format spec (e.g. `",.0f"`, `".1f"`), callable `(val, pos) -> str`, or `matplotlib.ticker.Formatter`
+- **Unified Pythonic formatting (`xfmt`, `yfmt`, and `data_labels`)**:
+  Every format string below works identically in `xfmt`, `yfmt`, and `data_labels`:
+
+  | Category | Format string | Example input → output |
+  |---|---|---|
+  | **Fixed decimals** | `".0f"`, `".1f"`, `".2f"` | `12.5` → `"12.50"` |
+  | **Thousands separator** | `",.0f"`, `",.2f"` | `1_250_000` → `"1,250,000"` |
+  | **Explicit sign** | `"+.1f"`, `"+,.0f"` | `12.5` → `"+12.5"` |
+  | **Scientific / sig-figs** | `".2e"`, `".3g"` | `1_250_000` → `"1.25e+06"` |
+  | **Currency (`$`, `€`, `£`)** | `"$,.0f"`, `"$.2f"`, `"€,.0f"` | `-1250` → `"-$1,250"` |
+  | **Fractional percent (`0–1`)** | `".0%"`, `".1%"`, `".2%"` | `0.125` → `"12.5%"` |
+  | **Scaled percent (`0–100`)** | `"%"`, `".0f%"`, `".1f%"`, `"+.1f%"` | `12.5` → `"12.5%"` |
+  | **Compact per-value (`K`/`M`/`B`/`T`)** | `"compact"`, `"compact:.0f"`, `"compact:.2f"` | `500_000` → `"500K"`, `1_250_000` → `"1.2M"` / `"1.25M"` |
+  | **Compact uniform per-axis** | `"compact_axis"`, `"$compact_axis:.1f"` | On `0..2M` axis: `500_000` → `"0.5M"`, `2_000_000` → `"2M"` |
+  | **Explicit unit scaling** | `"K"`, `"M"`, `"B"`, `"T"`, `"$M"`, `"$B:.2f"` | `500_000` with `"M"` → `"0.5M"`, `1_250_000_000` with `"$B:.2f"` → `"$1.25B"` |
+  | **Unsigned (mirrored axes)** | `"abs"`, `"abs_compact"`, `"$abs_compact"`, `"$abs_M"`, `"abs_compact_axis"` | `-1_250_000` → `"1.2M"`, `"$1.2M"` |
+  | **Python / Matplotlib template** | `"{x:.1f} bps"`, `"${x:,.0f}M"`, `"{x:+.1f}%"` | `12.5` → `"12.5 bps"` |
+  | **Printf-style** | `"%.1f"`, `"%.1f%%"` | `12.5` → `"12.5%"` |
+  | **Custom callable / Formatter** | `lambda v: f"${v / 1e6:.1f}MM"` or `mticker.Formatter` | `1_250_000` → `"$1.2MM"` (also accounting negatives, custom units, etc.) |
+
 - **Data value labels**:
-  - `data_labels=` (`True` | format `str` | `callable` | per-subplot `dict`) & `data_labels_kws=` (`dict`): automatically annotates bars (`ax.bar_label`), scatter points (`ax.annotate`, skipping `NaN`), and line points (skipping `.hline()`/`.vline()` reference lines).
+  - `data_labels=` (`True` | any format above | per-subplot `dict`) & `data_labels_kws=` (`dict`): automatically annotates bars (`ax.bar_label`), scatter points (`ax.annotate`, skipping `NaN`), and line points (skipping `.hline()`/`.vline()` reference lines).
 - **Grid & scales**: `grid` (`bool` | `"x"` | `"y"` | `"both"`), `xscale`, `yscale`.
 
 ### `.apply(fn, on="all", exclude=None)`

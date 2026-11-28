@@ -1235,3 +1235,41 @@ def test_configure_deprecated_alias():
         p.configure(ylabel="Deprecated")
     _ = p.fig
     assert p.axd["A"].get_ylabel() == "Deprecated"
+
+
+def test_unified_pythonic_formatters_compact_axis_and_units():
+    df = pd.DataFrame({"x": ["a", "b"], "v": [500_000.0, 2_000_000.0]})
+
+    # 1. Per-value compact vs compact precision
+    p1 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="compact:.2f")
+    _ = p1.fig
+    f1 = p1.axd["A"].yaxis.get_major_formatter()
+    assert f1(1_250_000.0, 0) == "1.25M"
+    assert f1(500_000.0, 0) == "500.00K"
+
+    # 2. Axis-uniform compact (500K shown as 0.5M on a 0..2M axis)
+    p2 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="$compact_axis")
+    _ = p2.fig
+    f2 = p2.axd["A"].yaxis.get_major_formatter()
+    assert f2(500_000.0, 0) == "$0.5M"
+    assert f2(2_000_000.0, 0) == "$2M"
+
+    # 3. Explicit unit scaling ("M", "$B:.2f", "$abs_M")
+    p3 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="$M:.2f")
+    _ = p3.fig
+    f3 = p3.axd["A"].yaxis.get_major_formatter()
+    assert f3(500_000.0, 0) == "$0.50M"
+    assert f3(-1_250_000.0, 0) == "-$1.25M"
+
+    # 4. Scaled percent ".1f%", template "{x:.1f} bps", and 1-arg callable all work identically in yfmt
+    p4 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt=".1f%")
+    _ = p4.fig
+    assert p4.axd["A"].yaxis.get_major_formatter()(12.5, 0) == "12.5%"
+
+    p5 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt="{x:+.1f} bps")
+    _ = p5.fig
+    assert p5.axd["A"].yaxis.get_major_formatter()(12.5, 0) == "+12.5 bps"
+
+    p6 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt=lambda v: f"({abs(v):,.0f})" if v < 0 else f"{v:,.0f}")
+    _ = p6.fig
+    assert p6.axd["A"].yaxis.get_major_formatter()(-1250.0, 0) == "(1,250)"
