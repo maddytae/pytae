@@ -571,6 +571,7 @@ class Plotter:
         self._layout_dirty = True
         self._fig_legend: Any = None
         self._configured_axes: dict[str, set[str]] = {}
+        self._configured_xha: dict[str, str] = {}
 
         df = _to_pandas(df)
         if df is not None and not isinstance(df, pd.DataFrame):
@@ -1485,12 +1486,6 @@ class Plotter:
                     lbl_kw["fontsize"] = fontsize
                 ax.set_xticklabels(v, **lbl_kw)
                 cfg_set.add("xticklabels")
-            elif xrot is not None or xha is not None:
-                if xrot is not None:
-                    ax.tick_params(axis="x", labelrotation=xrot)
-                if xha is not None:
-                    for lbl in ax.get_xticklabels():
-                        lbl.set_ha(xha)
 
             if xtick_fn is not None or xtick_every is not None:
                 cur_ticks = ax.get_xticks()
@@ -1511,7 +1506,13 @@ class Plotter:
                 cfg_set.add("xticklabels")
 
             if xrot is not None:
+                # Persist labelrotation in tick_params so spine.set_position(('outward', ...)) never resets it to 0
+                ax.tick_params(axis="x", labelrotation=xrot)
                 cfg_set.add("xrot")
+            if xha is not None:
+                self._configured_xha[ax_key] = xha
+                for lbl in ax.get_xticklabels():
+                    lbl.set_ha(xha)
 
             ok, v = _pick(yticklabels, ax_key)
             if ok:
@@ -1522,10 +1523,9 @@ class Plotter:
                     lbl_kw["fontsize"] = fontsize
                 ax.set_yticklabels(v, **lbl_kw)
                 cfg_set.add("yticklabels")
-            elif yrot is not None:
-                ax.tick_params(axis="y", labelrotation=yrot)
 
             if yrot is not None:
+                ax.tick_params(axis="y", labelrotation=yrot)
                 cfg_set.add("yrot")
 
             if fontsize is not None:
@@ -1759,6 +1759,10 @@ class Plotter:
                     ax.tick_params(axis="both", labelsize=fontsize)
                 if rot is not None and rot_cfg_key not in cfg_set:
                     ax.tick_params(axis=target_axis, labelrotation=rot)
+                if ax_label in self._configured_xha:
+                    ha_val = self._configured_xha[ax_label]
+                    for lbl in ax.get_xticklabels():
+                        lbl.set_ha(ha_val)
 
         consolidate = opts.get("consolidate_legends", False)
         if consolidate is True:

@@ -1273,3 +1273,17 @@ def test_unified_pythonic_formatters_compact_axis_and_units():
     p6 = pt.Plotter(df).plot(kind="bar", x="x", y="v").set(yfmt=lambda v: f"({abs(v):,.0f})" if v < 0 else f"{v:,.0f}")
     _ = p6.fig
     assert p6.axd["A"].yaxis.get_major_formatter()(-1250.0, 0) == "(1,250)"
+
+
+def test_set_xticklabels_xrot_persists_after_outward_spines():
+    df = pd.DataFrame({"q": ["2021 Q3", "2021 Q4", "2022 Q1"], "v": [10, 20, 30], "r": [11.0, 12.0, 13.0]})
+    p = (
+        pt.Plotter(df)
+        .plot(on="A", kind="bar", x="q", y="v")
+        .plot(on="A^", kind="line", x="q", y="r", color="black", linestyle=":")
+        .set(on="all", xticks=[0, 1, 2], xticklabels=["2021 Q3", "2021 Q4", "2022 Q1"], xrot=90, xha="right")
+    )
+    _ = p.fig
+    lbls = p.axd["A"].get_xticklabels()
+    assert [t.get_rotation() for t in lbls] == [90.0, 90.0, 90.0]
+    assert [t.get_ha() for t in lbls] == ["right", "right", "right"]
