@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [3.15.1] - 2026-11-30
+
+### Added
+- **Chainable Subplot Control API (`Plotter.set()`, `.apply()`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()`)**:
+  - Eliminates manual `for ax_key, ax in k.axd.items():` loops with smart selectors (`on="all" | "primary" | "secondary" | "^" | "A" | ["B", "C"]` and `exclude=`).
+  - Supports scalar or per-subplot `dict` overrides (`title`, `xlim`, `ylim`, `xlabel`, `ylabel`, ticks/labels, `data_labels`).
+  - **Auto-headroom & partial/symmetric limits**: `xmargin=`, `ymargin=`, partial bounds like `ylim=(0, None)`, and `ylim="symmetric"` / `xlim="symmetric"`.
+  - **In-place tick thinning & transforms**: `xtick_every=N` and `xtick_fn=callable`.
+  - **Automatic data labels**: `data_labels=` and `data_labels_kws=` annotate bars (`bar_label`), scatter points (skipping `NaN`), and line points (skipping `.hline()`/`.vline()` reference lines).
+  - **Unified Pythonic formatters (`xfmt`, `yfmt`, `data_labels`)**: standard Python specs (`",.0f"`, `".1%"`), scaled percent (`"%"`, `".1f%"`), currency prefixes (`"$,.0f"`, `"$.2f"`), per-value compact (`"compact"`, `"compact:.2f"`, `"$compact"`), axis-uniform compact (`"compact_axis"`, `"$compact_axis"`), explicit unit scaling (`"K"`, `"M"`, `"B"`, `"T"`, `"$M:.2f"`), unsigned mirrored formatters (`"abs"`, `"abs_compact"`, `"$abs_compact"`), `{x:...}` templates, printf-style specs, 1-arg/2-arg callables, and `matplotlib.ticker.Formatter`.
+  - **Per-bar category coloring**: single-series `kind="bar"` / `"barh"` accepts `color={category: color}` dicts.
+  - **Per-panel legend merging**: `consolidate_legends="panel"` merges primary (`A`) and secondary (`A^`) handles into one legend per subplot.
+  - **Memory cleanup**: `Plotter.close()` closes the underlying Matplotlib `Figure`.
+- **Dedicated Plotting Guide (`docs/guides/plotting.md`)**: Comprehensive Python plotting reference covering conventions, entry points, `style={...}`, `.set()`, unified Pythonic formatting table, and worked dashboard examples.
+
+### Changed & Fixed
+- **Unified Figure Config via `Plotter(..., style=...)` & Automatic Layout**:
+  - `style=` accepts `True` (pytae clean defaults), `False` (raw Matplotlib), a stylesheet `str`, or a `dict` combining pytae figure-level options and any valid `matplotlib.rcParams` key—always scoped via `plt.style.context(...)` without mutating global `rcParams`.
+  - Layout, spine cleanup, and legends run automatically and idempotently on `.fig`, `_repr_png_()`, `.save()`, and `.show()`.
+  - `.save()` now defaults to `bbox_inches="tight"`, consolidated figure legends default to centered `(0.5, -0.05)`, multi-panel `xlabel`/`ylabel` use `supxlabel`/`supylabel`, `Plotter.facet()` auto-scales `figsize`, heatmaps support `colorbar=False` with flush spines, grouped scatter renders legends by default and supports `cmap=` fallback, and unknown `kind` values raise a clear `ValueError`.
+  - Prevented per-panel kwargs (`on`, `secondary_y`, `title`, `xlabel`, `ylabel`, `legend`) from bleeding into subsequent chained `.plot()` calls.
+  - Unified `create_plot()` dispatch across `df.pt.plot()`, `pt.plot()`, and CLI `-plot` (fixing CLI auto-faceting and `save=` on faceted calls).
+- **Documentation & Notebooks**: Re-executed `docs/notebooks/plotting/plotting.ipynb` with new Section 7 `.set()` examples, synced `cli_help.py`, `cheatsheet.py`, `docs/guides/cli_plots.md`, `docs/cli_cheatsheet.md`, `docs/pytae.md`, `readme.md`, and regenerated `reference/` files.
+
+### Removed / Deprecated
+- **Removed** `Plotter.finalize()`, `pt.finalize()`, `Plotter._last_active`, and CLI `-finalize` in favor of `Plotter(..., style={...})` and automatic layout.
+- **Deprecated** `Plotter.configure()` (emits `DeprecationWarning` and delegates to `Plotter.set()`).
+
 ## [3.15.0] - 2026-11-24
 
 ### Added

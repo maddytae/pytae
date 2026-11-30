@@ -321,7 +321,6 @@ Top-Level Functions exported by `pytae`:
   - pt.check_dsl_paths(paths) -> tuple[int, list[DSLDiagnostic]] (Static DSL linter for paths)
   - pt.Plotter (lazy loaded when matplotlib is installed)
   - pt.plot(df, *args, **kwargs)
-  - pt.finalize(plotter=None, **kwargs)
 
 DataFrame Accessor (`df.pt`):
   Importing pytae automatically registers the `.pt` accessor on `pd.DataFrame` and `pl.DataFrame`.
@@ -872,16 +871,27 @@ Method-chainable plotting system wrapping `pandas.plot` and `matplotlib`.
 Requires: pip install 'pytae[plot]'
 
 Key Concepts:
-  - Clean Separation of Concerns (Path A — No In-Plot Aggregation):
-    Summarize first with `df.pt.by(...).pt.agg()` or `df.pt.pivot()`.
+  - Clean Separation of Concerns (No In-Plot Aggregation):
+    Summarize first with `df.by(...).agg()` or `df.pivot()`.
+  - Automatic Layout & Scoped Styling (`style={...}`, no `.finalize()` needed):
+    Pass `style=True` (clean spines/legends), `style=False` (raw matplotlib),
+    a stylesheet string (`style="seaborn-v0_8-whitegrid"`), or a dict combining
+    pytae figure options (`title`, `title_kws`, `consolidate_legends` = `False` | `True`/`"figure"` | `"panel"`,
+    `bbox_to_anchor`, `legend_*`, `tight_layout`, `subplots_adjust`, `hide_secondary_y`)
+    and any `matplotlib.rcParams` key (scoped via `plt.style.context`, never mutates global state).
   - Multi-Panel Dashboards (Mosaic Layouts):
     k = pt.Plotter('''
     AB
     CD
-    ''', figsize=(10, 8))
-  - Secondary Y-Axis ('^' or secondary_y=True).
-  - Small Multiples / Auto-Faceting:
-    pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm").finalize()
+    ''', figsize=(10, 8), style={"title": "Dashboard", "consolidate_legends": True})
+  - Secondary Y-Axis ('^' or secondary_y=True) & per-panel legend merging (`consolidate_legends="panel"`).
+  - Chainable Subplot Control Without `for ax` Loops:
+    `.set(on="all"|"primary"|"secondary"|"A"|["B","C"], exclude=..., xlim=, ylim=(0, None)|"symmetric",
+          xmargin=, ymargin=, xfmt=, yfmt="compact"|"compact_axis"|"$M"|".1f%"|"abs_compact"|...,
+          xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
+    `.apply(fn, on=..., exclude=...)`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()`.
+  - Small Multiples / Auto-Faceting (auto-scales `figsize`):
+    pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 
 
 4.14. IPython & Jupyter Workbench (`import pytae as pt`)
@@ -1549,18 +1559,22 @@ import pytae as pt
 penguins = pt.sample("penguins")
 tips = pt.sample("tips")
 
-# 1. Multi-panel dashboard via mosaic layout
+# 1. Multi-panel dashboard via mosaic layout + style={} + .set()
 mosaic = \"\"\"\nAB\nCD\n\"\"\"
-k = pt.Plotter(mosaic, figsize=(10, 8))
-(k
- .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
- .data(tips.pt.by("day").pt.agg(total_bill="mean")).plot(on="B", kind="bar", x="day", y="total_bill")
- .finalize(title="Executive Dashboard", consolidate_legends=True)
+k = (
+    pt.Plotter(
+        mosaic,
+        figsize=(10, 8),
+        style={"title": "Executive Dashboard", "consolidate_legends": True},
+    )
+    .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
+    .data(tips.by("day").agg(total_bill="mean(total_bill)")).plot(on="B", kind="bar", x="day", y="total_bill")
+    .set(on="B", yfmt="$,.0f", data_labels="$.1f", xrot=0)
 )
 k.save("dashboard.png", dpi=300)
 
 # 2. Small multiples / Auto-faceting
-pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm").finalize()
+pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 ```
 
 Recipe 8: IPython & Jupyter Workbench Exploration, Checkpoints & Export
