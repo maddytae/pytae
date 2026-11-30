@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [3.15.2] - 2026-11-30
+
+### Fixed
+- **Plotting Tick & Layout Hardening (`src/pytae/plotting.py`)**:
+  - `Plotter.set()` now unconditionally persists `xrot`/`yrot` via `ax.tick_params(..., labelrotation=...)` and re-applies `xha` so Matplotlib's outward spine offset never resets tick label rotations to `0°`.
+  - `_hide_spines()` now only calls `spine.set_position(("outward", offset))` when not already positioned, preserving custom per-tick properties set via `.apply()` across repeated layout passes.
+  - `Plotter.set(on="all", ...)` now skips redundant shared x-axis tick mutations (`xticks`, `xticklabels`, `xtick_fn`, `xtick_every`) on secondary `^` twin axes when their primary axis is already targeted (preventing non-idempotent `xtick_fn` transforms from running twice).
+  - `_plot_line(width=..., style=...)` now styles only the newly drawn lines instead of clobbering `.hline()`/`.vline()` reference lines or earlier plots.
+  - `Plotter.set(data_labels=...)` is now idempotent (replaces prior data labels instead of stacking duplicates, and `data_labels=False` clears them).
+  - `_plot_box()` now slices newly added box patches safely (`ax.patches[n_before:]`) so `.hspan()`/`.vspan()` patches are never recolored.
+
 ## [3.15.1] - 2026-11-30
 
 ### Added

@@ -407,8 +407,16 @@ def _format_data_label(val: Any, fmt: Any) -> str:
     return _format_value(val, fmt)
 
 
+def _clear_data_labels(ax: Any) -> None:
+    """Remove any data labels previously created by `_add_data_labels()`."""
+    for txt in list(ax.texts):
+        if getattr(txt, "_pytae_data_label", False):
+            txt.remove()
+
+
 def _add_data_labels(ax: Any, fmt: Any, kws: dict[str, Any] | None = None) -> None:
-    """Annotate bar containers, scatter collections, or line points on `ax`."""
+    """Idempotently annotate bar containers, scatter collections, or line points on `ax`."""
+    _clear_data_labels(ax)
     extra = dict(kws or {})
     if ax.containers:
         bar_kws = {"fontsize": 8, "padding": 3, **extra}
@@ -417,7 +425,8 @@ def _add_data_labels(ax: Any, fmt: Any, kws: dict[str, Any] | None = None) -> No
             if raw_vals is None:
                 raw_vals = [patch.get_height() for patch in container]
             labels = [_format_data_label(v, fmt) for v in raw_vals]
-            ax.bar_label(container, labels=labels, **bar_kws)
+            for txt in ax.bar_label(container, labels=labels, **bar_kws):
+                txt._pytae_data_label = True
         return
 
     if ax.collections:
@@ -437,7 +446,8 @@ def _add_data_labels(ax: Any, fmt: Any, kws: dict[str, Any] | None = None) -> No
                     continue
                 text = _format_data_label(y_f, fmt)
                 if text:
-                    ax.annotate(text, (x_pos, y_f), **ann_kws)
+                    ann = ax.annotate(text, (x_pos, y_f), **ann_kws)
+                    ann._pytae_data_label = True
         return
 
     ann_kws = {"textcoords": "offset points", "xytext": (0, 6), "ha": "center", "fontsize": 8, **extra}
@@ -453,7 +463,8 @@ def _add_data_labels(ax: Any, fmt: Any, kws: dict[str, Any] | None = None) -> No
                 continue
             text = _format_data_label(y_f, fmt)
             if text:
-                ax.annotate(text, (x_pos, y_f), **ann_kws)
+                ann = ax.annotate(text, (x_pos, y_f), **ann_kws)
+                ann._pytae_data_label = True
 
 
 def _normalize_col_label(c: object) -> str:
@@ -1085,11 +1096,13 @@ class Plotter:
 
         if "x" in plot_dict:
             plot_dict["x"] = _remap_coord_if_needed(plot_data.columns, plot_dict["x"])
+        n_lines_before = len(ax.get_lines())
         self.ax = plot_data.plot(ax=ax, **plot_dict)
+        new_lines = self.ax.get_lines()[n_lines_before:]
         if style is not None and isinstance(style, dict):
             style_lookup = {str(k): v for k, v in style.items()}
             style_lookup.update(style)
-            for line in self.ax.get_lines():
+            for line in new_lines:
                 lbl = line.get_label()
                 if lbl in style_lookup:
                     line.set_linestyle(style_lookup[lbl])
@@ -1097,12 +1110,12 @@ class Plotter:
             if isinstance(width, dict):
                 width_lookup = {str(k): v for k, v in width.items()}
                 width_lookup.update(width)
-                for line in self.ax.get_lines():
+                for line in new_lines:
                     lbl = line.get_label()
                     if lbl in width_lookup:
                         line.set_linewidth(width_lookup[lbl])
             else:
-                for line in self.ax.get_lines():
+                for line in new_lines:
                     line.set_linewidth(width)
         self._apply_axis_labels(ax)
         self._handle_data_output(plot_data, ax)
@@ -1135,11 +1148,12 @@ class Plotter:
             plot_dict["patch_artist"] = True
             plot_dict.pop("color", None)
 
+        n_before = len(ax.patches)
         self.ax = box_df.plot(ax=ax, **plot_dict)
 
         if palette or color_arg:
             colors = self._get_palette_colors(list(box_df.columns), palette=palette, explicit_colors=color_arg)
-            new_patches = ax.patches[-len(box_df.columns) :]
+            new_patches = ax.patches[n_before:]
             for patch, col in zip(new_patches, box_df.columns):
                 if col in colors:
                     patch.set_facecolor(colors[col])
@@ -1420,8 +1434,10 @@ class Plotter:
         if xtick_fn is not None and not callable(xtick_fn):
             raise TypeError(f"Plotter.set(): xtick_fn must be callable, got {type(xtick_fn).__name__}")
 
+        target_keys = {k for k, _ in targets}
         for ax_key, ax in targets:
             cfg_set = self._configured_axes.setdefault(ax_key, set())
+            skip_shared_x = "^" in ax_key and ax_key.rstrip("^") in target_keys
 
             if xmargin is not None:
                 ax.margins(x=xmargin)
@@ -1467,52 +1483,54 @@ class Plotter:
                 ax.set_title(v, **(title_kws or {}))
                 cfg_set.add("title")
 
-            ok, v = _pick(xticks, ax_key)
-            if ok:
-                ax.set_xticks(v)
+            if not skip_shared_x:
+                ok, v = _pick(xticks, ax_key)
+                if ok:
+                    ax.set_xticks(v)
 
             ok, v = _pick(yticks, ax_key)
             if ok:
                 ax.set_yticks(v)
 
-            ok, v = _pick(xticklabels, ax_key)
-            if ok:
-                lbl_kw: dict[str, Any] = {}
-                if xrot is not None:
-                    lbl_kw["rotation"] = xrot
-                if xha is not None:
-                    lbl_kw["ha"] = xha
-                if fontsize is not None:
-                    lbl_kw["fontsize"] = fontsize
-                ax.set_xticklabels(v, **lbl_kw)
-                cfg_set.add("xticklabels")
+            if not skip_shared_x:
+                ok, v = _pick(xticklabels, ax_key)
+                if ok:
+                    lbl_kw: dict[str, Any] = {}
+                    if xrot is not None:
+                        lbl_kw["rotation"] = xrot
+                    if xha is not None:
+                        lbl_kw["ha"] = xha
+                    if fontsize is not None:
+                        lbl_kw["fontsize"] = fontsize
+                    ax.set_xticklabels(v, **lbl_kw)
+                    cfg_set.add("xticklabels")
 
-            if xtick_fn is not None or xtick_every is not None:
-                cur_ticks = ax.get_xticks()
-                cur_labels = [lbl.get_text() for lbl in ax.get_xticklabels()]
-                if xtick_fn is not None:
-                    cur_labels = [str(xtick_fn(s)) for s in cur_labels]
-                if xtick_every is not None:
-                    cur_labels = [s if idx % xtick_every == 0 else "" for idx, s in enumerate(cur_labels)]
-                lbl_kw = {}
-                if xrot is not None:
-                    lbl_kw["rotation"] = xrot
-                if xha is not None:
-                    lbl_kw["ha"] = xha
-                if fontsize is not None:
-                    lbl_kw["fontsize"] = fontsize
-                ax.set_xticks(cur_ticks)
-                ax.set_xticklabels(cur_labels, **lbl_kw)
-                cfg_set.add("xticklabels")
+                if xtick_fn is not None or xtick_every is not None:
+                    cur_ticks = ax.get_xticks()
+                    cur_labels = [lbl.get_text() for lbl in ax.get_xticklabels()]
+                    if xtick_fn is not None:
+                        cur_labels = [str(xtick_fn(s)) for s in cur_labels]
+                    if xtick_every is not None:
+                        cur_labels = [s if idx % xtick_every == 0 else "" for idx, s in enumerate(cur_labels)]
+                    lbl_kw = {}
+                    if xrot is not None:
+                        lbl_kw["rotation"] = xrot
+                    if xha is not None:
+                        lbl_kw["ha"] = xha
+                    if fontsize is not None:
+                        lbl_kw["fontsize"] = fontsize
+                    ax.set_xticks(cur_ticks)
+                    ax.set_xticklabels(cur_labels, **lbl_kw)
+                    cfg_set.add("xticklabels")
 
-            if xrot is not None:
-                # Persist labelrotation in tick_params so spine.set_position(('outward', ...)) never resets it to 0
-                ax.tick_params(axis="x", labelrotation=xrot)
-                cfg_set.add("xrot")
-            if xha is not None:
-                self._configured_xha[ax_key] = xha
-                for lbl in ax.get_xticklabels():
-                    lbl.set_ha(xha)
+                if xrot is not None:
+                    # Persist labelrotation in tick_params so spine.set_position(('outward', ...)) never resets it to 0
+                    ax.tick_params(axis="x", labelrotation=xrot)
+                    cfg_set.add("xrot")
+                if xha is not None:
+                    self._configured_xha[ax_key] = xha
+                    for lbl in ax.get_xticklabels():
+                        lbl.set_ha(xha)
 
             ok, v = _pick(yticklabels, ax_key)
             if ok:
@@ -1552,8 +1570,11 @@ class Plotter:
                 ax.set_yscale(yscale)
 
             ok, v = _pick(data_labels, ax_key)
-            if ok and v is not False:
-                _add_data_labels(ax, v, data_labels_kws)
+            if ok:
+                if v is False:
+                    _clear_data_labels(ax)
+                else:
+                    _add_data_labels(ax, v, data_labels_kws)
 
         self._layout_dirty = True
         return self
@@ -1880,10 +1901,10 @@ class Plotter:
                 continue
 
             if spine_offset:
-                ax.spines["top"].set_position(("outward", spine_offset))
-                ax.spines["bottom"].set_position(("outward", spine_offset))
-                ax.spines["left"].set_position(("outward", spine_offset))
-                ax.spines["right"].set_position(("outward", spine_offset))
+                target_pos = ("outward", spine_offset)
+                for side in ("top", "bottom", "left", "right"):
+                    if ax.spines[side].get_position() != target_pos:
+                        ax.spines[side].set_position(target_pos)
 
             for spine in ax.spines.values():
                 spine.set_visible(False)

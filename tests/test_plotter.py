@@ -1287,3 +1287,64 @@ def test_set_xticklabels_xrot_persists_after_outward_spines():
     lbls = p.axd["A"].get_xticklabels()
     assert [t.get_rotation() for t in lbls] == [90.0, 90.0, 90.0]
     assert [t.get_ha() for t in lbls] == ["right", "right", "right"]
+
+
+def test_hide_spines_idempotent_preserves_custom_tick_props():
+    df = pd.DataFrame({"q": ["Q1", "Q2"], "v": [10, 20]})
+    p = pt.Plotter(df).plot(kind="bar", x="q", y="v")
+    _ = p.fig  # First layout positions spines outward
+    p.apply(lambda ax: [lbl.set_fontweight("bold") for lbl in ax.get_xticklabels()])
+    _ = p.fig  # Second layout must not reset ticks
+    assert [lbl.get_fontweight() for lbl in p.axd["A"].get_xticklabels()] == ["bold", "bold"]
+
+
+def test_xtick_fn_not_applied_twice_on_dual_axis_all():
+    df = pd.DataFrame({"q": ["2023-Q1", "2023-Q4"], "v": [10, 20], "r": [1.0, 2.0]})
+    p = (
+        pt.Plotter(df)
+        .plot(on="A", kind="bar", x="q", y="v")
+        .plot(on="A^", kind="line", x="q", y="r")
+        .set(on="all", xtick_fn=lambda s: f"YR-{s[:4]}")
+    )
+    _ = p.fig
+    assert [lbl.get_text() for lbl in p.axd["A"].get_xticklabels()] == ["YR-2023", "YR-2023"]
+
+
+def test_plot_line_width_does_not_clobber_hline():
+    df = pd.DataFrame({"x": [1, 2], "y": [10, 20]})
+    p = (
+        pt.Plotter(df)
+        .hline(15.0, color="grey", linewidth=0.5)
+        .plot(kind="line", x="x", y="y", width=3.0)
+    )
+    _ = p.fig
+    lines = p.axd["A"].get_lines()
+    assert lines[0].get_linewidth() == 0.5
+    assert lines[1].get_linewidth() == 3.0
+
+
+def test_data_labels_idempotent_and_clearable():
+    df = pd.DataFrame({"cat": ["A", "B"], "val": [12.34, 45.67]})
+    p = pt.Plotter(df).plot(kind="bar", x="cat", y="val")
+    p.set(data_labels=".1f")
+    assert [t.get_text() for t in p.axd["A"].texts] == ["12.3", "45.7"]
+    p.set(data_labels=".2f")
+    assert [t.get_text() for t in p.axd["A"].texts] == ["12.34", "45.67"]
+    p.set(data_labels=False)
+    assert len(p.axd["A"].texts) == 0
+
+
+def test_box_palette_with_hspan_patch():
+    import matplotlib.colors as mcolors
+
+    df = pd.DataFrame({"g": ["A", "A", "B", "B"], "v": [1.0, 2.0, 3.0, 4.0]})
+    p = (
+        pt.Plotter(df)
+        .hspan(1.5, 3.5, color="yellow", alpha=0.2)
+        .plot(kind="box", x="g", y="v", color={"A": "crimson", "B": "navy"})
+    )
+    _ = p.fig
+    # First patch is hspan (yellow), next two are box patches (crimson, navy)
+    assert mcolors.to_hex(p.axd["A"].patches[0].get_facecolor()) == mcolors.to_hex("yellow")
+    assert mcolors.to_hex(p.axd["A"].patches[1].get_facecolor()) == mcolors.to_hex("crimson")
+    assert mcolors.to_hex(p.axd["A"].patches[2].get_facecolor()) == mcolors.to_hex("navy")
