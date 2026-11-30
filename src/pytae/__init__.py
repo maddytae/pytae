@@ -37,7 +37,7 @@ from pytae.validation import (
     validate_pipeline,
 )
 
-__version__ = "3.15.0"
+__version__ = "3.15.1"
 
 DATA_PATH = Path(__file__).resolve().parent / "datasets"
 _DATASET_NAMES = tuple(sorted(p.stem for p in DATA_PATH.glob("*.parquet")))
@@ -526,7 +526,7 @@ sys.modules[__name__].__class__ = _PytaeModule
 
 
 def __getattr__(name: str) -> Any:
-    if name in ("Plotter", "plot", "finalize"):
+    if name in ("Plotter", "plot"):
         try:
             from . import plotting
 

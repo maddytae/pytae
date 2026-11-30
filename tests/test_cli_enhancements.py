@@ -129,15 +129,28 @@ def test_cli_plot_save_png(tmp_path, capsys):
     assert f"Saved plot to {out_img}" in capsys.readouterr().out
 
 
-def test_cli_plot_with_finalize(tmp_path, capsys):
+def test_cli_plot_with_style_and_title(tmp_path, capsys):
     df = pd.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
     path = _write_csv(tmp_path, df)
     out_svg = tmp_path / "chart.svg"
 
-    exit_code = cli.main([path, "-plot", "kind=line, x=x, y=y", "-finalize", "style=True", "-o", str(out_svg)])
+    exit_code = cli.main(
+        [path, "-plot", "kind=line, x=x, y=y, title='Trend', style=seaborn-v0_8-whitegrid", "-o", str(out_svg)]
+    )
     assert exit_code == 0
     assert out_svg.exists()
     assert out_svg.stat().st_size > 0
+
+
+def test_cli_plot_auto_facet(tmp_path):
+    df = pd.DataFrame({"g": ["a", "a", "b", "b"], "x": [1, 2, 1, 2], "y": [3, 4, 5, 6]})
+    path = _write_csv(tmp_path, df)
+    out_png = tmp_path / "facet.png"
+
+    exit_code = cli.main([path, "-plot", "kind=scatter, x=x, y=y, by=g, ncols=2", "-o", str(out_png)])
+    assert exit_code == 0
+    assert out_png.exists()
+    assert out_png.stat().st_size > 0
 
 
 def test_library_plot_save_kwarg(tmp_path):

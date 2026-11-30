@@ -4,7 +4,7 @@
 
 `pytae` includes first-class visualization and plotting capabilities directly from the command line:
 - **Terminal In-Line Visualizations**: Instant ASCII and Braille charts rendered directly in console scrollback (`-freq`, `-hist`, `-bar`, `-scatter`, `-corr`).
-- **Command-Line Figure Plotting**: Full Matplotlib publication-grade plotting directly from CLI pipelines via `-plot` and `-finalize`, with automatic figure export (`-o plot.png`).
+- **Command-Line Figure Plotting**: Full Matplotlib publication-grade plotting directly from CLI pipelines via `-plot`, with automatic styling/layout and figure export (`-o plot.png`).
 
 ---
 
@@ -20,7 +20,7 @@
   - [1. Single Plots with Explicit Pipeline Aggregation](#1-single-plots-with-explicit-pipeline-aggregation)
   - [2. Multi-Dimensional Categorical Grouping (`by=`)](#2-multi-dimensional-categorical-grouping-by)
   - [3. Distribution Plots (`box`, `kde`, `hist`)](#3-distribution-plots-box-kde-hist)
-  - [4. Custom Styling & Finalization (`-finalize`)](#4-custom-styling--finalization--finalize)
+  - [4. Custom Styling & Layout (`style=`, `title=`, `ncols=`)](#4-custom-styling--layout-style-title-ncols)
   - [5. Exporting Figures (`-o`)](#5-exporting-figures--o)
 - [Interactive Viewing](#interactive-viewing)
 
@@ -35,8 +35,7 @@
 | `-bar [SPEC]` | Terminal ASCII | Metric value magnitude bars across categories | `pytae penguins.parquet -by island -agg avg=mean(mass) -bar` |
 | `-scatter [SPEC]` | Terminal Braille | 2D in-terminal high-res bivariate scatter plot | `pytae penguins.parquet -scatter "bill_len:bill_depth"` |
 | `-corr [SPEC]` | Terminal ASCII | Pairwise correlation matrix or ranked pairs | `pytae penguins.parquet -corr pairs` |
-| `-plot SPEC` | Figure Plot | Draw bar, line, scatter, box, area, kde | `pytae data.csv -plot "kind=bar,x=cat,y=val"` |
-| `-finalize SPEC` | Figure Style | Title, axis labels, styles, tight layout | `pytae data.csv -finalize "title='Sales',style=dark_background"` |
+| `-plot SPEC` | Figure Plot | Draw bar, line, scatter, box, area, kde, facet, style | `pytae data.csv -plot "kind=bar,x=cat,y=val,title='Sales'"` |
 | `-o TARGET.ext` | Export | Save figure to PNG, SVG, PDF, etc. | `-o chart.png -out_dir ./figures` |
 
 ---
@@ -224,21 +223,24 @@ Filter, aggregate, and plot in one pipeline:
 pytae penguins.parquet \
   -by species \
   -agg "avg_mass=mean(body_mass_g)" \
-  -plot "kind=bar, x=species, y=avg_mass" \
-  -finalize "title='Average Body Mass by Species', ylabel='Mass (g)'" \
+  -plot "kind=bar, x=species, y=avg_mass, title='Average Body Mass by Species', ylabel='Mass (g)'" \
   -o avg_mass.png
 ```
 
-### 2. Multi-Dimensional Categorical Grouping (`by=`)
+### 2. Multi-Dimensional Categorical Grouping (`by=`) & Faceting (`ncols=`)
 
-Produce multi-series bar or scatter plots with automated color mapping:
+Produce multi-series bar or scatter plots with automated color mapping, or add `ncols=` to facet into small multiples:
 
 ```bash
 pytae penguins.parquet \
   -filter "sex.is_not_null()" \
-  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species" \
-  -finalize "title='Bill Length vs Body Mass', tight_layout=true" \
+  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, title='Bill Length vs Body Mass'" \
   -o scatter.png
+
+# Facet by species across 3 columns
+pytae penguins.parquet \
+  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" \
+  -o scatter_facet.png
 ```
 
 ### 3. Distribution Plots (`box`, `kde`, `hist`)
@@ -247,29 +249,28 @@ Visualise unaggregated distributions grouped by category:
 
 ```bash
 pytae penguins.parquet \
-  -plot "kind=box, x=species, y=flipper_length_mm" \
-  -finalize "title='Flipper Length Distribution by Species'" \
+  -plot "kind=box, x=species, y=flipper_length_mm, title='Flipper Length Distribution by Species'" \
   -o flipper_box.png
 ```
 
-### 4. Custom Styling & Finalization (`-finalize`)
+### 4. Custom Styling & Layout (`style=`, `title=`, `ncols=`)
 
-Pass any figure-level customization keys to `-finalize`:
+Pass figure-level styling and layout options directly inside `-plot`:
 
 ```bash
 pytae tips.parquet \
   -by day -agg "avg_bill=mean(total_bill)" \
-  -plot "kind=bar, x=day, y=avg_bill" \
-  -finalize "title='Average Bill by Day', style=seaborn-v0_8-whitegrid, xlabel='Day of Week', ylabel='Average Bill ($)'" \
+  -plot "kind=bar, x=day, y=avg_bill, title='Average Bill by Day', style=seaborn-v0_8-whitegrid, xlabel='Day of Week', ylabel='Average Bill ($)'" \
   -o daily_bill.svg
 ```
 
-Supported `-finalize` keys:
+Supported figure-level `-plot` keys:
 - `title='...'`: Figure or chart title
 - `xlabel='...'`, `ylabel='...'`: Axis labels
-- `style='...'`: Matplotlib style sheet (e.g. `seaborn-v0_8-whitegrid`, `dark_background`)
-- `tight_layout=true`: Apply tight bounding box
-- `sharex=true`, `sharey=true`: Link axis scales across subplots
+- `style='...'`: `true` (pytae clean defaults), `false` (raw matplotlib), or any Matplotlib stylesheet (e.g. `seaborn-v0_8-whitegrid`, `dark_background`)
+- `tight_layout=true`: Apply tight bounding box (default `true`)
+- `sharex=true`, `sharey=true`: Link axis scales across subplots/facets
+- `consolidate_legends=true`: Consolidate legends across panels (`true`/`figure` or `panel`)
 
 ### 5. Exporting Figures (`-o`)
 

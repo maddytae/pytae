@@ -88,29 +88,34 @@ import pytae as pt
 
 penguins = pt.sample("penguins")
 
-# 1. Fluent method chaining
+# 1. Fluent method chaining (auto-styled spines, legends, and layout)
 (
     penguins
     .filter("body_mass_g.is_not_null()")
     .by("species")
-    .agg(avg_mass="body_mass_g:mean")
-    .plot(kind="bar", x="species", y="avg_mass", title="Average Penguin Mass (g)")
-    .finalize(save="mass_by_species.png")
+    .agg(avg_mass="mean(body_mass_g)")
+    .plot(kind="bar", x="species", y="avg_mass", title="Average Penguin Mass (g)", save="mass_by_species.png")
 )
 
-# 2. Multi-panel dashboard layouts with pt.Plotter
-plotter = pt.Plotter("""
-    AAAB
-    AAAC
-""", figsize=(12, 6))
-
-plotter.add("A", penguins, kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
-plotter.add("B", penguins.by("species").count(), kind="bar", x="species", y="n")
-plotter.add("C", penguins, kind="box", y="body_mass_g", by="species")
-plotter.finalize(title="Penguin Morphology Dashboard", save="dashboard.png")
+# 2. Multi-panel dashboard layouts with pt.Plotter + style={} + .set()
+plotter = (
+    pt.Plotter(
+        """
+        AAAB
+        AAAC
+        """,
+        figsize=(12, 6),
+        style={"title": "Penguin Morphology Dashboard", "title_kws": {"fontsize": 14, "fontweight": "bold"}},
+    )
+    .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
+    .data(penguins.by("species").count()).plot(on="B", kind="bar", x="species", y="n")
+    .data(penguins).plot(on="C", kind="box", x="species", y="body_mass_g")
+    .set(on="all", fontsize=9)
+    .save("dashboard.png")
+)
 ```
 
-👉 **Plotting Guides**: [Plotting Notebook](https://github.com/maddytae/pytae/blob/master/docs/notebooks/plotting/plotting.ipynb) | [CLI Plotting Guide](https://github.com/maddytae/pytae/blob/master/docs/guides/cli_plots.md)
+👉 **Plotting Guides**: [Plotting Guide](https://github.com/maddytae/pytae/blob/master/docs/guides/plotting.md) | [Plotting Notebook](https://github.com/maddytae/pytae/blob/master/docs/notebooks/plotting/plotting.ipynb) | [CLI Plotting Guide](https://github.com/maddytae/pytae/blob/master/docs/guides/cli_plots.md)
 
 ---
 

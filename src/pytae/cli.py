@@ -187,7 +187,6 @@ _CLI_FLAGS = {
     "-corr",
     "-plot",
     "-browse",
-    "-finalize",
     "-doc",
     "-mcp",
     "-check",
@@ -871,14 +870,7 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         action=_OrderedStore,
         default=None,
         metavar="SPEC",
-        help='render visualization using pytae Plotter; e.g. -plot "kind=scatter, x=col1, y=col2"',
-    )
-    parser.add_argument(
-        "-finalize",
-        dest="finalize",
-        default=None,
-        metavar="SPEC",
-        help='layout/legend options for -plot, e.g. -finalize "consolidate_legends=True, style=True"',
+        help='render visualization using pytae Plotter; e.g. -plot "kind=scatter, x=col1, y=col2, title=\'My Plot\', style=seaborn-v0_8-whitegrid"',
     )
     parser.add_argument(
         "-progress",
