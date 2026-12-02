@@ -77,8 +77,8 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
 
 # Multi-channel scatter + 2D facet grid
 (
-    pt.Plotter(penguins, sharex=True, sharey=True)
-    .facet(rows="island", cols="sex")
+    pt.Plotter(penguins)
+    .facet(rows="island", cols="sex", sharex=True, sharey=True)
     .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g")
     .set(on="all", grid="both")
 )
@@ -152,8 +152,8 @@ Chain `.facet(by=..., ncols=..., order=..., titles=...)` (1D) or `.facet(rows=..
 ```python
 penguins = pt.sample("penguins")
 (
-    pt.Plotter(penguins, sharex=True, sharey=True, style={"title": "Bill Dimensions by Species"})
-    .facet(by="species", ncols=3)
+    pt.Plotter(penguins, style={"title": "Bill Dimensions by Species"})
+    .facet(by="species", ncols=3, sharex=True, sharey=True)
     .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 )
 ```
