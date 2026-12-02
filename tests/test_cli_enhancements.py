@@ -142,12 +142,12 @@ def test_cli_plot_with_style_and_title(tmp_path, capsys):
     assert out_svg.stat().st_size > 0
 
 
-def test_cli_plot_auto_facet(tmp_path):
+def test_cli_plot_facet(tmp_path):
     df = pd.DataFrame({"g": ["a", "a", "b", "b"], "x": [1, 2, 1, 2], "y": [3, 4, 5, 6]})
     path = _write_csv(tmp_path, df)
     out_png = tmp_path / "facet.png"
 
-    exit_code = cli.main([path, "-plot", "kind=scatter, x=x, y=y, by=g, ncols=2", "-o", str(out_png)])
+    exit_code = cli.main([path, "-facet", "by=g, ncols=2", "-plot", "kind=scatter, x=x, y=y", "-o", str(out_png)])
     assert exit_code == 0
     assert out_png.exists()
     assert out_png.stat().st_size > 0

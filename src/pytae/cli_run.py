@@ -1864,7 +1864,6 @@ def _process_path(
                     sharex=sharex_arg,
                     sharey=sharey_arg,
                     style=style_arg,
-                    _is_facet_grid=True,
                 ).facet(**facet_kwargs)
             except Exception as exc:
                 return _fail(parser, batch, str(exc))

@@ -146,20 +146,15 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 )
 ```
 
-### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, or chaining `.facet(...)` on `pt.Plotter(df, ...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+### Faceting (Small Multiples via `.facet()`)
+Chain `.facet(by=..., ncols=..., order=..., titles=...)` (1D) or `.facet(rows=..., cols=...)` (2D) on `pt.Plotter(df, ...)` before `.plot(...)` to build a small-multiples grid (auto-scales `figsize` when omitted):
 
 ```python
 penguins = pt.sample("penguins")
-penguins.plot(
-    kind="scatter",
-    x="bill_length_mm",
-    y="bill_depth_mm",
-    by="species",
-    ncols=3,
-    sharex=True,
-    sharey=True,
-    title="Bill Dimensions by Species",
+(
+    pt.Plotter(penguins, sharex=True, sharey=True, style={"title": "Bill Dimensions by Species"})
+    .facet(by="species", ncols=3)
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 )
 ```
 

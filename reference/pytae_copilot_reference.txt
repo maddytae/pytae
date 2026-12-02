@@ -875,8 +875,8 @@ Key Concepts:
           xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
     `.apply(fn, on=..., exclude=...)`.
     CLI mirrors this 3-verb grammar via `-facet "..." -plot "..." -set "..." -o chart.png`.
-  - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
-    pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+  - Small Multiples / 1D & 2D Multi-Layer Faceting (`.facet()` & CLI `-facet`, auto-scales `figsize`):
+    pt.Plotter(penguins).facet(by="species", ncols=3).plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
     pt.Plotter(penguins).facet(rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
@@ -1546,8 +1546,8 @@ k = (
 )
 k.save("dashboard.png", dpi=300)
 
-# 2. Small multiples / Auto-faceting
-pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+# 2. Small multiples / Faceting
+pt.Plotter(penguins).facet(by="species", ncols=3).plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 ```
 
 Recipe 8: IPython & Jupyter Workbench Exploration, Checkpoints & Export
@@ -2496,7 +2496,8 @@ pytae penguins.parquet \
 
 # Facet by species across 3 columns
 pytae penguins.parquet \
-  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" \
+  -facet "by=species, ncols=3" \
+  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g" \
   -o scatter_facet.png
 ```
 
@@ -5926,20 +5927,15 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 )
 ```
 
-### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, or chaining `.facet(...)` on `pt.Plotter(df, ...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+### Faceting (Small Multiples via `.facet()`)
+Chain `.facet(by=..., ncols=..., order=..., titles=...)` (1D) or `.facet(rows=..., cols=...)` (2D) on `pt.Plotter(df, ...)` before `.plot(...)` to build a small-multiples grid (auto-scales `figsize` when omitted):
 
 ```python
 penguins = pt.sample("penguins")
-penguins.plot(
-    kind="scatter",
-    x="bill_length_mm",
-    y="bill_depth_mm",
-    by="species",
-    ncols=3,
-    sharex=True,
-    sharey=True,
-    title="Bill Dimensions by Species",
+(
+    pt.Plotter(penguins, sharex=True, sharey=True, style={"title": "Bill Dimensions by Species"})
+    .facet(by="species", ncols=3)
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 )
 ```
 
@@ -13388,7 +13384,7 @@ shape: (6, 4)
 - **True Distribution Semantics**: Unaggregated `box` plots alongside `kde` and `hist`
 - **Secondary Y-Axis Overlays**: Effortless dual axes via `on="A^"` syntax
 - **Multi-Panel Mosaic Dashboards**: Arbitrary subplot grids using ASCII string diagrams
-- **1D & 2D Multi-Layer Faceting**: Small multiples via `df.plot(by=..., ncols=...)` or `pt.Plotter(df).facet(rows=..., cols=...)`
+- **1D & 2D Multi-Layer Faceting**: Small multiples via `pt.Plotter(df).facet(by=..., ncols=...)` or `.facet(rows=..., cols=...)`
 - **Jupyter Auto-Display**: Direct inline rendering via `_repr_png_()` without requiring `p.fig`
 
 ```python
@@ -13433,7 +13429,7 @@ tips = pt.sample("tips")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f2ccad0>
+<pytae.plotting.Plotter at 0x11cf70830>
 ```
 
 ```python
@@ -13452,7 +13448,7 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f52d550>
+<pytae.plotting.Plotter at 0x11d1cd2b0>
 ```
 
 ```python
@@ -13463,7 +13459,7 @@ pt.Plotter(tips.by("day").agg(total_bill="mean"), figsize=(8, 4.5)).plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x10d1bc2f0>
+<pytae.plotting.Plotter at 0x10af342f0>
 ```
 
 ## 2. Plot Kinds & Distribution Semantics
@@ -13489,7 +13485,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f52d2b0>
+<pytae.plotting.Plotter at 0x11d1cd010>
 ```
 
 ```python
@@ -13510,7 +13506,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f736f90>
+<pytae.plotting.Plotter at 0x11d416cf0>
 ```
 
 ```python
@@ -13531,7 +13527,7 @@ diamonds = pt.sample("diamonds").sample(1000, random_state=42)
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f736a50>
+<pytae.plotting.Plotter at 0x11d4167b0>
 ```
 
 ```python
@@ -13548,7 +13544,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f736cf0>
+<pytae.plotting.Plotter at 0x11d416a50>
 ```
 
 ```python
@@ -13570,7 +13566,7 @@ titanic = pt.sample("titanic")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11f9774d0>
+<pytae.plotting.Plotter at 0x11d617230>
 ```
 
 ```python
@@ -13588,7 +13584,7 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11fab8980>
+<pytae.plotting.Plotter at 0x11d7546e0>
 ```
 
 ## 3. Subplots & Multi-Panel Dashboards (With & Without Mosaic)
@@ -13609,7 +13605,7 @@ Additionally, append `^` to an axis identifier (e.g. `on="A^"`) to overlay an in
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11fb66510>
+<pytae.plotting.Plotter at 0x11d802270>
 ```
 
 ```python
@@ -13626,7 +13622,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11fcdda90>
+<pytae.plotting.Plotter at 0x11d9817f0>
 ```
 
 ```python
@@ -13651,7 +13647,7 @@ CD
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11fde56a0>
+<pytae.plotting.Plotter at 0x11da7d400>
 ```
 
 ```python
@@ -13677,54 +13673,43 @@ AAC
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12d010440>
+<pytae.plotting.Plotter at 0x12ad1c1a0>
 ```
 
-## 4. Grid Faceting / Small Multiples (`by` & `ncols`, or 2D `rows` & `cols`)
+## 4. Grid Faceting / Small Multiples (`.facet(by=..., ncols=...)` or `.facet(rows=..., cols=...)`)
 
-Split a dataset across an automated grid of subplots for each distinct level of a categorical column.
-
-`pytae` automatically builds a facet grid whenever `by=` and `ncols=` (or 2D `rows=` / `cols=`) are passed to **`pt.plot(...)`**, **`df.plot(...)`**, **`pt.Plotter(...)`**, or **`pt.Plotter(df).facet(...)`**. Leftover grid cells are automatically kept clean.
+Split a dataset across an automated grid of subplots using `.facet(...)` before `.plot(...)`. Because `.facet()` owns the panel split, `by=` inside `.plot()` stays unambiguously free for series hue/stacking. Leftover grid cells are automatically kept clean.
 
 ```python
-# 4.1 Auto-Faceting with pt.plot(by="species", ncols=3): automatic small multiples grid
-pt.plot(
-    penguins,
-    by="species",
-    ncols=3,
-    kind="scatter",
-    x="bill_length_mm",
-    y="bill_depth_mm",
-    sharex=True,
-    sharey=True,
-    figsize=(12, 4),
-    title="Bill Dimensions by Species",
-)
-```
-Output:
-```text
-<pytae.plotting.Plotter at 0x12d17ee40>
-```
-
-```python
-# 4.2 Fluent DataFrame Auto-Faceting: df.plot(by="cut", ncols=2)
+# 4.1 1D Faceting: Plotter(df).facet(by="species", ncols=3).plot(...)
 (
-    diamonds
-    .plot(
-        by="cut",
-        ncols=2,
-        kind="hist",
-        x="price",
-        bins=30,
-        figsize=(12, 6),
-        titles=True,
+    pt.Plotter(
+        penguins,
         sharex=True,
+        sharey=True,
+        figsize=(12, 4),
+        style={"title": "Bill Dimensions by Species"},
     )
+    .facet(by="species", ncols=3)
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12d3741a0>
+<pytae.plotting.Plotter at 0x12ae5aba0>
+```
+
+```python
+# 4.2 1D Faceting: Diamond price histograms by cut
+(
+    pt.Plotter(diamonds, figsize=(12, 6), sharex=True)
+    .facet(by="cut", ncols=2)
+    .plot(kind="hist", x="price", bins=30)
+)
+```
+Output:
+```text
+<pytae.plotting.Plotter at 0x12b007e00>
 ```
 
 ## 5. End-to-End Pipelines: Mixing pandas, pytae, and Multi-Panel Mosaics
@@ -13759,7 +13744,7 @@ wrangle_penguins = (
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12d691400>
+<pytae.plotting.Plotter at 0x12b365160>
 ```
 
 ```python
@@ -13789,7 +13774,7 @@ cleaned_diamonds = (
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12d8cb620>
+<pytae.plotting.Plotter at 0x12b597380>
 ```
 
 ## 6. Advanced Controls & Customization (`_CONTROL_KWARGS`)
@@ -13852,7 +13837,7 @@ Retrieved via p.get_data('A'):
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12db1f770>
+<pytae.plotting.Plotter at 0x12b7ff4d0>
 ```
 
 ```python
@@ -13874,7 +13859,7 @@ daily = tips.by("day").agg(total_bill="mean", tip="mean")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12dbb6f90>
+<pytae.plotting.Plotter at 0x12b892cf0>
 ```
 
 ```python
@@ -13888,7 +13873,7 @@ pre_aggregated.plot(kind="bar", x="quarter", y="revenue", color="#457b9d", title
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12df82f90>
+<pytae.plotting.Plotter at 0x12b9e2cf0>
 ```
 
 ```python
@@ -13906,7 +13891,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12df82e40>
+<pytae.plotting.Plotter at 0x12b9e2ba0>
 ```
 
 ```python
@@ -13928,7 +13913,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12df830e0>
+<pytae.plotting.Plotter at 0x12b9e2e40>
 ```
 
 ## 7. Pointed Subplot Control with `.set()`, `kind="hspan"` / `"vspan"`, & Per-Bar Colors
@@ -13985,7 +13970,7 @@ day_colors = {"Thur": "#6c757d", "Fri": "#457b9d", "Sat": "#2a9d8f", "Sun": "#e7
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12e27d940>
+<pytae.plotting.Plotter at 0x12bcdd6a0>
 ```
 
 ```python
@@ -14018,7 +14003,7 @@ cf = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12e391160>
+<pytae.plotting.Plotter at 0x12bde8ec0>
 ```
 
 ```python
@@ -14052,7 +14037,7 @@ ts = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12e391400>
+<pytae.plotting.Plotter at 0x12bf186e0>
 ```
 
 ```python
@@ -14094,7 +14079,7 @@ band_df = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12e53e900>
+<pytae.plotting.Plotter at 0x12bfa2660>
 ```
 
 ```python
@@ -14111,7 +14096,7 @@ clean_penguins = penguins.dropna(subset=["bill_length_mm", "bill_depth_mm", "bod
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12e53ea50>
+<pytae.plotting.Plotter at 0x12bfa27b0>
 ```
 
 ## 9. Full 10-Panel Mosaic Kitchen-Sink Showcase
@@ -14191,7 +14176,7 @@ JJJ
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12d17f4d0>
+<pytae.plotting.Plotter at 0x12ae5b230>
 ```
 
 ================================================================================

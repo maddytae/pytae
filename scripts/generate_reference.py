@@ -913,8 +913,8 @@ Key Concepts:
           xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
     `.apply(fn, on=..., exclude=...)`.
     CLI mirrors this 3-verb grammar via `-facet "..." -plot "..." -set "..." -o chart.png`.
-  - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
-    pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+  - Small Multiples / 1D & 2D Multi-Layer Faceting (`.facet()` & CLI `-facet`, auto-scales `figsize`):
+    pt.Plotter(penguins).facet(by="species", ncols=3).plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
     pt.Plotter(penguins).facet(rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
@@ -1597,8 +1597,8 @@ k = (
 )
 k.save("dashboard.png", dpi=300)
 
-# 2. Small multiples / Auto-faceting
-pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+# 2. Small multiples / Faceting
+pt.Plotter(penguins).facet(by="species", ncols=3).plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 ```
 
 Recipe 8: IPython & Jupyter Workbench Exploration, Checkpoints & Export

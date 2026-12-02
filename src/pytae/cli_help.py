@@ -1318,7 +1318,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "kind=<type> : Chart type (line, bar, barh, area, scatter, hexbin, pie, box, hist, kde, heatmap).",
             "x=<col> : X-axis column name (or value column for hist/kde).",
             "y=<col> : Y-axis column name (optional for 1D distributions or wide data).",
-            "by=<col> : Grouping / hue categorical column (combine with ncols=<n> to facet).",
+            "by=<col> : Grouping / hue categorical column (use -facet to split into panels).",
             "title=<str> : Chart or figure title.",
             "xlabel=<str>, ylabel=<str> : Axis labels.",
             "style=<bool|str> : True (pytae clean defaults), False (raw matplotlib), or matplotlib stylesheet name.",
@@ -1326,7 +1326,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         examples=[
             'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species" -o scatter.png',
-            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" -set "on=all, grid=both" -o facet.png',
+            'pytae sample:penguins -facet "by=species, ncols=3" -plot "kind=scatter, x=bill_length_mm, y=body_mass_g" -set "on=all, grid=both" -o facet.png',
             'pytae sample:penguins -plot "kind=hist, x=body_mass_g, style=seaborn-v0_8-whitegrid" -o hist.png',
             'pytae sample:tips -by day -agg "avg_bill=mean(total_bill)" -plot "kind=bar, x=day, y=avg_bill" -set "title=\'Avg Bill\', yfmt=\'$,.0f\', xrot=0" -o bar.png',
         ],

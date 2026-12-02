@@ -319,7 +319,7 @@ def test_control_kwargs_secondary_y_and_print_clip(capsys):
     assert "tip" in captured.out
 
 
-def test_auto_facet_by_and_ncols():
+def test_explicit_facet_by_and_ncols():
     import pytae as pt
 
     df = pd.DataFrame(
@@ -330,24 +330,16 @@ def test_auto_facet_by_and_ncols():
         }
     )
 
-    # 1. Deferred df.pt.plotter with by and ncols auto-facets
-    p1 = df.pt.plot(by="grp", ncols=3, style={"title": "Facet Title"}, kind="scatter", x="x", y="y")
+    # 1. Explicit .facet() with by and ncols
+    p1 = pt.Plotter(df, style={"title": "Facet Title"}).facet(by="grp", ncols=3).plot(kind="scatter", x="x", y="y")
     assert set(p1.axd.keys()) == {"g1", "g2", "g3"}
     assert p1.fig._suptitle.get_text() == "Facet Title"
 
-    # 2. pytae DataFrame df.plotter with by and ncols auto-facets
-    p2 = pt.DataFrame(df).plot(by="grp", ncols=3, kind="scatter", x="x", y="y")
+    # 2. Positional by in .facet("grp", ncols=3)
+    p2 = pt.Plotter(df).facet("grp", ncols=3).plot(kind="scatter", x="x", y="y")
     assert set(p2.axd.keys()) == {"g1", "g2", "g3"}
 
-    # 3. Class constructor Plotter(df, by=..., ncols=...) auto-facets
-    p3 = pt.Plotter(df, by="grp", ncols=3, kind="scatter", x="x", y="y")
-    assert set(p3.axd.keys()) == {"g1", "g2", "g3"}
-
-    # 4. col="grp" alias auto-facets
-    p4 = pt.Plotter(df, col="grp", ncols=3).plot(kind="scatter", x="x", y="y")
-    assert set(p4.axd.keys()) == {"g1", "g2", "g3"}
-
-    # 5. Non-faceted subplots (no by) still creates standard panels A, B
+    # 3. Non-faceted subplots (nrows/ncols without .facet()) create standard panels A, B
     p5 = pt.Plotter(df, nrows=1, ncols=2)
     assert set(p5.axd.keys()) == {"A", "B"}
 
@@ -450,14 +442,11 @@ def test_facet_layout_kwargs_conflict_error():
 
     df = pd.DataFrame({"grp": ["g1", "g2"], "x": [1, 2], "y": [3, 4]})
 
-    with pytest.raises(ValueError, match="Cannot combine 'mosaic' with faceting"):
-        pt.Plotter(df, mosaic="AB", ncols=2, by="grp", kind="line", x="x", y="y")
+    with pytest.raises(ValueError, match="Cannot combine 'mosaic' or 'nrows'/'ncols' with .facet"):
+        pt.Plotter(df, mosaic="AB").facet(by="grp", ncols=2)
 
-    with pytest.raises(ValueError, match="Cannot combine 'nrows' with faceting"):
-        df.pt.plot(nrows=1, ncols=2, by="grp", kind="bar", x="x", y="y")
-
-    with pytest.raises(ValueError, match="Cannot combine 'mosaic' with faceting"):
-        pt.Plotter(df, "AB", by="grp", ncols=2, kind="scatter", x="x", y="y")
+    with pytest.raises(ValueError, match="Cannot combine 'mosaic' or 'nrows'/'ncols' with .facet"):
+        pt.Plotter(df, nrows=1, ncols=2).facet(by="grp", ncols=2)
 
     with pytest.raises(ValueError, match="Cannot combine 'mosaic' with faceting"):
         pt.Plotter(df).facet(by="grp", ncols=2, mosaic="AB", kind="line", x="x", y="y")
@@ -800,15 +789,10 @@ def test_plotter_box_plot_with_cat_col_zero():
 def test_plotter_faceting_with_by_zero():
     # Issue 8: faceting on by=0
     df = pd.DataFrame({0: ["a", "a", "b", "b"], "x": [1, 2, 3, 4], "y": [10, 20, 30, 40]})
-    p = pt.Plotter(df, by=0, ncols=2, kind="scatter", x="x", y="y")
+    p = pt.Plotter(df).facet(by=0, ncols=2).plot(kind="scatter", x="x", y="y")
     assert "a" in p.axd and "b" in p.axd
     assert p.axd["a"].has_data()
     assert p.axd["b"].has_data()
-
-    p_acc = df.pt.plot(by=0, ncols=2, kind="scatter", x="x", y="y")
-    assert "a" in p_acc.axd and "b" in p_acc.axd
-    assert p_acc.axd["a"].has_data()
-    assert p_acc.axd["b"].has_data()
 
 
 def test_plotter_mixed_y_aggregate_true():
@@ -1107,7 +1091,7 @@ def test_heatmap_colorbar_toggle_and_flush_spines():
 def test_facet_auto_figsize_and_save(tmp_path):
     df = pd.DataFrame({"g": ["a", "a", "b", "b", "c", "c", "d", "d"], "x": [1, 2] * 4, "y": [3, 4] * 4})
     out = tmp_path / "facet.png"
-    p = df.pt.plot(by="g", ncols=2, kind="line", x="x", y="y").save(str(out))
+    p = pt.Plotter(df).facet(by="g", ncols=2).plot(kind="line", x="x", y="y").save(str(out))
     assert out.exists()
     w, h = p.fig.get_size_inches()
     assert w >= 8.0 and h >= 6.0

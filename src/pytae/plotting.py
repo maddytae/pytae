@@ -532,43 +532,6 @@ class Plotter:
     and are applied automatically whenever the figure is displayed, saved, or accessed via `.fig`.
     """
 
-    def __new__(cls, *args, **kwargs):
-        df = args[0] if args else kwargs.get("df")
-        by_col = kwargs.get("by") if kwargs.get("by") is not None else kwargs.get("col")
-        rows_col = kwargs.get("rows")
-        cols_col = kwargs.get("cols")
-        has_2d_facet = rows_col is not None or cols_col is not None
-        has_facet_trigger = kwargs.get("ncols") is not None or kwargs.get("facet") is True or "col" in kwargs
-
-        df = _to_pandas(df)
-
-        if not kwargs.get("_is_facet_grid") and isinstance(df, pd.DataFrame) and (
-            has_2d_facet or (by_col is not None and by_col in df and has_facet_trigger)
-        ):
-            if "mosaic" in kwargs or (len(args) > 1 and args[1] is not None):
-                raise ValueError("Cannot combine 'mosaic' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet').")
-            if "nrows" in kwargs:
-                raise ValueError(
-                    "Cannot combine 'nrows' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet'). Use 'ncols' to control grid columns."
-                )
-
-            facet_kwargs = dict(kwargs)
-            facet_kwargs.pop("df", None)
-            facet_kwargs.pop("by", None)
-            facet_kwargs.pop("col", None)
-            facet_kwargs.pop("rows", None)
-            facet_kwargs.pop("cols", None)
-            facet_kwargs.pop("facet", None)
-            ncols = facet_kwargs.pop("ncols", None)
-            figsize = facet_kwargs.pop("figsize", None)
-            sharex = facet_kwargs.pop("sharex", False)
-            sharey = facet_kwargs.pop("sharey", False)
-            style = facet_kwargs.pop("style", True)
-            plotter = cls(df, figsize=figsize, sharex=sharex, sharey=sharey, style=style, _is_facet_grid=True)
-            return plotter.facet(by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
-
-        return super().__new__(cls)
-
     def __init__(
         self,
         df=None,
@@ -582,9 +545,6 @@ class Plotter:
         **kwargs,
     ):
         _check_no_aggregation(kwargs)
-        if getattr(self, "_initialized", False):
-            return
-        self._initialized = True
 
         self._style_opts, self._rc_context = _parse_style(style)
         self._figsize = figsize
@@ -637,7 +597,7 @@ class Plotter:
         self.ax: Any = None
         plt.close(self._fig)
 
-        plot_kwargs = {k: v for k, v in kwargs.items() if k != "_is_facet_grid"}
+        plot_kwargs = dict(kwargs)
         if "kind" in plot_kwargs:
             if self.df is not None:
                 kind = plot_kwargs.pop("kind")
@@ -2407,7 +2367,7 @@ class Plotter:
 def create_plot(df: Any, *args: Any, **kwargs: Any) -> Plotter:
     """Unified entry point for `df.plot(...)`, `df.pt.plot(...)`, `pt.plot(...)`, and CLI `-plot`.
 
-    Handles Polars/pytae conversion, 1D & 2D auto-faceting, `save=`, and figure-level `style=` routing.
+    Handles Polars/pytae conversion, `save=`, and figure-level `style=` routing.
     """
     pdf = _to_pandas(df)
     if not isinstance(pdf, pd.DataFrame):
@@ -2428,43 +2388,14 @@ def create_plot(df: Any, *args: Any, **kwargs: Any) -> Plotter:
         else:
             kwargs["style"] = flat_style
 
-    by_col = kwargs.get("by") if kwargs.get("by") is not None else kwargs.get("col")
-    rows_col = kwargs.get("rows")
-    cols_col = kwargs.get("cols")
-    has_2d_facet = rows_col is not None or cols_col is not None
-    has_facet_trigger = kwargs.get("ncols") is not None or kwargs.get("facet") is True or "col" in kwargs
-    is_plot_call = bool({"kind", "x", "y", "column", "ymin", "ymax"}.intersection(kwargs.keys()))
+    plotter_keys = {"mosaic", "figsize", "aggregate", "sharex", "sharey", "nrows", "ncols", "style"}
+    init_kwargs = {k: v for k, v in kwargs.items() if k in plotter_keys}
+    plot_kwargs = {k: v for k, v in kwargs.items() if k not in plotter_keys}
 
-    if has_2d_facet or (by_col is not None and by_col in pdf.columns and has_facet_trigger and is_plot_call):
-        if "mosaic" in kwargs or (len(args) > 0 and args[0] is not None):
-            raise ValueError("Cannot combine 'mosaic' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet').")
-        if "nrows" in kwargs:
-            raise ValueError(
-                "Cannot combine 'nrows' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet'). Use 'ncols' to control grid columns."
-            )
-
-        facet_kwargs = dict(kwargs)
-        facet_kwargs.pop("by", None)
-        facet_kwargs.pop("col", None)
-        facet_kwargs.pop("rows", None)
-        facet_kwargs.pop("cols", None)
-        facet_kwargs.pop("facet", None)
-        ncols = facet_kwargs.pop("ncols", None)
-        figsize = facet_kwargs.pop("figsize", None)
-        sharex = facet_kwargs.pop("sharex", False)
-        sharey = facet_kwargs.pop("sharey", False)
-        style = facet_kwargs.pop("style", True)
-        plotter = Plotter(pdf, figsize=figsize, sharex=sharex, sharey=sharey, style=style, _is_facet_grid=True)
-        plotter.facet(by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
-    else:
-        plotter_keys = {"mosaic", "figsize", "aggregate", "sharex", "sharey", "nrows", "ncols", "style"}
-        init_kwargs = {k: v for k, v in kwargs.items() if k in plotter_keys}
-        plot_kwargs = {k: v for k, v in kwargs.items() if k not in plotter_keys}
-
-        plotter = Plotter(pdf, *args, **init_kwargs)
-        if plot_kwargs:
-            kind = plot_kwargs.pop("kind", "line")
-            plotter.plot(kind=kind, **plot_kwargs)
+    plotter = Plotter(pdf, *args, **init_kwargs)
+    if plot_kwargs:
+        kind = plot_kwargs.pop("kind", "line")
+        plotter.plot(kind=kind, **plot_kwargs)
 
     if save_path:
         plotter.save(save_path)

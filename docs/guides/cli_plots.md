@@ -239,7 +239,8 @@ pytae penguins.parquet \
 
 # Facet by species across 3 columns
 pytae penguins.parquet \
-  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" \
+  -facet "by=species, ncols=3" \
+  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g" \
   -o scatter_facet.png
 ```
 
