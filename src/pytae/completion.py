@@ -26,6 +26,7 @@ _pytae() {
         "-concat[Concatenate tables]:spec:"
         "-long[Unpivot wide to long]:spec:"
         "-wide[Pivot long to wide]:spec:"
+        "-complete[Complete implicit missing combinations]:spec:"
         "-pivot[2D pivot table with aggregation]:spec:"
         "-explode[Unnest list/array columns]:columns:"
         "-assert[Validate data invariants]:conditions:"
@@ -52,7 +53,9 @@ _pytae() {
         "-bar[ASCII horizontal bar chart]:spec:"
         "-scatter[Braille terminal scatter plot]:spec:"
         "-corr[Correlation matrix]:spec:"
+        "-facet[Split -plot into 1D or 2D small-multiples grid]:spec:"
         "-plot[Matplotlib chart]:spec:"
+        "-set[Configure axes, labels, limits, ticks, and formatters on -plot]:spec:"
         "-diff[Compare two tables]:spec:"
         "-sql[Execute SQL query]:query:"
         "-o[Output destination file (.parquet, .csv, .ipc, .xlsx) or clip]:output:_files"
@@ -82,7 +85,7 @@ fi
 
 BASH_COMPLETION = """_pytae_completion() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    local flags="-filter -mutate -select -rename -by -agg -arrange -distinct -dups -outliers -count -join -concat -long -wide -pivot -explode -assert -dropna -fillna -clean_columns -mask -unmask -alias -head -tail -sample -shape -cols -dtype -nulls -schema -describe -glimpse -meta -browse -freq -hist -bar -scatter -corr -plot -diff -sql -o -check -doc -history -load -mcp -time -cheatsheet -version -help --install-completion --completion"
+    local flags="-filter -mutate -select -rename -by -agg -arrange -distinct -dups -outliers -count -join -concat -long -wide -complete -pivot -explode -assert -dropna -fillna -clean_columns -mask -unmask -alias -head -tail -sample -shape -cols -dtype -nulls -schema -describe -glimpse -meta -browse -freq -hist -bar -scatter -corr -facet -plot -set -diff -sql -o -check -doc -history -load -mcp -time -cheatsheet -version -help --install-completion --completion"
 
     if [[ "${cur}" == -* ]] ; then
         COMPREPLY=( $(compgen -W "${flags}" -- "${cur}") )

@@ -62,7 +62,7 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
   - `scatter`: `color="<col>"`, `shape="<col>"`, `size="<col>"`
   - `line`: `color="<col>"`, `linetype="<col>"`
   - String values matching a column in `df.columns` map to visual cycles automatically; other strings are treated as literal Matplotlib values (`color="black"`, `linetype=":"`).
-- **2D Multi-layer Facets**: `Plotter.facet(df, rows="island", cols="sex")` (or 1D `by=`) supports deferred multi-layer chaining—`.plot(kind="ribbon", ...).plot(kind="line", ...).hline(0)` fans out automatically across every facet panel!
+- **1D & 2D Multi-layer Facets**: `Plotter(df, ...).facet(rows="island", cols="sex")` (or 1D `.facet(by="bank", ncols=2, order=[...], titles={...})`) supports deferred multi-layer and multi-DataFrame chaining—`.plot(kind="ribbon", ...).plot(df_line, kind="line", secondary_y=True, ...).plot(kind="hline", y=0)` fans out automatically across every facet panel!
 
 ```python
 # Layered dual-axis dashboard with shared x="Quarter"
@@ -70,14 +70,15 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
     pt.Plotter(x="Quarter", figsize=(10, 5), style={"consolidate_legends": "panel"})
     .plot(df_bars, kind="bar", y="Value", by="Metric", stacked=True, color=col_bar)
     .plot(df_ratio, kind="line", y="CET1%", on="A^", color="black", linestyle=":")
-    .hline(0, color="black", linestyle="--", linewidth=0.6)
+    .plot(kind="hline", y=0, color="black", linestyle="--", linewidth=0.6)
     .set(on="primary", yfmt="$abs_compact", xrot=90, xlabel="")
     .set(on="secondary", ymargin=0.15, ylim=(0, None), yfmt="%")
 )
 
 # Multi-channel scatter + 2D facet grid
 (
-    pt.Plotter.facet(penguins, rows="island", cols="sex", sharex=True, sharey=True)
+    pt.Plotter(penguins)
+    .facet(rows="island", cols="sex", sharex=True, sharey=True)
     .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g")
     .set(on="all", grid="both")
 )
@@ -145,20 +146,15 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 )
 ```
 
-### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, `pt.Plotter(...)`, or `pt.Plotter.facet(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+### Faceting (Small Multiples via `.facet()`)
+Chain `.facet(by=..., ncols=..., order=..., titles=...)` (1D) or `.facet(rows=..., cols=...)` (2D) on `pt.Plotter(df, ...)` before `.plot(...)` to build a small-multiples grid (auto-scales `figsize` when omitted):
 
 ```python
 penguins = pt.sample("penguins")
-penguins.plot(
-    kind="scatter",
-    x="bill_length_mm",
-    y="bill_depth_mm",
-    by="species",
-    ncols=3,
-    sharex=True,
-    sharey=True,
-    title="Bill Dimensions by Species",
+(
+    pt.Plotter(penguins, style={"title": "Bill Dimensions by Species"})
+    .facet(by="species", ncols=3, sharex=True, sharey=True)
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 )
 ```
 
@@ -204,7 +200,7 @@ penguins.plot(
 
 In Matplotlib, every subplot in a grid or mosaic (`"A"`, `"B"`, `"X"`, …) is an `Axes` object in `k.axd`, and every secondary y-axis (`"A^"`, `"B^"`, …) is a twin `Axes` object in `k.axd`.
 
-`.set()`, `.apply()`, `.hline()`, `.vline()`, `.hspan()`, and `.vspan()` **run the `for ax_key, ax in k.axd.items():` loop internally** across all subplots matching `on=` and `exclude=`, and can be chained multiple times in any order:
+`.set()`, `.apply()`, and reference layers (`.plot(kind="hline" | "vline" | "hspan" | "vspan", ...)`) **run the `for ax_key, ax in k.axd.items():` loop internally** across all subplots matching `on=` and `exclude=`, and can be chained multiple times in any order:
 
 | Manual Matplotlib `for` loop | Chainable `Plotter` equivalent |
 |---|---|
@@ -252,18 +248,20 @@ Declaratively sets properties across matched axes *(note: `.configure()` is a de
   | **Custom callable / Formatter** | `lambda v: f"${v / 1e6:.1f}MM"` or `mticker.Formatter` | `1_250_000` → `"$1.2MM"` (also accounting negatives, custom units, etc.) |
 
 - **Data value labels**:
-  - `data_labels=` (`True` | any format above | per-subplot `dict`) & `data_labels_kws=` (`dict`): automatically annotates bars (`ax.bar_label`), scatter points (`ax.annotate`, skipping `NaN`), and line points (skipping `.hline()`/`.vline()` reference lines).
+  - `data_labels=` (`True` | any format above | per-subplot `dict`) & `data_labels_kws=` (`dict`): automatically annotates bars (`ax.bar_label`), scatter points (`ax.annotate`, skipping `NaN`), and line points (skipping `hline`/`vline` reference lines).
 - **Grid & scales**: `grid` (`bool` | `"x"` | `"y"` | `"both"`), `xscale`, `yscale`.
 
 ### `.apply(fn, on="all", exclude=None)`
 Escape hatch for custom Matplotlib helpers. Automatically calls `fn(ax)` for 1-arg callables or `fn(ax_key, ax)` for 2-arg callables.
 
-### `.hline()`, `.vline()`, `.hspan()`, `.vspan()`
+### Reference Lines & Shaded Bands (`kind="hline" | "vline" | "hspan" | "vspan"`)
 Draw horizontal/vertical reference lines or shaded bands across matched axes (`on="primary"` by default):
 ```python
-k.hline(0, on="primary", color="black", linestyle="--", linewidth=0.6) \
- .vspan(4, 12, on="D", color="steelblue", alpha=0.12, label="Forecast Horizon") \
- .hspan(8.0, 12.0, on="secondary", color="green", alpha=0.1)
+(
+    k.plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.6)
+    .plot(kind="vspan", xmin=4, xmax=12, on="D", color="steelblue", alpha=0.12, label="Forecast Horizon")
+    .plot(kind="hspan", ymin=8.0, ymax=12.0, on="secondary", color="green", alpha=0.1)
+)
 ```
 
 ### Worked Dashboard Example
@@ -283,7 +281,7 @@ k.hline(0, on="primary", color="black", linestyle="--", linewidth=0.6) \
     )
     .plot(df_bars, kind="bar", on="A", x="quarter", y="amount", by="component", stacked=True)
     .plot(df_line, kind="line", on="A^", x="quarter", y="ratio", color="crimson")
-    .hline(0, on="primary", color="black", linestyle="--", linewidth=0.6)
+    .plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.6)
     .set(on="all", xlabel="", xrot=90, xha="right", fontsize=8)
     .set(on="primary", exclude="D", ylim=(-1e9, 1e9), yfmt="$compact")
     .set(on="secondary", ylim=(0, 20), yfmt="%")

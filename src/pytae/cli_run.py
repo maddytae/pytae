@@ -1825,6 +1825,48 @@ def _process_path(
             except Exception as exc:
                 return _fail(parser, batch, str(exc))
             emit_frame(idx)
+        elif op == "facet":
+            facet_spec = _next_op_val("facet", None)
+            if current_plotter is not None:
+                return _fail(parser, batch, "-facet must be called before -plot")
+            next_op = op_order[idx + 1] if idx + 1 < len(op_order) else None
+            if next_op != "plot":
+                return _fail(parser, batch, "-facet requires a following -plot")
+
+            facet_kwargs = parse_kv_spec(facet_spec, flag="-facet")
+            source_df = pipeline.dataframe()
+            import matplotlib
+
+            if is_image_out:
+                matplotlib.use("Agg")
+
+            from pytae.plotting import _FLAT_STYLE_KEYS, Plotter
+
+            flat_style = {k: facet_kwargs.pop(k) for k in list(facet_kwargs) if k in _FLAT_STYLE_KEYS}
+            style_arg = facet_kwargs.pop("style", True)
+            if flat_style:
+                if isinstance(style_arg, dict):
+                    style_arg = {**style_arg, **flat_style}
+                elif isinstance(style_arg, str):
+                    style_arg = {"theme": style_arg, **flat_style}
+                elif style_arg is False:
+                    style_arg = {"clean_spines": False, **flat_style}
+                else:
+                    style_arg = flat_style
+
+            figsize_arg = facet_kwargs.pop("figsize", None)
+            sharex_arg = facet_kwargs.pop("sharex", False)
+            sharey_arg = facet_kwargs.pop("sharey", False)
+            try:
+                current_plotter = Plotter(
+                    source_df,
+                    figsize=figsize_arg,
+                    sharex=sharex_arg,
+                    sharey=sharey_arg,
+                    style=style_arg,
+                ).facet(**facet_kwargs)
+            except Exception as exc:
+                return _fail(parser, batch, str(exc))
         elif op == "plot":
             plot_spec = _next_op_val("plot", None)
             plot_kwargs = parse_kv_spec(plot_spec, flag="-plot")
@@ -1847,7 +1889,10 @@ def _process_path(
                     current_plotter = create_plot(source_df, **plot_kwargs)
                 else:
                     kind = plot_kwargs.pop("kind", "line")
-                    current_plotter.plot(source_df, kind=kind, **plot_kwargs)
+                    if kind in ("hline", "vline", "hspan", "vspan"):
+                        current_plotter.plot(kind=kind, **plot_kwargs)
+                    else:
+                        current_plotter.plot(source_df, kind=kind, **plot_kwargs)
             except Exception as exc:
                 return _fail(parser, batch, str(exc))
 

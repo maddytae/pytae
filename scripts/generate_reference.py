@@ -897,9 +897,10 @@ Key Concepts:
     pytae figure options (`title`, `title_kws`, `consolidate_legends` = `"auto"` | `False` | `True`/`"figure"` | `"panel"`,
     `bbox_to_anchor`, `legend_*`, `tight_layout`, `subplots_adjust`, `hide_secondary_y`)
     and any `matplotlib.rcParams` key (scoped via `plt.style.context`, never mutates global state).
-  - Multi-Channel Aesthetics & Ribbons:
-    `kind="scatter"` supports `color=`, `shape=`, `size=` column mappings; `kind="line"` supports `color=`, `linetype=`;
-    `kind="ribbon"` draws shaded intervals via `ymin=`, `ymax=`.
+  - Multi-Channel Aesthetics, Ribbons & Reference Layers (all under `.plot(kind=...)`):
+    `kind="scatter"` supports `color=`, `shape=`, `size=`; `kind="line"` supports `color=`, `linetype=`;
+    `kind="ribbon"` draws shaded intervals (`ymin=`, `ymax=`);
+    `kind="hline" | "vline" | "hspan" | "vspan"` draws reference lines (`y=`/`x=`) and shaded bands (`ymin=`/`ymax=`, `xmin=`/`xmax=`).
   - Multi-Panel Dashboards (Mosaic Layouts) & Twin Axes:
     k = pt.Plotter('''
     AB
@@ -910,11 +911,11 @@ Key Concepts:
     `.set(on="all"|"primary"|"secondary"|"A"|["B","C"], exclude=..., xlim=, ylim=(0, None)|"symmetric",
           xmargin=, ymargin=, xfmt=, yfmt="compact"|"compact_axis"|"$M"|".1f%"|"abs_compact"|...,
           xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
-    `.apply(fn, on=..., exclude=...)`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()`.
-    CLI mirrors this via repeatable `-plot ... -set "..." -o chart.png`.
-  - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
-    pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
-    pt.Plotter.facet(penguins, rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
+    `.apply(fn, on=..., exclude=...)`.
+    CLI mirrors this 3-verb grammar via `-facet "..." -plot "..." -set "..." -o chart.png`.
+  - Small Multiples / 1D & 2D Multi-Layer Faceting (`.facet()` & CLI `-facet`, auto-scales `figsize`):
+    pt.Plotter(penguins).facet(by="species", ncols=3).plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+    pt.Plotter(penguins).facet(rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
 4.14. IPython & Jupyter Workbench (`import pytae as pt`)
@@ -1596,8 +1597,8 @@ k = (
 )
 k.save("dashboard.png", dpi=300)
 
-# 2. Small multiples / Auto-faceting
-pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+# 2. Small multiples / Faceting
+pt.Plotter(penguins).facet(by="species", ncols=3).plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm")
 ```
 
 Recipe 8: IPython & Jupyter Workbench Exploration, Checkpoints & Export

@@ -1284,6 +1284,27 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-fillna", "-pivot", "-wide", "-long"],
     ),
+    "facet": KeywordHelp(
+        name="facet",
+        flag="-facet SPEC",
+        syntax='pytae <path> -facet "by=<col>, ncols=<n>[, order=[...], sharex=true]" -plot "kind=..." [-set "..."]',
+        summary="Split a -plot chart into a 1D (by=) or 2D (rows=, cols=) small-multiples grid.",
+        description=(
+            "Mirrors Plotter.facet() in the CLI. Must precede -plot, allowing by= inside -plot to remain "
+            "free for series hue/stacking and supporting multi-layer faceted charts."
+        ),
+        options=[
+            "by=<col>, ncols=<n> : 1D facet grid across unique values of <col>.",
+            "rows=<col>, cols=<col> : 2D facet grid.",
+            "order=[v1, v2, ...] : Custom panel ordering.",
+            "sharex=true, sharey=true, figsize=(w, h), style=<str> : Shared scales and figure styling.",
+        ],
+        examples=[
+            'pytae sample:penguins -facet "rows=island, cols=sex, sharex=true, sharey=true" -plot "kind=scatter, x=bill_length_mm, y=bill_depth_mm, color=species" -set "on=all, grid=both" -o grid.png',
+            'pytae ecl.csv -facet "by=bank, ncols=2" -plot "kind=bar, x=quarter, y=value, by=stage, stacked=true" -plot "kind=hline, y=0, linestyle=--" -set "on=primary, yfmt=compact" -o ecl.png',
+        ],
+        see_also=["-plot", "-set"],
+    ),
     "plot": KeywordHelp(
         name="plot",
         flag="-plot SPEC",
@@ -1297,7 +1318,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "kind=<type> : Chart type (line, bar, barh, area, scatter, hexbin, pie, box, hist, kde, heatmap).",
             "x=<col> : X-axis column name (or value column for hist/kde).",
             "y=<col> : Y-axis column name (optional for 1D distributions or wide data).",
-            "by=<col> : Grouping / hue categorical column (combine with ncols=<n> to facet).",
+            "by=<col> : Grouping / hue categorical column (use -facet to split into panels).",
             "title=<str> : Chart or figure title.",
             "xlabel=<str>, ylabel=<str> : Axis labels.",
             "style=<bool|str> : True (pytae clean defaults), False (raw matplotlib), or matplotlib stylesheet name.",
@@ -1305,7 +1326,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         examples=[
             'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species" -o scatter.png',
-            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" -set "on=all, grid=both" -o facet.png',
+            'pytae sample:penguins -facet "by=species, ncols=3" -plot "kind=scatter, x=bill_length_mm, y=body_mass_g" -set "on=all, grid=both" -o facet.png',
             'pytae sample:penguins -plot "kind=hist, x=body_mass_g, style=seaborn-v0_8-whitegrid" -o hist.png',
             'pytae sample:tips -by day -agg "avg_bill=mean(total_bill)" -plot "kind=bar, x=day, y=avg_bill" -set "title=\'Avg Bill\', yfmt=\'$,.0f\', xrot=0" -o bar.png',
         ],

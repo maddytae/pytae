@@ -46,60 +46,60 @@ def _facet_frame():
 def test_facet_leaves_unfillable_grid_cells_blank():
     # 5 groups in a 2-column grid needs 3 rows (6 cells) -- the leftover cell must
     # stay blank, not become an empty/unused 6th axis.
-    plotter = Plotter.facet(_facet_frame(), by="species", ncols=2, x="x", y="y", kind="line")
+    plotter = Plotter(_facet_frame()).facet(by="species", ncols=2, x="x", y="y", kind="line")
     assert len(plotter.axd) == 5
     assert len(plotter.fig.axes) == 5
 
 
 def test_facet_one_axis_per_group_with_own_data():
     df = _facet_frame()
-    plotter = Plotter.facet(df, by="species", ncols=2, x="x", y="y", kind="line")
+    plotter = Plotter(df).facet(by="species", ncols=2, x="x", y="y", kind="line")
     assert set(plotter.axd.keys()) == {"Adelie", "Gentoo", "Chinstrap", "Emperor", "King"}
 
 
 def test_facet_sets_axis_titles_by_default():
-    plotter = Plotter.facet(_facet_frame(), by="species", ncols=2, x="x", y="y", kind="line")
+    plotter = Plotter(_facet_frame()).facet(by="species", ncols=2, x="x", y="y", kind="line")
     assert plotter.axd["Adelie"].get_title() == "Adelie"
 
 
 def test_facet_titles_can_be_disabled():
-    plotter = Plotter.facet(_facet_frame(), by="species", ncols=2, x="x", y="y", kind="line", titles=False)
+    plotter = Plotter(_facet_frame()).facet(by="species", ncols=2, x="x", y="y", kind="line", titles=False)
     assert plotter.axd["Adelie"].get_title() == ""
 
 
 def test_facet_respects_categorical_order():
     df = _facet_frame()
     df["species"] = pd.Categorical(df["species"], categories=["King", "Emperor", "Gentoo", "Chinstrap", "Adelie"])
-    plotter = Plotter.facet(df, by="species", x="x", y="y", kind="line")
+    plotter = Plotter(df).facet(by="species", x="x", y="y", kind="line")
     assert list(plotter.axd.keys()) == ["King", "Emperor", "Gentoo", "Chinstrap", "Adelie"]
 
 
 def test_facet_default_ncols_is_roughly_square():
-    plotter = Plotter.facet(_facet_frame(), by="species", x="x", y="y", kind="line")
+    plotter = Plotter(_facet_frame()).facet(by="species", x="x", y="y", kind="line")
     assert len(plotter.axd) == 5
 
 
 def test_facet_no_groups_raises():
     df = _facet_frame()
     with pytest.raises(ValueError, match="no groups found"):
-        Plotter.facet(df[0:0], by="species", x="x", y="y", kind="line")
+        Plotter(df[0:0]).facet(by="species", x="x", y="y", kind="line")
 
 
 def test_facet_auto_layout_on_fig():
-    plotter = Plotter.facet(_facet_frame(), by="species", ncols=2, x="x", y="y", kind="line")
+    plotter = Plotter(_facet_frame()).facet(by="species", ncols=2, x="x", y="y", kind="line")
     assert plotter.fig is not None
     assert len(plotter.axd) == 5
 
 
 def test_facet_restores_full_df_not_just_last_group():
     df = _facet_frame()
-    plotter = Plotter.facet(df, by="species", ncols=2, x="x", y="y", kind="line")
+    plotter = Plotter(df).facet(by="species", ncols=2, x="x", y="y", kind="line")
     pd.testing.assert_frame_equal(plotter.df, df)
 
 
 def test_facet_rejects_ncols_less_than_one():
     with pytest.raises(ValueError, match="ncols must be at least 1"):
-        Plotter.facet(_facet_frame(), by="species", ncols=0, x="x", y="y", kind="line")
+        Plotter(_facet_frame()).facet(by="species", ncols=0, x="x", y="y", kind="line")
 
 
 def test_kde_column_without_by_works():
@@ -250,7 +250,7 @@ def test_repr_png_returns_bytes():
 
 def test_facet_sharex_sharey():
     df = pd.DataFrame({"group": ["g1", "g2"], "x": [1, 2], "y": [3, 4]})
-    p = Plotter.facet(df, by="group", x="x", y="y", kind="line", sharex=True, sharey=True)
+    p = Plotter(df).facet(by="group", x="x", y="y", kind="line", sharex=True, sharey=True)
     assert len(p.axd) == 2
 
 
@@ -319,7 +319,7 @@ def test_control_kwargs_secondary_y_and_print_clip(capsys):
     assert "tip" in captured.out
 
 
-def test_auto_facet_by_and_ncols():
+def test_explicit_facet_by_and_ncols():
     import pytae as pt
 
     df = pd.DataFrame(
@@ -330,24 +330,16 @@ def test_auto_facet_by_and_ncols():
         }
     )
 
-    # 1. Deferred df.pt.plotter with by and ncols auto-facets
-    p1 = df.pt.plot(by="grp", ncols=3, style={"title": "Facet Title"}, kind="scatter", x="x", y="y")
+    # 1. Explicit .facet() with by and ncols
+    p1 = pt.Plotter(df, style={"title": "Facet Title"}).facet(by="grp", ncols=3).plot(kind="scatter", x="x", y="y")
     assert set(p1.axd.keys()) == {"g1", "g2", "g3"}
     assert p1.fig._suptitle.get_text() == "Facet Title"
 
-    # 2. pytae DataFrame df.plotter with by and ncols auto-facets
-    p2 = pt.DataFrame(df).plot(by="grp", ncols=3, kind="scatter", x="x", y="y")
+    # 2. Positional by in .facet("grp", ncols=3)
+    p2 = pt.Plotter(df).facet("grp", ncols=3).plot(kind="scatter", x="x", y="y")
     assert set(p2.axd.keys()) == {"g1", "g2", "g3"}
 
-    # 3. Class constructor Plotter(df, by=..., ncols=...) auto-facets
-    p3 = pt.Plotter(df, by="grp", ncols=3, kind="scatter", x="x", y="y")
-    assert set(p3.axd.keys()) == {"g1", "g2", "g3"}
-
-    # 4. col="grp" alias auto-facets
-    p4 = pt.Plotter(df, col="grp", ncols=3).plot(kind="scatter", x="x", y="y")
-    assert set(p4.axd.keys()) == {"g1", "g2", "g3"}
-
-    # 5. Non-faceted subplots (no by) still creates standard panels A, B
+    # 3. Non-faceted subplots (nrows/ncols without .facet()) create standard panels A, B
     p5 = pt.Plotter(df, nrows=1, ncols=2)
     assert set(p5.axd.keys()) == {"A", "B"}
 
@@ -450,20 +442,17 @@ def test_facet_layout_kwargs_conflict_error():
 
     df = pd.DataFrame({"grp": ["g1", "g2"], "x": [1, 2], "y": [3, 4]})
 
+    with pytest.raises(ValueError, match="Cannot combine 'mosaic' or 'nrows'/'ncols' with .facet"):
+        pt.Plotter(df, mosaic="AB").facet(by="grp", ncols=2)
+
+    with pytest.raises(ValueError, match="Cannot combine 'mosaic' or 'nrows'/'ncols' with .facet"):
+        pt.Plotter(df, nrows=1, ncols=2).facet(by="grp", ncols=2)
+
     with pytest.raises(ValueError, match="Cannot combine 'mosaic' with faceting"):
-        pt.Plotter(df, mosaic="AB", ncols=2, by="grp", kind="line", x="x", y="y")
+        pt.Plotter(df).facet(by="grp", ncols=2, mosaic="AB", kind="line", x="x", y="y")
 
     with pytest.raises(ValueError, match="Cannot combine 'nrows' with faceting"):
-        df.pt.plot(nrows=1, ncols=2, by="grp", kind="bar", x="x", y="y")
-
-    with pytest.raises(ValueError, match="Cannot combine 'mosaic' with faceting"):
-        pt.Plotter(df, "AB", by="grp", ncols=2, kind="scatter", x="x", y="y")
-
-    with pytest.raises(ValueError, match="Cannot combine 'mosaic' with faceting"):
-        pt.Plotter.facet(df, by="grp", ncols=2, mosaic="AB", kind="line", x="x", y="y")
-
-    with pytest.raises(ValueError, match="Cannot combine 'nrows' with faceting"):
-        pt.Plotter.facet(df, by="grp", ncols=2, nrows=1, kind="line", x="x", y="y")
+        pt.Plotter(df).facet(by="grp", ncols=2, nrows=1, kind="line", x="x", y="y")
 
 
 def test_plotter_init_immediate_plot_and_unexpected_kwargs():
@@ -528,7 +517,7 @@ def test_plotter_default_kind_layout_does_not_raise_keyerror():
     assert p.axd["A"].has_data()
 
     df_facet = pd.DataFrame({"g": ["x", "y"], "x": [1, 2], "y": [3, 4]})
-    pf = pt.Plotter.facet(df_facet, by="g", x="x", y="y")
+    pf = pt.Plotter(df_facet).facet(by="g", x="x", y="y")
     _ = pf.fig
     assert len(pf.axd) == 2
 
@@ -800,15 +789,10 @@ def test_plotter_box_plot_with_cat_col_zero():
 def test_plotter_faceting_with_by_zero():
     # Issue 8: faceting on by=0
     df = pd.DataFrame({0: ["a", "a", "b", "b"], "x": [1, 2, 3, 4], "y": [10, 20, 30, 40]})
-    p = pt.Plotter(df, by=0, ncols=2, kind="scatter", x="x", y="y")
+    p = pt.Plotter(df).facet(by=0, ncols=2).plot(kind="scatter", x="x", y="y")
     assert "a" in p.axd and "b" in p.axd
     assert p.axd["a"].has_data()
     assert p.axd["b"].has_data()
-
-    p_acc = df.pt.plot(by=0, ncols=2, kind="scatter", x="x", y="y")
-    assert "a" in p_acc.axd and "b" in p_acc.axd
-    assert p_acc.axd["a"].has_data()
-    assert p_acc.axd["b"].has_data()
 
 
 def test_plotter_mixed_y_aggregate_true():
@@ -1013,8 +997,8 @@ def test_configure_chaining_selectors_and_formatters():
     p.plot(df_bar, kind="bar", on="B", x="q", y="val")
 
     (
-        p.hline(0, on="primary", color="black", linestyle="--", linewidth=0.5)
-        .vline(0, on="A", color="grey")
+        p.plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.5)
+        .plot(kind="vline", x=0, on="A", color="grey")
         .set(on="all", xlabel="", xrot=45, xha="right", fontsize=9)
         .set(on="primary", exclude="B", ylim=(-1_000_000, 2_000_000), yfmt="compact")
         .set(on="secondary", ylim=(0, 20), yfmt="%")
@@ -1090,6 +1074,10 @@ def test_plotter_stateless_no_data_or_named_geoms():
     assert not hasattr(Plotter, "line")
     assert not hasattr(Plotter, "scatter")
     assert not hasattr(Plotter, "ribbon")
+    assert not hasattr(Plotter, "hline")
+    assert not hasattr(Plotter, "vline")
+    assert not hasattr(Plotter, "hspan")
+    assert not hasattr(Plotter, "vspan")
 
 
 def test_heatmap_colorbar_toggle_and_flush_spines():
@@ -1103,7 +1091,7 @@ def test_heatmap_colorbar_toggle_and_flush_spines():
 def test_facet_auto_figsize_and_save(tmp_path):
     df = pd.DataFrame({"g": ["a", "a", "b", "b", "c", "c", "d", "d"], "x": [1, 2] * 4, "y": [3, 4] * 4})
     out = tmp_path / "facet.png"
-    p = df.pt.plot(by="g", ncols=2, kind="line", x="x", y="y").save(str(out))
+    p = pt.Plotter(df).facet(by="g", ncols=2).plot(kind="line", x="x", y="y").save(str(out))
     assert out.exists()
     w, h = p.fig.get_size_inches()
     assert w >= 8.0 and h >= 6.0
@@ -1133,7 +1121,7 @@ def test_configure_data_labels_bar_scatter_line():
         .plot(df_bar, kind="bar", on="A", x="cat", y="val")
         .plot(df_scat, kind="scatter", on="A^", x="cat", y="rate", color="black")
         .plot(df_line, kind="line", on="B", x="x", y="y")
-        .hline(15.0, on="B", color="grey")
+        .plot(kind="hline", y=15.0, on="B", color="grey")
         .set(on="A", data_labels=".1f", data_labels_kws={"fontsize": 8, "padding": 3})
         .set(on="A^", data_labels=".1f%", data_labels_kws={"xytext": (0, -12), "color": "black"})
         .set(on="B", data_labels="compact")
@@ -1226,8 +1214,8 @@ def test_hspan_and_vspan():
         pt.Plotter(df, mosaic="AB")
         .plot(kind="line", on="A", x="x", y="y")
         .plot(kind="line", on="B", x="x", y="y")
-        .hspan(15, 25, on="primary", color="green", alpha=0.1)
-        .vspan(2, 3, on="A", color="blue", alpha=0.15)
+        .plot(kind="hspan", ymin=15, ymax=25, on="primary", color="green", alpha=0.1)
+        .plot(kind="vspan", xmin=2, xmax=3, on="A", color="blue", alpha=0.15)
     )
     _ = p.fig
     # Panel A got both hspan and vspan patches; panel B got only hspan
@@ -1321,7 +1309,7 @@ def test_plot_line_width_does_not_clobber_hline():
     df = pd.DataFrame({"x": [1, 2], "y": [10, 20]})
     p = (
         pt.Plotter(df)
-        .hline(15.0, color="grey", linewidth=0.5)
+        .plot(kind="hline", y=15.0, color="grey", linewidth=0.5)
         .plot(kind="line", x="x", y="y", width=3.0)
     )
     _ = p.fig
@@ -1347,7 +1335,7 @@ def test_box_palette_with_hspan_patch():
     df = pd.DataFrame({"g": ["A", "A", "B", "B"], "v": [1.0, 2.0, 3.0, 4.0]})
     p = (
         pt.Plotter(df)
-        .hspan(1.5, 3.5, color="yellow", alpha=0.2)
+        .plot(kind="hspan", ymin=1.5, ymax=3.5, color="yellow", alpha=0.2)
         .plot(kind="box", x="g", y="v", color={"A": "crimson", "B": "navy"})
     )
     _ = p.fig
@@ -1433,10 +1421,10 @@ def test_grammar_2d_facet_grid_deferred_multilayer():
         }
     )
     p = (
-        pt.Plotter.facet(df, rows="island", cols="sex", sharex=True, sharey=True)
+        pt.Plotter(df).facet(rows="island", cols="sex", sharex=True, sharey=True)
         .plot(kind="ribbon", x="x", ymin="lo", ymax="hi", color="steelblue", alpha=0.2)
         .plot(kind="line", x="x", y="y", color="black")
-        .hline(12.0, color="grey", linestyle="--")
+        .plot(kind="hline", y=12.0, color="grey", linestyle="--")
     )
     _ = p.fig
     assert set(p.axd.keys()) == {"Biscoe | F", "Biscoe | M", "Dream | F", "Dream | M"}
@@ -1477,3 +1465,49 @@ def test_auto_dual_axis_legend_and_set_formatters():
     _ = p_sep.fig
     assert p_sep.axd["A"].get_legend() is not None
     assert p_sep.axd["A^"].get_legend() is not None
+
+
+def test_facet_multi_dataframe_fanout_order_and_titles():
+    df_bars = pd.DataFrame(
+        {
+            "bank": ["TD", "TD", "RY", "RY", "BMO", "BMO"],
+            "date": ["Q1", "Q2", "Q1", "Q2", "Q1", "Q2"],
+            "val": [100, 120, 200, 210, 80, 90],
+        }
+    )
+    df_line = pd.DataFrame(
+        {
+            "bank": ["TD", "TD", "RY", "RY", "BMO", "BMO"],
+            "date": ["Q1", "Q2", "Q1", "Q2", "Q1", "Q2"],
+            "ratio": [12.0, 12.5, 13.0, 13.2, 11.5, 11.8],
+        }
+    )
+    p = (
+        pt.Plotter(df_bars, x="date")
+        .facet(
+            by="bank",
+            ncols=2,
+            order=["RY", "TD", "BMO"],
+            titles={"RY": "Royal Bank", "TD": "TD Bank", "BMO": "BMO"},
+        )
+        .plot(kind="bar", y="val")
+        .plot(df_line, kind="line", y="ratio", secondary_y=True, color="black", linestyle=":")
+        .set(on="primary", yfmt="compact")
+        .set(on="secondary", yfmt="%")
+    )
+    _ = p.fig
+    primary_keys = [k for k in p.axd if "^" not in k]
+    assert primary_keys == ["RY", "TD", "BMO"]
+    assert p.axd["RY"].get_title() == "Royal Bank"
+    assert p.axd["TD"].get_title() == "TD Bank"
+    assert {"RY^", "TD^", "BMO^"}.issubset(p.axd.keys())
+    for k in primary_keys:
+        assert p.axd[k].has_data()
+        assert p.axd[f"{k}^"].has_data()
+
+
+def test_facet_after_plot_raises_value_error():
+    df = pd.DataFrame({"g": ["a", "b"], "x": [1, 2], "y": [3, 4]})
+    p = pt.Plotter(df).plot(kind="line", x="x", y="y")
+    with pytest.raises(ValueError, match="must be called before .plot"):
+        p.facet(by="g")

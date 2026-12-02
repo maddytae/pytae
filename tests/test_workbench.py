@@ -486,3 +486,42 @@ def test_export_resolves_full_paths_by_default_and_supports_relative(
     assert '.to("out/copy.csv")' in rel_text
     assert "pt.read('s3://my-bucket/file.parquet')" in rel_text
     assert '.to("records")' in rel_text
+
+
+def test_ipython_pt_magic_complete_facet_plot_set() -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.figure
+
+    from pytae.ipython_ext import _PT_CLI_FLAGS
+
+    # Tab-completion flag registry includes all new flags
+    assert "-complete" in _PT_CLI_FLAGS
+    assert "-facet" in _PT_CLI_FLAGS
+    assert "-set" in _PT_CLI_FLAGS
+
+    df = pt.DataFrame(
+        {
+            "bank": ["RY", "RY", "TD"],
+            "quarter": ["Q1", "Q2", "Q1"],
+            "val": [100.0, 120.0, 80.0],
+        }
+    )
+    ns: dict[str, object] = {"df": df}
+
+    # 1. -complete via IPython %pt / pt.eval_cli returns completed DataFrame
+    completed = pt.eval_cli('df -complete "bank, quarter, fill=0"', ns)
+    assert isinstance(completed, pt.DataFrame)
+    assert len(completed) == 4
+
+    # 2. -facet + -plot + kind=hline + -set via IPython %pt returns matplotlib Figure
+    fig = pt.eval_cli(
+        'df -complete "bank, quarter, fill=0" '
+        '-facet "by=bank, ncols=2, sharex=true" '
+        '-plot "kind=bar, x=quarter, y=val" '
+        '-plot "kind=hline, y=50, linestyle=--" '
+        '-set "on=all, yfmt=compact, xrot=0"',
+        ns,
+    )
+    assert isinstance(fig, matplotlib.figure.Figure)
+    assert len(fig.axes) == 2

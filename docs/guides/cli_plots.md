@@ -239,7 +239,8 @@ pytae penguins.parquet \
 
 # Facet by species across 3 columns
 pytae penguins.parquet \
-  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" \
+  -facet "by=species, ncols=3" \
+  -plot "kind=scatter, x=bill_length_mm, y=body_mass_g" \
   -o scatter_facet.png
 ```
 
@@ -253,9 +254,9 @@ pytae penguins.parquet \
   -o flipper_box.png
 ```
 
-### 4. Axis Formatting, Multi-Layer Charts & `-set`
+### 4. Faceting (`-facet`), Multi-Layer Charts (`-plot`), & Axis Formatting (`-set`)
 
-Chain `-set` after `-plot` (mirroring `Plotter.set()` in Python) to configure titles, labels, formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), rotation (`xrot`), grids, and `data_labels` — and repeat `-plot` for layered / dual-axis charts:
+The CLI mirrors `Plotter` with 3 composable flags: **`-facet`** (grid layout) → **`-plot`** (any data or reference layer: `bar`, `line`, `scatter`, `ribbon`, `hline`, `vline`, `hspan`, `vspan`) → **`-set`** (titles, labels, formatters, limits, rotation, grid, `data_labels`):
 
 ```bash
 # Single-layer chart with -set axis formatting & value labels
@@ -264,6 +265,15 @@ pytae tips.parquet \
   -plot "kind=bar, x=day, y=avg_bill, style=seaborn-v0_8-whitegrid" \
   -set "title='Average Bill by Day', xlabel='Day of Week', ylabel='Average Bill', yfmt='$,.0f', xrot=0, data_labels='$.1f'" \
   -o daily_bill.svg
+
+# Faceted stacked bar + reference line + shaded band + -set formatting
+pytae ecl.parquet \
+  -facet "by=bank, ncols=2, sharex=true" \
+  -plot "kind=bar, x=quarter, y=value, by=stage, stacked=true" \
+  -plot "kind=hline, y=0, color=black, linestyle=--" \
+  -plot "kind=vspan, xmin=11, xmax=15, color=steelblue, alpha=0.12" \
+  -set "on=primary, yfmt=compact, xrot=90" \
+  -o ecl_facets.png
 
 # Dual-axis layered chart (-plot ... -plot ... -set ... -set ...)
 pytae tips.parquet \

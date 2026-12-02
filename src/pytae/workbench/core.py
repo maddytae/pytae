@@ -759,7 +759,9 @@ class Workbench:
                 args.bar is not None,
                 args.scatter is not None,
                 args.corr is not None,
+                args.facet is not None,
                 args.plot is not None,
+                args.plot_set is not None,
                 args.output is not None,
             ]
         )
