@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
 import polars as pl
@@ -3059,3 +3059,173 @@ def concat_polars(
         return pl.concat(pl_dfs, how="vertical", **kwargs)
     except (pl.exceptions.SchemaError, pl.exceptions.ShapeError, Exception):
         return pl.concat(pl_dfs, how="diagonal_relaxed", **kwargs)
+
+
+def complete_polars(
+    frame: pl.DataFrame | pl.LazyFrame,
+    *cols: str,
+    fill: Any = None,
+    by: Sequence[str] | None = None,
+    **domains: Any,
+) -> pl.DataFrame:
+    """Turn implicit missing combinations into explicit rows via a Cartesian grid left-join.
+
+    Parameters
+    ----------
+    frame : pl.DataFrame | pl.LazyFrame
+        Input table.
+    *cols : str
+        Column names whose observed unique non-null values form the completion grid.
+        Supports comma-separated strings (e.g. ``"bank, quarter"``).
+    fill : Any, optional
+        Value(s) to fill ONLY in newly created missing-combination rows (pre-existing nulls
+        in ``frame`` are preserved). Pass a ``dict`` (e.g. ``{"ecl": 0}``) or a scalar
+        (e.g. ``0``) to fill compatible non-key columns. Defaults to ``None`` (leave null).
+    by : Sequence[str] | None, optional
+        Grouping columns for per-group / nested completion.
+    **domains : Any
+        Explicit domain overrides for specific columns, e.g.
+        ``stage=["Stage 1", "Stage 2", "Stage 3"]``, ``year=range(2020, 2026)``,
+        or ``quarter=full_df["quarter"]``. Preserves explicit list order.
+    """
+    df = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
+    orig_cols = list(df.columns)
+    col_set = set(orig_cols)
+
+    pos_cols: list[str] = []
+    for c in cols:
+        if isinstance(c, str) and "," in c:
+            pos_cols.extend([part.strip() for part in c.split(",") if part.strip()])
+        else:
+            pos_cols.append(str(c).strip())
+
+    by_cols = list(by) if by else []
+    for bc in by_cols:
+        if bc not in col_set:
+            raise KeyError(f"complete(): group column '{bc}' not found in DataFrame")
+
+    key_specs: list[tuple[str, Any]] = []
+    seen: set[str] = set()
+    for c in pos_cols:
+        if c not in col_set:
+            raise KeyError(f"complete(): column '{c}' not found in DataFrame")
+        if c in domains:
+            raise ValueError(f"complete(): column '{c}' specified both positionally and as a domain keyword")
+        if c not in seen:
+            seen.add(c)
+            key_specs.append((c, None))
+
+    for c, vals in domains.items():
+        if c not in col_set:
+            raise KeyError(f"complete(): column '{c}' not found in DataFrame")
+        if c not in seen:
+            seen.add(c)
+            key_specs.append((c, vals))
+
+    if not key_specs:
+        raise ValueError("complete(): at least one column must be specified")
+
+    if isinstance(fill, Mapping):
+        for fc in fill:
+            if fc not in col_set:
+                raise KeyError(f"complete(): fill column '{fc}' not found in DataFrame")
+
+    if df.is_empty() and all(vals is None for _, vals in key_specs):
+        return df
+
+    def _to_domain_series(sub_df: pl.DataFrame, col: str, explicit: Any) -> pl.Series:
+        target_dtype = df.schema[col]
+        if explicit is not None:
+            if isinstance(explicit, pl.Series):
+                raw_vals = explicit.drop_nulls().to_list()
+            elif hasattr(explicit, "to_list") and not isinstance(explicit, (str, bytes)):
+                # pandas Series / Index / numpy array
+                raw_vals = [v for v in explicit.to_list() if v is not None and v == v]
+            elif isinstance(explicit, (str, bytes)):
+                raw_vals = [explicit]
+            else:
+                raw_vals = [v for v in explicit if v is not None and v == v]
+            # Preserve exact user-specified order while deduplicating
+            deduped = list(dict.fromkeys(raw_vals))
+            if not deduped:
+                return pl.Series(col, [], dtype=target_dtype)
+            s = pl.Series(col, deduped)
+            if s.dtype != target_dtype:
+                try:
+                    s = s.cast(target_dtype)
+                except Exception:
+                    s = s.cast(target_dtype, strict=False)
+            return s
+        return sub_df[col].drop_nulls().unique(maintain_order=True).sort()
+
+    key_cols = [c for c, _ in key_specs]
+    protected_cols = set(key_cols) | set(by_cols)
+
+    def _complete_one(sub_df: pl.DataFrame, fixed_by_vals: dict[str, Any] | None = None) -> pl.DataFrame:
+        grid: pl.DataFrame | None = None
+        for col, explicit in key_specs:
+            s = _to_domain_series(sub_df, col, explicit)
+            part_df = pl.DataFrame({col: s})
+            grid = part_df if grid is None else grid.join(part_df, how="cross")
+
+        assert grid is not None
+        if fixed_by_vals:
+            for bc, bval in fixed_by_vals.items():
+                if bc not in grid.columns:
+                    grid = grid.with_columns(pl.lit(bval).cast(df.schema[bc]).alias(bc))
+            join_keys = [c for c in [*by_cols, *key_cols] if c in grid.columns]
+            # Deduplicate join_keys preserving order
+            join_keys = list(dict.fromkeys(join_keys))
+        else:
+            join_keys = key_cols
+
+        marker = "_pytae_complete_existing_"
+        while marker in col_set:
+            marker += "_"
+
+        marked = sub_df.with_columns(pl.lit(True).alias(marker))
+        joined = grid.join(marked, on=join_keys, how="left")
+
+        if fill is not None:
+            fill_exprs: list[pl.Expr] = []
+            if isinstance(fill, Mapping):
+                for fc, fval in fill.items():
+                    fill_exprs.append(
+                        pl.when(pl.col(marker).is_null())
+                        .then(pl.lit(fval).cast(df.schema[fc], strict=False))
+                        .otherwise(pl.col(fc))
+                        .alias(fc)
+                    )
+            else:
+                for col_name in orig_cols:
+                    if col_name in protected_cols:
+                        continue
+                    dt = df.schema[col_name]
+                    is_compat = (
+                        (isinstance(fill, bool) and dt == pl.Boolean)
+                        or (isinstance(fill, (int, float)) and not isinstance(fill, bool) and dt.is_numeric())
+                        or (isinstance(fill, str) and dt in (pl.Utf8, pl.String))
+                    )
+                    if is_compat:
+                        fill_exprs.append(
+                            pl.when(pl.col(marker).is_null())
+                            .then(pl.lit(fill).cast(dt, strict=False))
+                            .otherwise(pl.col(col_name))
+                            .alias(col_name)
+                        )
+            if fill_exprs:
+                joined = joined.with_columns(fill_exprs)
+
+        return joined.drop(marker).select(orig_cols)
+
+    if by_cols:
+        if df.is_empty():
+            return df
+        parts = df.partition_by(by_cols, maintain_order=True)
+        completed_parts: list[pl.DataFrame] = []
+        for part in parts:
+            fixed = {bc: part[bc][0] for bc in by_cols}
+            completed_parts.append(_complete_one(part, fixed_by_vals=fixed))
+        return pl.concat(completed_parts, how="vertical")
+
+    return _complete_one(df)

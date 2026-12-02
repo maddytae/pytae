@@ -157,6 +157,52 @@ flat = df.pt.explode("tags")
 
 ---
 
+## Panel & Time-Series Completion (`complete` / `-complete`)
+
+Turns **implicit missing combinations** into **explicit rows** (inspired by `tidyr::complete()`) so `lag()`, `rolling_mean()`, and stacked/time-series plots never silently skip missing periods or categories.
+
+### Python API (`df.complete()` / `df.by(...).complete()` / `pt.complete()`)
+
+```python
+import pytae as pt
+
+# 1. Cross observed unique values (newly added rows get null)
+df.complete("bank", "quarter")
+
+# 2. Fill ONLY newly added rows (pre-existing real nulls stay untouched)
+df.complete("bank", "quarter", fill={"ecl": 0})
+df.complete("bank, quarter", fill=0)
+
+# 3. Explicit domain kwargs (works even when a category/year has 0 rows in a subset)
+df.complete(
+    "bank",
+    stage=["Stage 1", "Stage 2", "Stage 3"],
+    year=range(2020, 2026),
+    fill={"ecl": 0},
+)
+
+# 4. Borrow full domain from an unfiltered DataFrame
+sub_df.complete("bank", quarter=full_df["quarter"], fill={"ecl": 0})
+
+# 5. Per-group / nested completion (only crosses banks x quarters within each country)
+df.by("country").complete("bank", "quarter", fill={"ecl": 0})
+```
+
+### CLI (`-complete`)
+
+```bash
+# Observed completion with scalar fill
+pytae ecl.csv -complete "bank, quarter, fill=0" -o completed.csv
+
+# Explicit domain list + dict fill
+pytae ecl.csv -complete "bank, stage=['Stage 1', 'Stage 2', 'Stage 3'], fill={'ecl': 0}" -o completed.csv
+
+# Grouped completion within each country
+pytae ecl.csv -by country -complete "bank, quarter, fill=0" -o completed.csv
+```
+
+---
+
 ## When to Use `-pivot` Instead of `-wide`
 
 | Scenario | Use `-wide` | Use `-pivot` |

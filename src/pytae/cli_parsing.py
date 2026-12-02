@@ -1141,6 +1141,17 @@ def parse_kv_spec(raw: str | None, *, flag: str) -> dict[str, Any]:
             val = False
         elif raw_val.lower() in ("none", "null"):
             val = None
+        elif (
+            (raw_val.startswith("(") and raw_val.endswith(")"))
+            or (raw_val.startswith("[") and raw_val.endswith("]"))
+            or (raw_val.startswith("{") and raw_val.endswith("}"))
+        ):
+            import ast
+
+            try:
+                val = ast.literal_eval(raw_val)
+            except (ValueError, SyntaxError):
+                val = raw_val
         else:
             try:
                 val = int(raw_val)

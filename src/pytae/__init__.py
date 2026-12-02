@@ -37,7 +37,7 @@ from pytae.validation import (
     validate_pipeline,
 )
 
-__version__ = "3.15.2"
+__version__ = "3.15.3"
 
 DATA_PATH = Path(__file__).resolve().parent / "datasets"
 _DATASET_NAMES = tuple(sorted(p.stem for p in DATA_PATH.glob("*.parquet")))
@@ -308,6 +308,17 @@ def wide(
     **kwargs: Any,
 ) -> DataFrame:
     return DataFrame(df).wide(r=r, c=c, v=v, **kwargs)
+
+
+def complete(
+    df: Any,
+    *cols: str,
+    fill: Any = None,
+    **domains: Any,
+) -> DataFrame:
+    if isinstance(df, GroupedDataFrame):
+        return df.complete(*cols, fill=fill, **domains)
+    return DataFrame(df).complete(*cols, fill=fill, **domains)
 
 
 def clean_columns(df: Any, **opts: Any) -> DataFrame:
@@ -610,6 +621,7 @@ __all__ = [
     "concat",
     "long",
     "wide",
+    "complete",
     "pivot",
     "cols",
     "schema",

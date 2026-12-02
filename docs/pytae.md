@@ -170,7 +170,7 @@ Pytae establishes a single, uniform missing value architecture: **all missing va
 ### 5. Decoupled Compute & Presentation Engines
 
 Pytae enforces a clean separation of concerns between high-throughput data processing and output rendering:
-- **Compute in Polars, Visualize in Plotter**: High-performance transformations execute in the multithreaded SIMD Polars core; visualizations route through Pytae's native `Plotter` engine (`df.plot()`). Pytae strictly prohibits implicit in-plot aggregations, ensuring pipelines remain predictable, performant, and reproducible.
+- **Compute in Polars, Visualize in Plotter**: High-performance transformations execute in the multithreaded SIMD Polars core; visualizations route through Pytae's unified stateless `Plotter` engine (`df.plot(kind=...)` / `pt.Plotter(df).plot(kind=...)`). Pytae strictly prohibits implicit in-plot aggregations, ensuring pipelines remain predictable, performant, and reproducible.
 - **Adaptive Terminal & Pipeline Presentation**: In an interactive TTY, outputs display formatted ASCII/Unicode tables sized to terminal width; when piped into Unix tools (`grep`, `awk`), Pytae switches to clean delimited streams.
 - 👉 **Interactive Plotting Notebook**: [notebooks/plotting/plotting.ipynb](notebooks/plotting/plotting.ipynb)
 
@@ -378,7 +378,7 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Cross-Tab** | **[pivot.ipynb](notebooks/library/pivot.ipynb)** | **[pivot.md](guides/pivot.md)** | `pivot`, `r=`, `c=`, `v=`, `a=`, `f_v=`, flat 1D columns (no MultiIndex traps) |
 | **Deduplication** | **[distinct.ipynb](notebooks/library/distinct.ipynb)** | **[distinct.md](guides/distinct.md)** | `distinct`, whole-table deduplication, subset uniqueness, `keep='first'\|'last'\|'none'` |
 | **Slicing** | **[head_tail.ipynb](notebooks/library/head_tail.ipynb)** | **[head_tail.md](guides/head_tail.md)** | `arrange` + `head`/`tail`, group-aware with `by`, percentage `prop=`, ties `with_ties=` |
-| **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), and `explode` (unnesting list/array columns) |
+| **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), `complete` (panel/grid completion), and `explode` (unnesting list/array columns) |
 | **Relational Joins**| **[join.ipynb](notebooks/library/join.ipynb)** | **[join.md](guides/join.md)** | `df.join`, `pt.join`, `pt.concat`, inner/left/right/full/semi/anti/cross, colon keys, `validate` |
 | **Masking & Privacy**| **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[mask.md](guides/mask.md)** | `mask`, `unmask`, `alias`, `-mask`, `-unmask`, `-alias`, SHA-256 hash, salt, redact, readable aliases, key encryption, vault tokenization |
 | **IPython Workbench**| — | **[ipython.md](ipython.md)** | `import pytae as pt`, `%pt`/`%%pt`, `%%pt -sql`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`, `-history`, `-load` |
@@ -386,7 +386,7 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Inspection** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[inspect.md](guides/inspect.md)** | `-cols`, `-dtype`, `-shape`, `-nulls`, `-head`, `-tail`, `-glimpse`, `-summary`, `-freq`, `-hist`, `-bar`, `-scatter`, `-corr` |
 | **Multi-File** | **[join.ipynb](notebooks/library/join.ipynb)** | **[multi_file.md](guides/multi_file.md)** | Multi-table pipelines (`alias=source`), multi-file globbing (`*.parquet`), multi-table joining, batch inputs, pipes, Unix redirection |
 | **SQL Engine** | **[sql.ipynb](notebooks/library/sql.ipynb)** | **[sql.md](guides/sql.md)** | `df.sql()`, `pt.sql()`, `-sql` native Polars SQL engine (SQLContext) on data and files |
-| **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `Plotter(..., style={...})`, `.set()`, `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
+| **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `pt.plot()`, `Plotter(..., style={...}).plot(df, kind=...)`, `.set()`, CLI `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
 | **Doc Search & MCP** | — | — | `pytae -doc <query>`, `pt.doc()`, `pytae -mcp` stdio JSON-RPC 2.0 server for Copilot/Cursor |
 | **Comparisons** | **[vs. Pandas](comparisons/comparison_to_pandas.md)**<br>**[vs. dplyr](comparisons/comparison_to_dplyr.md)**<br>**[vs. SAS](comparisons/comparison_to_sas.md)** | — | Pytae vs. Pandas vs. dplyr vs. SAS, core architecture, "one and only one obvious way" |
 | **Benchmarks** | **[benchmarks.ipynb](benchmarks/benchmarks.ipynb)** | **[run_benchmarks.py](benchmarks/run_benchmarks.py)**<br>**[README](benchmarks/README.md)** | Reproducible 5M-row speed benchmarks: Pytae vs. Pandas/dplyr/SAS, timings & plots |

@@ -157,6 +157,7 @@ _CLI_FLAGS = {
     "-vault",
     "-long",
     "-wide",
+    "-complete",
     "-pivot",
     "-o",
     "-out_dir",
@@ -186,6 +187,7 @@ _CLI_FLAGS = {
     "-scatter",
     "-corr",
     "-plot",
+    "-set",
     "-browse",
     "-doc",
     "-mcp",
@@ -725,6 +727,14 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         "for aggregation or 2D contingency tables, use -pivot",
     )
     parser.add_argument(
+        "-complete",
+        dest="complete",
+        default=None,
+        metavar="SPEC",
+        action=_OrderedAppend,
+        help='turn implicit missing combinations into explicit rows (pytae complete()); e.g. -complete "bank, quarter, fill=0"',
+    )
+    parser.add_argument(
         "-pivot",
         dest="pivot",
         nargs="?",
@@ -867,10 +877,18 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
     parser.add_argument(
         "-plot",
         dest="plot",
-        action=_OrderedStore,
+        action=_OrderedAppend,
         default=None,
         metavar="SPEC",
-        help='render visualization using pytae Plotter; e.g. -plot "kind=scatter, x=col1, y=col2, title=\'My Plot\', style=seaborn-v0_8-whitegrid"',
+        help='render visualization using pytae Plotter; repeatable for layered charts; e.g. -plot "kind=scatter, x=col1, y=col2, color=grp"',
+    )
+    parser.add_argument(
+        "-set",
+        dest="plot_set",
+        action=_OrderedAppend,
+        default=None,
+        metavar="SPEC",
+        help='configure axes, labels, limits, ticks, and formatters on the active -plot figure; repeatable; e.g. -set "xlabel=Day, ylabel=Bill, yfmt=\'$,.0f\', xrot=0, grid=y"',
     )
     parser.add_argument(
         "-progress",
@@ -1229,6 +1247,7 @@ def main(argv: list[str] | None = None) -> int:
             args.dropna is not None,
             args.long is not None,
             args.wide is not None,
+            args.complete is not None,
             args.pivot is not None,
             args.select,
             args.filter,
@@ -1248,6 +1267,7 @@ def main(argv: list[str] | None = None) -> int:
             args.meta,
             args.diff is not None,
             args.plot is not None,
+            args.plot_set is not None,
         ]
     )
 
@@ -1277,6 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
             args.dropna is not None,
             args.long is not None,
             args.wide is not None,
+            args.complete is not None,
             args.pivot is not None,
             args.clean_columns is not None,
             args.mask is not None,
@@ -1287,6 +1308,7 @@ def main(argv: list[str] | None = None) -> int:
             args.join,
             args.concat,
             args.plot is not None,
+            args.plot_set is not None,
         ]
     )
     if is_clip and args.shape and wants_df:
@@ -1300,6 +1322,7 @@ def main(argv: list[str] | None = None) -> int:
         args.by is not None
         and args.agg is None
         and not args.mutate
+        and args.complete is None
         and args.head is None
         and args.tail is None
         and args.count is None

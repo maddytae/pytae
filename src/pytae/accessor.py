@@ -150,6 +150,9 @@ class _BasePtAccessor:
     ) -> DataFrame:
         return DataFrame(self._obj).long(cols=cols, id_vars=id_vars, c=c, v=v, r=r)
 
+    def complete(self, *cols: str, fill: Any = None, **domains: Any) -> DataFrame:
+        return DataFrame(self._obj).complete(*cols, fill=fill, **domains)
+
     def wide(
         self,
         r: str | Sequence[str] | None = None,

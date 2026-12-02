@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [3.15.3] - 2026-12-01
+
+### Added
+- **Panel & Time-Series Completion (`.complete()` / `pt.complete()` / `-complete`)**:
+  - Turns implicit missing combinations into explicit rows via a Cartesian grid left-join (`df.complete("bank", "quarter", fill={"ecl": 0})`).
+  - Supports explicit domain kwargs (`stage=["Stage 1", "Stage 2", "Stage 3"]`, `year=range(2020, 2026)`, `quarter=full_df["quarter"]`) preserving user-specified order even when values are absent from a filtered subset.
+  - `fill=` (dict or scalar) fills **only newly inserted rows**, leaving pre-existing real `null`s untouched.
+  - Supports per-group / nested completion via `df.by("country").complete("bank", "quarter", fill=0)` and CLI `-by country -complete "bank, quarter, fill=0"`.
+- **CLI `-set` Flag & Multi-Layer `-plot` (`src/pytae/cli.py`, `src/pytae/cli_run.py`)**:
+  - Added repeatable `-set SPEC` mirroring `Plotter.set()` (`xlabel`, `ylabel`, `yfmt`, `xfmt`, `ylim`, `xrot`, `grid`, `data_labels`, `on=all|primary|secondary|A|A^`) for 1-to-1 parity between Python and CLI.
+  - Made `-plot` repeatable for layered and dual-axis CLI charts (`-plot "kind=bar, ..." -plot "kind=line, on=A^, ..." -set ... -o out.png`).
+  - Extended `parse_kv_spec()` to parse Python tuple/list/dict literals (e.g. `ylim=(0, None)`, `stage=['Stage 1', 'Stage 2']`, `fill={'ecl': 0}`).
+- **Grammar-of-Graphics Plotting Capabilities (`src/pytae/plotting.py`)**:
+  - Added `kind="ribbon"` (`ymin=`, `ymax=`) for shaded confidence/range bands.
+  - Added multi-channel column aesthetics: `color=`, `shape=`, `size=` on `kind="scatter"`, and `color=`, `linetype=` on `kind="line"`.
+  - Added 2D multi-layer `Plotter.facet(df, rows=..., cols=...)` supporting deferred `.plot(...)` / `.hline(...)` chaining across every facet panel.
+  - Changed `consolidate_legends` default to `"auto"` so dual-axis (`A` + `A^`) panels automatically merge their legends onto the primary panel (opt out with `consolidate_legends=False`).
+
+### Changed
+- **Stateless `Plotter.plot(df=None, *, kind="line", ...)` (Removed `Plotter.data()` & Kwarg Carryover)**:
+  - Removed `Plotter.data()`, `last_kwargs`, and mutable sibling carryover; base data defaults are now passed explicitly to `Plotter(df, x=..., y=...)` and per-layer DataFrames are passed directly as `.plot(df_layer, kind=...)` without mutating `self.df`.
+  - Updated `docs/guides/plotting.md`, `docs/guides/cli_plots.md`, `docs/guides/reshape.md`, `docs/notebooks/plotting/plotting.ipynb` (including a new 10-panel mosaic kitchen-sink showcase), `readme.md`, and generated reference files.
+
 ## [3.15.2] - 2026-11-30
 
 ### Fixed

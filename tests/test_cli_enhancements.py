@@ -234,3 +234,39 @@ def test_cli_plot_headless_backend_notice(tmp_path, capsys):
     assert "headless 'Agg' backend" in err
     assert "sudo apt install python3-tk" in err
 
+
+def test_cli_plot_with_set_and_multi_layer(tmp_path):
+    df = pd.DataFrame({"day": ["Thur", "Fri", "Sat"], "bill": [18.0, 22.0, 25.0], "tip": [2.75, 3.5, 4.1]})
+    path = _write_csv(tmp_path, df)
+    out_png = tmp_path / "dual_set.png"
+
+    exit_code = cli.main(
+        [
+            path,
+            "-plot",
+            "kind=bar, x=day, y=bill",
+            "-plot",
+            "kind=line, x=day, y=tip, on=A^, color=crimson",
+            "-set",
+            "on=A, xlabel='Day of Week', ylabel='Bill', yfmt='$,.0f', xrot=0, ylim=(0, None), grid=y",
+            "-set",
+            "on=A^, ylabel='Tip', yfmt='$.2f'",
+            "-o",
+            str(out_png),
+        ]
+    )
+    assert exit_code == 0
+    assert out_png.exists()
+    assert out_png.stat().st_size > 0
+
+
+def test_cli_set_without_plot_errors(tmp_path, capsys):
+    df = pd.DataFrame({"x": [1, 2], "y": [3, 4]})
+    path = _write_csv(tmp_path, df)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main([path, "-set", "xrot=0"])
+    assert exc_info.value.code == 2
+    err = capsys.readouterr().err
+    assert "-set requires a preceding -plot" in err
+

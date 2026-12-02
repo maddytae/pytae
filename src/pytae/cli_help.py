@@ -1261,6 +1261,29 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-o", "-dlim", "-encoding"],
     ),
+    "complete": KeywordHelp(
+        name="complete",
+        flag="-complete SPEC",
+        syntax='pytae <path> [-by <grp>] -complete "<col1>, <col2>[, <col3>=[...], fill=0]"',
+        summary="Turn implicit missing combinations into explicit rows (panel/time-series completion).",
+        description=(
+            "Crosses specified columns into a complete Cartesian grid and left-joins the data onto it. "
+            "Supports explicit domain lists (e.g. stage=['Stage 1', 'Stage 2', 'Stage 3']), optional fill= "
+            "(scalar or dict, applied only to newly inserted rows), and preceding -by for per-group completion."
+        ),
+        options=[
+            "<col1>, <col2> : Columns whose observed unique non-null values form the completion grid.",
+            "<col>=[v1, v2, ...] : Explicit domain list (preserves order even if values are absent in the subset).",
+            "fill=<scalar|dict> : Value(s) to fill ONLY newly inserted rows (pre-existing nulls stay untouched).",
+            "-by <grp> : Perform completion independently within each group.",
+        ],
+        examples=[
+            'pytae ecl.csv -complete "bank, quarter, fill=0"',
+            'pytae ecl.csv -complete "bank, stage=[\'Stage 1\', \'Stage 2\', \'Stage 3\'], fill={\'ecl\': 0}"',
+            'pytae ecl.csv -by country -complete "bank, quarter, fill=0"',
+        ],
+        see_also=["-fillna", "-pivot", "-wide", "-long"],
+    ),
     "plot": KeywordHelp(
         name="plot",
         flag="-plot SPEC",
@@ -1282,11 +1305,11 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         examples=[
             'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species" -o scatter.png',
-            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" -o facet.png',
+            'pytae sample:penguins -plot "kind=scatter, x=bill_length_mm, y=body_mass_g, by=species, ncols=3" -set "on=all, grid=both" -o facet.png',
             'pytae sample:penguins -plot "kind=hist, x=body_mass_g, style=seaborn-v0_8-whitegrid" -o hist.png',
-            'pytae sample:tips -by day -agg "avg_bill=mean(total_bill)" -plot "kind=bar, x=day, y=avg_bill, title=\'Avg Bill\'" -o bar.png',
+            'pytae sample:tips -by day -agg "avg_bill=mean(total_bill)" -plot "kind=bar, x=day, y=avg_bill" -set "title=\'Avg Bill\', yfmt=\'$,.0f\', xrot=0" -o bar.png',
         ],
-        see_also=["-hist", "-bar", "-scatter", "-corr"],
+        see_also=["-set", "-hist", "-bar", "-scatter", "-corr"],
     ),
     "session": KeywordHelp(
         name="session",
@@ -1430,25 +1453,24 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
     ),
     "set": KeywordHelp(
         name="set",
-        flag="%set [key=value | save | reset]",
-        syntax="%set [max_rows=20 max_cols=12 float_precision=2 comma=true | save | reset]",
-        summary="Configure or persist Pytae IPython / Jupyter display formatting settings.",
+        flag="-set SPEC | %set [key=value | save | reset]",
+        syntax='pytae <path> -plot "..." -set "xlabel=..., yfmt=..., xrot=0"  |  %set [max_rows=20 comma=true | save | reset]',
+        summary="Configure CLI -plot axes/labels/formatters (-set) or IPython display settings (%set).",
         description=(
-            "Inspects or updates display settings in IPython and Jupyter:\n"
+            "In CLI pipelines (`-set`, must follow `-plot`), mirrors `Plotter.set()` to style axes, labels, "
+            "formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), tick rotation (`xrot`), grids, and `data_labels`.\n"
+            "In IPython / Jupyter (`%set`), inspects or updates display settings:\n"
             "- '%set': Displays all current display settings.\n"
             "- '%set max_rows=20 float_precision=2 comma=true': Updates settings for the current session.\n"
             "- '%set save': Persists current display settings to ~/.pytae/config.json.\n"
             "- '%set reset': Resets settings back to defaults."
         ),
         options=[
-            "max_rows=<int> : Number of rows displayed in table previews (default: 10).",
-            "max_cols=<int|none> : Number of columns displayed in previews (default: none/all).",
-            "float_precision=<int|none> : Decimal places for floating-point values (default: none/auto).",
-            "comma=<true|false> : Thousands grouping comma formatting (default: false).",
-            "save : Persist active settings to ~/.pytae/config.json.",
-            "reset : Reset display settings to defaults.",
+            "CLI -set: on=all|primary|secondary|A|A^, title=, xlabel=, ylabel=, xfmt=, yfmt=, xlim=, ylim=, xrot=, grid=, data_labels=, fontsize=.",
+            "IPython %set: max_rows=<int>, max_cols=<int|none>, float_precision=<int|none>, comma=<true|false>, save, reset.",
         ],
         examples=[
+            'pytae sample:tips -by day -agg "avg=mean(total_bill)" -plot "kind=bar, x=day, y=avg" -set "xlabel=Day, ylabel=Bill, yfmt=\'$,.0f\', xrot=0" -o bill.png',
             "%set max_rows=25",
             "%set comma=true float_precision=2",
             "%set save",
