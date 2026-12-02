@@ -527,7 +527,7 @@ class Plotter:
     """
     Fluent, Grammar-of-Graphics Matplotlib wrapper for pytae DataFrames.
 
-    Chain `Plotter(df, x=...)` -> `.plot(kind=...)` -> `.hline()` / `.vspan()` -> `.set()` / `.apply()` -> `.save()` / `.show()`.
+    Chain `Plotter(df, x=...)` -> `.facet(by=...)` (optional) -> `.plot(kind=...)` -> `.hline()` / `.vspan()` -> `.set()` / `.apply()` -> `.save()` / `.show()`.
     Figure-level layout, legend consolidation, and scoped `rcParams` overrides live in `style={...}`
     and are applied automatically whenever the figure is displayed, saved, or accessed via `.fig`.
     """
@@ -560,7 +560,12 @@ class Plotter:
             facet_kwargs.pop("cols", None)
             facet_kwargs.pop("facet", None)
             ncols = facet_kwargs.pop("ncols", None)
-            return cls.facet(df, by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
+            figsize = facet_kwargs.pop("figsize", None)
+            sharex = facet_kwargs.pop("sharex", False)
+            sharey = facet_kwargs.pop("sharey", False)
+            style = facet_kwargs.pop("style", True)
+            plotter = cls(df, figsize=figsize, sharex=sharex, sharey=sharey, style=style, _is_facet_grid=True)
+            return plotter.facet(by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
 
         return super().__new__(cls)
 
@@ -582,6 +587,9 @@ class Plotter:
         self._initialized = True
 
         self._style_opts, self._rc_context = _parse_style(style)
+        self._figsize = figsize
+        self._sharex = sharex
+        self._sharey = sharey
         self._layout_dirty = True
         self._fig_legend: Any = None
         self._configured_axes: dict[str, set[str]] = {}
@@ -595,6 +603,8 @@ class Plotter:
             if mosaic is None:
                 mosaic = df
                 df = None
+
+        self._explicit_layout = mosaic is not None or nrows is not None or ncols is not None
 
         if mosaic is None and (nrows is not None or ncols is not None):
             nrows = nrows or 1
@@ -671,36 +681,43 @@ class Plotter:
                 return v
         raise KeyError(f"No plotted data found for axis {on!r}; available: {list(self.tables)}")
 
-    @classmethod
     def facet(
-        cls,
-        df: Any,
+        self,
         by: Any = None,
         *,
         rows: Any = None,
         cols: Any = None,
         ncols: int | None = None,
         sort: bool = True,
-        titles: bool = True,
+        order: Any = None,
+        titles: bool | dict[Any, str] = True,
         figsize: tuple[float, float] | None = None,
-        sharex: bool = False,
-        sharey: bool = False,
-        style: bool | str | dict[str, Any] = True,
+        sharex: bool | None = None,
+        sharey: bool | None = None,
         **plot_kwargs,
     ) -> Plotter:
-        """Build a 1D (`by=`) or 2D (`rows=`, `cols=`) small-multiples grid.
+        """Split this Plotter into a 1D (`by=`) or 2D (`rows=`, `cols=`) small-multiples grid.
 
-        Can be used either one-shot (`Plotter.facet(df, by='species', kind='scatter', x=..., y=...)`)
-        or deferred for multi-layer chaining (`Plotter.facet(df, rows='island', cols='sex').scatter(...).hline(0)`).
+        Call before `.plot(...)`:
+        `pt.Plotter(df, x="date", figsize=(10, 8)).facet(by="bank", ncols=2, order=[...]).plot(kind="bar", ...)`
         """
         _check_no_aggregation(plot_kwargs)
-        df = _to_pandas(df)
+        if self.plot_kwargs_store:
+            raise ValueError("Plotter.facet() must be called before .plot().")
+        if self._explicit_layout:
+            raise ValueError("Cannot combine 'mosaic' or 'nrows'/'ncols' with .facet().")
 
-        def _ordered_levels(col_name: Any) -> list[Any]:
-            if isinstance(df[col_name].dtype, pd.CategoricalDtype):
-                present = set(df[col_name].dropna().unique())
-                return [g for g in df[col_name].cat.categories if g in present]
-            vals = list(pd.unique(df[col_name].dropna()))
+        layer_df = self.df
+        if layer_df is None:
+            raise ValueError("Plotter.facet(): no DataFrame provided. Pass df to Plotter(df) first.")
+
+        def _ordered_levels(col_name: Any, explicit_order: Any = None) -> list[Any]:
+            present = set(layer_df[col_name].dropna().unique())
+            if explicit_order is not None:
+                return [g for g in explicit_order if g in present]
+            if isinstance(layer_df[col_name].dtype, pd.CategoricalDtype):
+                return [g for g in layer_df[col_name].cat.categories if g in present]
+            vals = list(pd.unique(layer_df[col_name].dropna()))
             return sorted(vals) if sort else vals
 
         plot_kwargs = dict(plot_kwargs)
@@ -714,8 +731,10 @@ class Plotter:
         suptitle = plot_kwargs.pop("suptitle", None) or plot_kwargs.pop("title", None)
 
         facet_subsets: dict[str, pd.DataFrame] = {}
+        facet_key_map: dict[str, Any] = {}
         panel_titles: dict[str, str] = {}
         row_labels: dict[str, str] = {}
+        title_map = titles if isinstance(titles, dict) else {}
 
         if rows is not None or cols is not None:
             if by is not None:
@@ -730,29 +749,31 @@ class Plotter:
                 for c_idx, c_val in enumerate(col_vals):
                     if rows is not None and cols is not None:
                         key = f"{r_val} | {c_val}"
-                        mask = (df[rows] == r_val) & (df[cols] == c_val)
+                        mask = (layer_df[rows] == r_val) & (layer_df[cols] == c_val)
                     elif rows is not None:
                         key = str(r_val)
-                        mask = df[rows] == r_val
+                        mask = layer_df[rows] == r_val
                     else:
                         key = str(c_val)
-                        mask = df[cols] == c_val
+                        mask = layer_df[cols] == c_val
                     grid_row.append(key)
-                    facet_subsets[key] = df[mask]
+                    facet_subsets[key] = layer_df[mask]
+                    facet_key_map[key] = (r_val, c_val)
                     if titles:
                         if rows is not None and cols is not None:
                             if r_idx == 0:
-                                panel_titles[key] = str(c_val)
+                                panel_titles[key] = title_map.get(c_val, str(c_val))
                             if c_idx == 0:
-                                row_labels[key] = str(r_val)
+                                row_labels[key] = title_map.get(r_val, str(r_val))
                         else:
-                            panel_titles[key] = key
+                            panel_titles[key] = title_map.get(key, key)
                 grid.append(grid_row)
             nrows_eff, ncols_eff = len(row_vals), len(col_vals)
+            facet_spec: tuple[str, Any] = ("2d", (rows, cols))
         else:
             if by is None:
                 raise ValueError("facet: provide 'by' (1D) or 'rows'/'cols' (2D)")
-            groups = _ordered_levels(by)
+            groups = _ordered_levels(by, explicit_order=order)
             if not groups:
                 raise ValueError(f"facet: no groups found in column '{by}'")
             keys = [str(g) for g in groups]
@@ -767,56 +788,78 @@ class Plotter:
             cells = keys + ["."] * (nrows_eff * ncols_eff - len(keys))
             grid = [cells[i : i + ncols_eff] for i in range(0, len(cells), ncols_eff)]
             for group, key in zip(groups, keys):
-                facet_subsets[key] = df[df[by] == group]
+                facet_subsets[key] = layer_df[layer_df[by] == group]
+                facet_key_map[key] = group
                 if titles:
-                    panel_titles[key] = str(group)
+                    panel_titles[key] = title_map.get(group, title_map.get(key, str(group)))
+            facet_spec = ("1d", by)
 
-        if figsize is None:
-            figsize = (min(4.0 * ncols_eff, 20.0), min(3.2 * nrows_eff, 18.0))
-
-        effective_style = style
-        if suptitle is not None:
-            if isinstance(style, dict):
-                effective_style = {**style, "title": style.get("title") or str(suptitle)}
-            elif isinstance(style, str):
-                effective_style = {"theme": style, "title": str(suptitle)}
-            elif style is False:
-                effective_style = {"clean_spines": False, "title": str(suptitle)}
-            else:
-                effective_style = {"title": str(suptitle)}
-
-        plotter = cls(
-            mosaic=grid,
-            figsize=figsize,
-            sharex=sharex,
-            sharey=sharey,
-            style=effective_style,
-            _is_facet_grid=True,
+        eff_figsize = (
+            figsize
+            if figsize is not None
+            else (
+                self._figsize
+                if self._figsize is not None
+                else (min(4.0 * ncols_eff, 20.0), min(3.2 * nrows_eff, 18.0))
+            )
         )
-        plotter._facet_subsets = facet_subsets
-        plotter._facet_panel_titles = panel_titles
-        plotter._facet_row_labels = row_labels
+        eff_sharex = self._sharex if sharex is None else sharex
+        eff_sharey = self._sharey if sharey is None else sharey
 
-        has_immediate_plot = bool({"kind", "x", "y", "column"}.intersection(plot_kwargs.keys()))
+        if suptitle is not None and not self._style_opts.get("title"):
+            self._style_opts["title"] = str(suptitle)
+
+        plt.close(self._fig)
+        with self._style_context():
+            self._fig, self.axd = plt.subplot_mosaic(
+                mosaic=grid, figsize=eff_figsize, sharex=eff_sharex, sharey=eff_sharey
+            )
+        plt.close(self._fig)
+
+        self._facet_subsets = facet_subsets
+        self._facet_spec = facet_spec
+        self._facet_key_map = facet_key_map
+        self._facet_panel_titles = panel_titles
+        self._facet_row_labels = row_labels
+
+        has_immediate_plot = "kind" in plot_kwargs or bool({"y", "column"}.intersection(plot_kwargs.keys()))
         if has_immediate_plot:
             facet_kind = plot_kwargs.pop("kind", "line")
-            for key, sub_df in facet_subsets.items():
-                if not sub_df.empty:
-                    plotter.plot(sub_df, kind=facet_kind, on=key, **plot_kwargs)
-                if key in panel_titles:
-                    plotter.axd[key].set_title(panel_titles[key])
-                if key in row_labels:
-                    plotter.axd[key].set_ylabel(row_labels[key])
+            self.plot(kind=facet_kind, **plot_kwargs)
         else:
+            for k in list(plot_kwargs):
+                if k in _BASE_DEFAULT_KEYS:
+                    self._defaults[k] = plot_kwargs.pop(k)
             for key, t in panel_titles.items():
-                plotter.axd[key].set_title(t)
+                self.axd[key].set_title(t)
             for key, rl in row_labels.items():
-                plotter.axd[key].set_ylabel(rl)
+                self.axd[key].set_ylabel(rl)
 
-        plotter.df = df
-        plotter._initialized = True
-        plotter._layout_dirty = True
-        return plotter
+        self._layout_dirty = True
+        return self
+
+    def _slice_facet_df(self, layer_df: pd.DataFrame) -> dict[str, pd.DataFrame]:
+        """Slice an explicit per-layer DataFrame across active facet panels."""
+        spec = getattr(self, "_facet_spec", None)
+        key_map = getattr(self, "_facet_key_map", {})
+        if not spec or not key_map:
+            return {k: layer_df for k in (self._facet_subsets or {})}
+        mode, cols_spec = spec
+        if mode == "1d":
+            by_col = cols_spec
+            if by_col not in layer_df.columns:
+                return {k: layer_df for k in key_map}
+            return {k: layer_df[layer_df[by_col] == val] for k, val in key_map.items()}
+        rows_col, cols_col = cols_spec
+        out: dict[str, pd.DataFrame] = {}
+        for k, (r_val, c_val) in key_map.items():
+            mask = pd.Series(True, index=layer_df.index)
+            if rows_col is not None and rows_col in layer_df.columns:
+                mask &= layer_df[rows_col] == r_val
+            if cols_col is not None and cols_col in layer_df.columns:
+                mask &= layer_df[cols_col] == c_val
+            out[k] = layer_df[mask]
+        return out
 
     # ------------------------------------------------------------------
     # Grammar-of-Graphics layer methods (zero sibling carryover)
@@ -830,11 +873,12 @@ class Plotter:
                 f"Plotter: unsupported kind '{kind}'. Supported kinds: {sorted(_VALID_KINDS)}"
             )
 
-        # Multi-layer facet fan-out when `self._facet_subsets` is active and no explicit `on=` / `df=`
-        if self._facet_subsets is not None and "on" not in kwargs and df is None:
+        # Multi-layer / multi-DataFrame facet fan-out when `self._facet_subsets` is active and no explicit `on=`
+        if self._facet_subsets is not None and "on" not in kwargs:
             panel_titles = getattr(self, "_facet_panel_titles", {})
             row_labels = getattr(self, "_facet_row_labels", {})
-            for key, sub_df in self._facet_subsets.items():
+            subsets = self._facet_subsets if df is None else self._slice_facet_df(_to_pandas(df))
+            for key, sub_df in subsets.items():
                 if not sub_df.empty:
                     self._geom(kind, sub_df, on=key, **kwargs)
                 if key in panel_titles and not self.axd[key].get_title():
@@ -891,10 +935,11 @@ class Plotter:
     ) -> Plotter:
         """Render a shaded interval/confidence ribbon (`ax.fill_between`) layer."""
         _check_no_aggregation(kwargs)
-        if self._facet_subsets is not None and on is None and df is None:
+        if self._facet_subsets is not None and on is None:
             panel_titles = getattr(self, "_facet_panel_titles", {})
             row_labels = getattr(self, "_facet_row_labels", {})
-            for key, sub_df in self._facet_subsets.items():
+            subsets = self._facet_subsets if df is None else self._slice_facet_df(_to_pandas(df))
+            for key, sub_df in subsets.items():
                 if not sub_df.empty:
                     self._plot_ribbon(
                         sub_df,
@@ -2422,7 +2467,12 @@ def create_plot(df: Any, *args: Any, **kwargs: Any) -> Plotter:
         facet_kwargs.pop("cols", None)
         facet_kwargs.pop("facet", None)
         ncols = facet_kwargs.pop("ncols", None)
-        plotter = Plotter.facet(pdf, by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
+        figsize = facet_kwargs.pop("figsize", None)
+        sharex = facet_kwargs.pop("sharex", False)
+        sharey = facet_kwargs.pop("sharey", False)
+        style = facet_kwargs.pop("style", True)
+        plotter = Plotter(pdf, figsize=figsize, sharex=sharex, sharey=sharey, style=style, _is_facet_grid=True)
+        plotter.facet(by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
     else:
         plotter_keys = {"mosaic", "figsize", "aggregate", "sharex", "sharey", "nrows", "ncols", "style"}
         init_kwargs = {k: v for k, v in kwargs.items() if k in plotter_keys}

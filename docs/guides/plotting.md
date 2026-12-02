@@ -62,7 +62,7 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
   - `scatter`: `color="<col>"`, `shape="<col>"`, `size="<col>"`
   - `line`: `color="<col>"`, `linetype="<col>"`
   - String values matching a column in `df.columns` map to visual cycles automatically; other strings are treated as literal Matplotlib values (`color="black"`, `linetype=":"`).
-- **2D Multi-layer Facets**: `Plotter.facet(df, rows="island", cols="sex")` (or 1D `by=`) supports deferred multi-layer chaining—`.plot(kind="ribbon", ...).plot(kind="line", ...).hline(0)` fans out automatically across every facet panel!
+- **1D & 2D Multi-layer Facets**: `Plotter(df, ...).facet(rows="island", cols="sex")` (or 1D `.facet(by="bank", ncols=2, order=[...], titles={...})`) supports deferred multi-layer and multi-DataFrame chaining—`.plot(kind="ribbon", ...).plot(df_line, kind="line", secondary_y=True, ...).hline(0)` fans out automatically across every facet panel!
 
 ```python
 # Layered dual-axis dashboard with shared x="Quarter"
@@ -77,7 +77,8 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
 
 # Multi-channel scatter + 2D facet grid
 (
-    pt.Plotter.facet(penguins, rows="island", cols="sex", sharex=True, sharey=True)
+    pt.Plotter(penguins, sharex=True, sharey=True)
+    .facet(rows="island", cols="sex")
     .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g")
     .set(on="all", grid="both")
 )
@@ -146,7 +147,7 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 ```
 
 ### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, `pt.Plotter(...)`, or `pt.Plotter.facet(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, or chaining `.facet(...)` on `pt.Plotter(df, ...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
 
 ```python
 penguins = pt.sample("penguins")

@@ -876,7 +876,7 @@ Key Concepts:
     CLI mirrors this via repeatable `-plot ... -set "..." -o chart.png`.
   - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
     pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
-    pt.Plotter.facet(penguins, rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
+    pt.Plotter(penguins).facet(rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
 4.14. IPython & Jupyter Workbench (`import pytae as pt`)
@@ -5832,7 +5832,7 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
   - `scatter`: `color="<col>"`, `shape="<col>"`, `size="<col>"`
   - `line`: `color="<col>"`, `linetype="<col>"`
   - String values matching a column in `df.columns` map to visual cycles automatically; other strings are treated as literal Matplotlib values (`color="black"`, `linetype=":"`).
-- **2D Multi-layer Facets**: `Plotter.facet(df, rows="island", cols="sex")` (or 1D `by=`) supports deferred multi-layer chaining—`.plot(kind="ribbon", ...).plot(kind="line", ...).hline(0)` fans out automatically across every facet panel!
+- **1D & 2D Multi-layer Facets**: `Plotter(df, ...).facet(rows="island", cols="sex")` (or 1D `.facet(by="bank", ncols=2, order=[...], titles={...})`) supports deferred multi-layer and multi-DataFrame chaining—`.plot(kind="ribbon", ...).plot(df_line, kind="line", secondary_y=True, ...).hline(0)` fans out automatically across every facet panel!
 
 ```python
 # Layered dual-axis dashboard with shared x="Quarter"
@@ -5847,7 +5847,8 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
 
 # Multi-channel scatter + 2D facet grid
 (
-    pt.Plotter.facet(penguins, rows="island", cols="sex", sharex=True, sharey=True)
+    pt.Plotter(penguins, sharex=True, sharey=True)
+    .facet(rows="island", cols="sex")
     .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g")
     .set(on="all", grid="both")
 )
@@ -5916,7 +5917,7 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 ```
 
 ### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, `pt.Plotter(...)`, or `pt.Plotter.facet(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, or chaining `.facet(...)` on `pt.Plotter(df, ...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
 
 ```python
 penguins = pt.sample("penguins")
@@ -13375,7 +13376,7 @@ shape: (6, 4)
 - **True Distribution Semantics**: Unaggregated `box` plots alongside `kde` and `hist`
 - **Secondary Y-Axis Overlays**: Effortless dual axes via `on="A^"` syntax
 - **Multi-Panel Mosaic Dashboards**: Arbitrary subplot grids using ASCII string diagrams
-- **1D & 2D Multi-Layer Faceting**: Small multiples via `df.plot(by=..., ncols=...)` or `pt.Plotter.facet(df, rows=..., cols=...)`
+- **1D & 2D Multi-Layer Faceting**: Small multiples via `df.plot(by=..., ncols=...)` or `pt.Plotter(df).facet(rows=..., cols=...)`
 - **Jupyter Auto-Display**: Direct inline rendering via `_repr_png_()` without requiring `p.fig`
 
 ```python
@@ -13671,7 +13672,7 @@ Output:
 
 Split a dataset across an automated grid of subplots for each distinct level of a categorical column.
 
-`pytae` automatically builds a facet grid whenever `by=` and `ncols=` (or 2D `rows=` / `cols=`) are passed to **`pt.plot(...)`**, **`df.plot(...)`**, **`pt.Plotter(...)`**, or **`pt.Plotter.facet(...)`**. Leftover grid cells are automatically kept clean.
+`pytae` automatically builds a facet grid whenever `by=` and `ncols=` (or 2D `rows=` / `cols=`) are passed to **`pt.plot(...)`**, **`df.plot(...)`**, **`pt.Plotter(...)`**, or **`pt.Plotter(df).facet(...)`**. Leftover grid cells are automatically kept clean.
 
 ```python
 # 4.1 Auto-Faceting with pt.plot(by="species", ncols=3): automatic small multiples grid
@@ -14061,7 +14062,7 @@ kind='hist': unsupported=[], controls=['annot', 'by', 'clip_data', 'column', 'dr
 `Plotter.plot(df, kind=...)` composes stateless layers with explicit base defaults in `Plotter(df, x=..., y=...)`:
 - **`kind="ribbon"` (`ymin=`, `ymax=`)**: Shaded confidence / range bands composed directly beneath `kind="line"`
 - **Multi-channel aesthetics**: Map `color=`, `shape=`, `size=` on `kind="scatter"` and `color=`, `linetype=` on `kind="line"`
-- **2D Multi-Layer Facets**: `Plotter.facet(df, rows=..., cols=...)` supports deferred multi-layer `.plot(...)` chaining across every panel
+- **2D Multi-Layer Facets**: `Plotter(df).facet(rows=..., cols=...)` supports deferred multi-layer `.plot(...)` chaining across every panel
 
 ```python
 # 8.1 Ribbon confidence band + trend line
@@ -14089,8 +14090,9 @@ Output:
 clean_penguins = penguins.dropna(subset=["bill_length_mm", "bill_depth_mm", "body_mass_g", "sex"])
 
 (
-    pt.Plotter.facet(clean_penguins, rows="island", cols="sex", sharex=True, sharey=True, figsize=(9, 7),
-                     style={"consolidate_legends": True, "title": "Penguin Bills by Island × Sex"})
+    pt.Plotter(clean_penguins, sharex=True, sharey=True, figsize=(9, 7),
+               style={"consolidate_legends": True, "title": "Penguin Bills by Island × Sex"})
+    .facet(rows="island", cols="sex")
     .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g", alpha=0.8)
     .set(on="all", grid="both")
 )

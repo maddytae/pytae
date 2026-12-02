@@ -914,7 +914,7 @@ Key Concepts:
     CLI mirrors this via repeatable `-plot ... -set "..." -o chart.png`.
   - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
     pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
-    pt.Plotter.facet(penguins, rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
+    pt.Plotter(penguins).facet(rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
 4.14. IPython & Jupyter Workbench (`import pytae as pt`)
