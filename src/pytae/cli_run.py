@@ -1150,7 +1150,7 @@ def _process_path(
             df = rounded.to_pandas() if hasattr(rounded, "to_pandas") else rounded
             clip_action = lambda d=df: _copy_df_to_clipboard(d, index=False)
 
-    _BY_CONSUMING_OR_PASSTHROUGH_OPS = frozenset({"mutate", "agg", "count", "head", "tail", "sample", "arrange", "by", "outliers"})
+    _BY_CONSUMING_OR_PASSTHROUGH_OPS = frozenset({"mutate", "agg", "count", "head", "tail", "sample", "arrange", "by", "outliers", "complete"})
     current_plotter: Any = None
     current_plotter_save_path: str | None = None
 
@@ -1798,6 +1798,29 @@ def _process_path(
 
                 pl_res = pivot_polars(pipeline.polars_frame(), **pivot_kwargs)
                 pipeline._pldf = pl_res
+                pipeline._df = None
+            except Exception as exc:
+                return _fail(parser, batch, str(exc))
+            emit_frame(idx)
+        elif op == "complete":
+            complete_spec = _next_op_val("complete", None)
+            parsed_complete = parse_kv_spec(complete_spec, flag="-complete")
+            fill_val = parsed_complete.pop("fill", None)
+            pos_cols = [k for k, v in parsed_complete.items() if v is True]
+            domain_kwargs = {k: v for k, v in parsed_complete.items() if v is not True}
+            by_for_complete = current_by
+            current_by = None
+            from pytae.polars_engine import complete_polars
+
+            try:
+                res_pl = complete_polars(
+                    pipeline.current_frame(),
+                    *pos_cols,
+                    fill=fill_val,
+                    by=by_for_complete,
+                    **domain_kwargs,
+                )
+                pipeline._pldf = res_pl
                 pipeline._df = None
             except Exception as exc:
                 return _fail(parser, batch, str(exc))

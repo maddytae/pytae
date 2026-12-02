@@ -302,6 +302,7 @@ Top-Level Functions exported by `pytae`:
   - pt.agg(df, *args, a=None, dropna=False, observed=True, **kwargs)
   - pt.long(df, cols=None, id_vars=None, c="variable", v="value")
   - pt.wide(df, r=None, c="variable", v="value")
+  - pt.complete(df, *cols, fill=None, **domains)
   - pt.pivot(df, r=None, c=None, v=None, a="sum", dropna=False, f_v=None)
   - pt.fillna(df, value=None, *cols, subset=None, nans=True, **kwargs)
   - pt.cols(df, ascending=True)
@@ -338,6 +339,7 @@ DataFrame Accessor (`df.pt`):
     df.pt.agg(...)
     df.pt.long(...)
     df.pt.wide(...)
+    df.pt.complete(...)
     df.pt.pivot(...)
     df.pt.fillna(...)
     df.pt.cols(...)
@@ -785,6 +787,19 @@ pt.wide(df, r=None, c="variable", v="value"):
     - Requires unique (r, c) pairs. If duplicate keys exist, raises ValueError
       guiding the user to use pt.pivot() instead.
 
+pt.complete(df, *cols, fill=None, **domains) / df.by(...).complete(...):
+  Turns implicit missing combinations into explicit rows via a Cartesian grid left-join.
+  Parameters:
+    *cols: column names whose observed unique non-null values form the completion grid.
+    fill: dict ({"ecl": 0}) or scalar (0) filling ONLY newly inserted rows (pre-existing nulls preserved).
+    **domains: explicit domain overrides (e.g. stage=["Stage 1", "Stage 2", "Stage 3"],
+               year=range(2020, 2026), quarter=full_df["quarter"]), preserving explicit list order.
+  Examples:
+    df.complete("bank", "quarter", fill={"ecl": 0})
+    df.complete("bank", stage=["Stage 1", "Stage 2", "Stage 3"], fill={"ecl": 0})
+    df.by("country").complete("bank", "quarter", fill={"ecl": 0})
+    # CLI: pytae ecl.csv -by country -complete "bank, quarter, fill=0"
+
 
 4.11. pt.pivot() / df.pt.pivot() — 2D Pivot Tables (Excel-Style)
 --------------------------------------------------------------------------------
@@ -873,25 +888,33 @@ Requires: pip install 'pytae[plot]'
 Key Concepts:
   - Clean Separation of Concerns (No In-Plot Aggregation):
     Summarize first with `df.by(...).agg()` or `df.pivot()`.
+  - Stateless Layered `.plot(df=None, *, kind="line", ...)` (No `.data()`, no sibling kwarg carryover):
+    Pass shared base defaults to `Plotter(df, x=..., y=...)` and optional per-layer DataFrames directly
+    to `.plot(df_layer, kind=...)` without mutating `self.df`.
   - Automatic Layout & Scoped Styling (`style={...}`, no `.finalize()` needed):
     Pass `style=True` (clean spines/legends), `style=False` (raw matplotlib),
     a stylesheet string (`style="seaborn-v0_8-whitegrid"`), or a dict combining
-    pytae figure options (`title`, `title_kws`, `consolidate_legends` = `False` | `True`/`"figure"` | `"panel"`,
+    pytae figure options (`title`, `title_kws`, `consolidate_legends` = `"auto"` | `False` | `True`/`"figure"` | `"panel"`,
     `bbox_to_anchor`, `legend_*`, `tight_layout`, `subplots_adjust`, `hide_secondary_y`)
     and any `matplotlib.rcParams` key (scoped via `plt.style.context`, never mutates global state).
-  - Multi-Panel Dashboards (Mosaic Layouts):
+  - Multi-Channel Aesthetics & Ribbons:
+    `kind="scatter"` supports `color=`, `shape=`, `size=` column mappings; `kind="line"` supports `color=`, `linetype=`;
+    `kind="ribbon"` draws shaded intervals via `ymin=`, `ymax=`.
+  - Multi-Panel Dashboards (Mosaic Layouts) & Twin Axes:
     k = pt.Plotter('''
     AB
     CD
     ''', figsize=(10, 8), style={"title": "Dashboard", "consolidate_legends": True})
-  - Secondary Y-Axis ('^' or secondary_y=True) & per-panel legend merging (`consolidate_legends="panel"`).
-  - Chainable Subplot Control Without `for ax` Loops:
+    Secondary Y-Axis (`on="A^"` or `secondary_y=True`) auto-merges panel legends by default (`consolidate_legends="auto"`).
+  - Chainable Subplot Control Without `for ax` Loops (`.set()` & CLI `-set`):
     `.set(on="all"|"primary"|"secondary"|"A"|["B","C"], exclude=..., xlim=, ylim=(0, None)|"symmetric",
           xmargin=, ymargin=, xfmt=, yfmt="compact"|"compact_axis"|"$M"|".1f%"|"abs_compact"|...,
           xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
     `.apply(fn, on=..., exclude=...)`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()`.
-  - Small Multiples / Auto-Faceting (auto-scales `figsize`):
+    CLI mirrors this via repeatable `-plot ... -set "..." -o chart.png`.
+  - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
     pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+    pt.Plotter.facet(penguins, rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
 4.14. IPython & Jupyter Workbench (`import pytae as pt`)

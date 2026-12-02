@@ -21,6 +21,7 @@ from pytae.polars_engine import (
     arrange_polars,
     assert_polars,
     clean_columns_polars,
+    complete_polars,
     concat_polars,
     count_polars,
     distinct_polars,
@@ -1417,6 +1418,27 @@ class DataFrame:
         """Reshape DataFrame from long to wide format (1-to-1 un-melt)."""
         return DataFrame(wide_polars(self._df, r=r, c=c, v=v, **kwargs))
 
+    def complete(
+        self,
+        *cols: str,
+        fill: Any = None,
+        **domains: Any,
+    ) -> DataFrame:
+        """Turn implicit missing combinations into explicit rows.
+
+        Parameters
+        ----------
+        *cols : str
+            Column names whose observed unique values form the completion grid.
+        fill : Any, optional
+            Dict ``{"col": val}`` or scalar ``val`` to fill ONLY newly inserted rows
+            (pre-existing nulls are preserved). Defaults to ``None`` (leave null).
+        **domains : Any
+            Explicit domain overrides, e.g. ``stage=["Stage 1", "Stage 2", "Stage 3"]``
+            or ``year=range(2020, 2026)``.
+        """
+        return DataFrame(complete_polars(self._df, *cols, fill=fill, **domains))
+
     def clean_columns(
         self,
         *,
@@ -2106,6 +2128,15 @@ class GroupedDataFrame:
             _last_sort_cols=self._last_sort_cols,
             _last_sort_desc=self._last_sort_desc,
         )
+
+    def complete(
+        self,
+        *cols: str,
+        fill: Any = None,
+        **domains: Any,
+    ) -> DataFrame:
+        """Turn implicit missing combinations into explicit rows within each group."""
+        return DataFrame(complete_polars(self._df, *cols, fill=fill, by=self._by, **domains))
 
     def fillna(
         self,

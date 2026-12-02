@@ -1261,6 +1261,29 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-o", "-dlim", "-encoding"],
     ),
+    "complete": KeywordHelp(
+        name="complete",
+        flag="-complete SPEC",
+        syntax='pytae <path> [-by <grp>] -complete "<col1>, <col2>[, <col3>=[...], fill=0]"',
+        summary="Turn implicit missing combinations into explicit rows (panel/time-series completion).",
+        description=(
+            "Crosses specified columns into a complete Cartesian grid and left-joins the data onto it. "
+            "Supports explicit domain lists (e.g. stage=['Stage 1', 'Stage 2', 'Stage 3']), optional fill= "
+            "(scalar or dict, applied only to newly inserted rows), and preceding -by for per-group completion."
+        ),
+        options=[
+            "<col1>, <col2> : Columns whose observed unique non-null values form the completion grid.",
+            "<col>=[v1, v2, ...] : Explicit domain list (preserves order even if values are absent in the subset).",
+            "fill=<scalar|dict> : Value(s) to fill ONLY newly inserted rows (pre-existing nulls stay untouched).",
+            "-by <grp> : Perform completion independently within each group.",
+        ],
+        examples=[
+            'pytae ecl.csv -complete "bank, quarter, fill=0"',
+            'pytae ecl.csv -complete "bank, stage=[\'Stage 1\', \'Stage 2\', \'Stage 3\'], fill={\'ecl\': 0}"',
+            'pytae ecl.csv -by country -complete "bank, quarter, fill=0"',
+        ],
+        see_also=["-fillna", "-pivot", "-wide", "-long"],
+    ),
     "plot": KeywordHelp(
         name="plot",
         flag="-plot SPEC",

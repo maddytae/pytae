@@ -157,6 +157,7 @@ _CLI_FLAGS = {
     "-vault",
     "-long",
     "-wide",
+    "-complete",
     "-pivot",
     "-o",
     "-out_dir",
@@ -726,6 +727,14 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         "for aggregation or 2D contingency tables, use -pivot",
     )
     parser.add_argument(
+        "-complete",
+        dest="complete",
+        default=None,
+        metavar="SPEC",
+        action=_OrderedAppend,
+        help='turn implicit missing combinations into explicit rows (pytae complete()); e.g. -complete "bank, quarter, fill=0"',
+    )
+    parser.add_argument(
         "-pivot",
         dest="pivot",
         nargs="?",
@@ -1238,6 +1247,7 @@ def main(argv: list[str] | None = None) -> int:
             args.dropna is not None,
             args.long is not None,
             args.wide is not None,
+            args.complete is not None,
             args.pivot is not None,
             args.select,
             args.filter,
@@ -1287,6 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
             args.dropna is not None,
             args.long is not None,
             args.wide is not None,
+            args.complete is not None,
             args.pivot is not None,
             args.clean_columns is not None,
             args.mask is not None,
@@ -1311,6 +1322,7 @@ def main(argv: list[str] | None = None) -> int:
         args.by is not None
         and args.agg is None
         and not args.mutate
+        and args.complete is None
         and args.head is None
         and args.tail is None
         and args.count is None

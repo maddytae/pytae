@@ -1,6 +1,6 @@
 ================================================================================
 PYTAE COMPREHENSIVE KNOWLEDGE BASE & AGENT TRAINING REFERENCE MANUAL
-RELEASE VERSION: 3.15.2
+RELEASE VERSION: 3.15.3
 ================================================================================
 
 TABLE OF CONTENTS
@@ -189,7 +189,7 @@ RULE 7: THE "TWIN PROOF" RULE (GROUND ON SAMPLE DATASETS)
 
 1. OVERVIEW & CORE PHILOSOPHY
 --------------------------------------------------------------------------------
-Package: pytae (Current Release Version: 3.15.2)
+Package: pytae (Current Release Version: 3.15.3)
 
 `pytae` is an ergonomic, high-performance tabular data manipulation library and 
 command-line tool powered by a 100% native multithreaded SIMD Polars engine with 
@@ -229,8 +229,8 @@ Key principles:
 
 2. PACKAGE ARCHITECTURE & IMPORT PATTERNS
 --------------------------------------------------------------------------------
-Installation (PyPI: https://pypi.org/project/pytae/3.15.2/):
-  pip install pytae==3.15.2
+Installation (PyPI: https://pypi.org/project/pytae/3.15.3/):
+  pip install pytae==3.15.3
   pip install 'pytae[plot]'    # includes matplotlib, scipy
 
 Importing:
@@ -264,6 +264,7 @@ Top-Level Functions exported by `pytae`:
   - pt.agg(df, *args, a=None, dropna=False, observed=True, **kwargs)
   - pt.long(df, cols=None, id_vars=None, c="variable", v="value")
   - pt.wide(df, r=None, c="variable", v="value")
+  - pt.complete(df, *cols, fill=None, **domains)
   - pt.pivot(df, r=None, c=None, v=None, a="sum", dropna=False, f_v=None)
   - pt.fillna(df, value=None, *cols, subset=None, nans=True, **kwargs)
   - pt.cols(df, ascending=True)
@@ -300,6 +301,7 @@ DataFrame Accessor (`df.pt`):
     df.pt.agg(...)
     df.pt.long(...)
     df.pt.wide(...)
+    df.pt.complete(...)
     df.pt.pivot(...)
     df.pt.fillna(...)
     df.pt.cols(...)
@@ -747,6 +749,19 @@ pt.wide(df, r=None, c="variable", v="value"):
     - Requires unique (r, c) pairs. If duplicate keys exist, raises ValueError
       guiding the user to use pt.pivot() instead.
 
+pt.complete(df, *cols, fill=None, **domains) / df.by(...).complete(...):
+  Turns implicit missing combinations into explicit rows via a Cartesian grid left-join.
+  Parameters:
+    *cols: column names whose observed unique non-null values form the completion grid.
+    fill: dict ({"ecl": 0}) or scalar (0) filling ONLY newly inserted rows (pre-existing nulls preserved).
+    **domains: explicit domain overrides (e.g. stage=["Stage 1", "Stage 2", "Stage 3"],
+               year=range(2020, 2026), quarter=full_df["quarter"]), preserving explicit list order.
+  Examples:
+    df.complete("bank", "quarter", fill={"ecl": 0})
+    df.complete("bank", stage=["Stage 1", "Stage 2", "Stage 3"], fill={"ecl": 0})
+    df.by("country").complete("bank", "quarter", fill={"ecl": 0})
+    # CLI: pytae ecl.csv -by country -complete "bank, quarter, fill=0"
+
 
 4.11. pt.pivot() / df.pt.pivot() — 2D Pivot Tables (Excel-Style)
 --------------------------------------------------------------------------------
@@ -835,25 +850,33 @@ Requires: pip install 'pytae[plot]'
 Key Concepts:
   - Clean Separation of Concerns (No In-Plot Aggregation):
     Summarize first with `df.by(...).agg()` or `df.pivot()`.
+  - Stateless Layered `.plot(df=None, *, kind="line", ...)` (No `.data()`, no sibling kwarg carryover):
+    Pass shared base defaults to `Plotter(df, x=..., y=...)` and optional per-layer DataFrames directly
+    to `.plot(df_layer, kind=...)` without mutating `self.df`.
   - Automatic Layout & Scoped Styling (`style={...}`, no `.finalize()` needed):
     Pass `style=True` (clean spines/legends), `style=False` (raw matplotlib),
     a stylesheet string (`style="seaborn-v0_8-whitegrid"`), or a dict combining
-    pytae figure options (`title`, `title_kws`, `consolidate_legends` = `False` | `True`/`"figure"` | `"panel"`,
+    pytae figure options (`title`, `title_kws`, `consolidate_legends` = `"auto"` | `False` | `True`/`"figure"` | `"panel"`,
     `bbox_to_anchor`, `legend_*`, `tight_layout`, `subplots_adjust`, `hide_secondary_y`)
     and any `matplotlib.rcParams` key (scoped via `plt.style.context`, never mutates global state).
-  - Multi-Panel Dashboards (Mosaic Layouts):
+  - Multi-Channel Aesthetics & Ribbons:
+    `kind="scatter"` supports `color=`, `shape=`, `size=` column mappings; `kind="line"` supports `color=`, `linetype=`;
+    `kind="ribbon"` draws shaded intervals via `ymin=`, `ymax=`.
+  - Multi-Panel Dashboards (Mosaic Layouts) & Twin Axes:
     k = pt.Plotter('''
     AB
     CD
     ''', figsize=(10, 8), style={"title": "Dashboard", "consolidate_legends": True})
-  - Secondary Y-Axis ('^' or secondary_y=True) & per-panel legend merging (`consolidate_legends="panel"`).
-  - Chainable Subplot Control Without `for ax` Loops:
+    Secondary Y-Axis (`on="A^"` or `secondary_y=True`) auto-merges panel legends by default (`consolidate_legends="auto"`).
+  - Chainable Subplot Control Without `for ax` Loops (`.set()` & CLI `-set`):
     `.set(on="all"|"primary"|"secondary"|"A"|["B","C"], exclude=..., xlim=, ylim=(0, None)|"symmetric",
           xmargin=, ymargin=, xfmt=, yfmt="compact"|"compact_axis"|"$M"|".1f%"|"abs_compact"|...,
           xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
     `.apply(fn, on=..., exclude=...)`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()`.
-  - Small Multiples / Auto-Faceting (auto-scales `figsize`):
+    CLI mirrors this via repeatable `-plot ... -set "..." -o chart.png`.
+  - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
     pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
+    pt.Plotter.facet(penguins, rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
 
 
 4.14. IPython & Jupyter Workbench (`import pytae as pt`)
@@ -1516,8 +1539,8 @@ k = (
         figsize=(10, 8),
         style={"title": "Executive Dashboard", "consolidate_legends": True},
     )
-    .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
-    .data(tips.by("day").agg(total_bill="mean(total_bill)")).plot(on="B", kind="bar", x="day", y="total_bill")
+    .plot(penguins, kind="scatter", on="A", x="bill_length_mm", y="bill_depth_mm", color="species")
+    .plot(tips.by("day").agg(total_bill="mean(total_bill)"), kind="bar", on="B", x="day", y="total_bill")
     .set(on="B", yfmt="$,.0f", data_labels="$.1f", xrot=0)
 )
 k.save("dashboard.png", dpi=300)
@@ -2486,24 +2509,40 @@ pytae penguins.parquet \
   -o flipper_box.png
 ```
 
-### 4. Custom Styling & Layout (`style=`, `title=`, `ncols=`)
+### 4. Axis Formatting, Multi-Layer Charts & `-set`
 
-Pass figure-level styling and layout options directly inside `-plot`:
+Chain `-set` after `-plot` (mirroring `Plotter.set()` in Python) to configure titles, labels, formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), rotation (`xrot`), grids, and `data_labels` — and repeat `-plot` for layered / dual-axis charts:
 
 ```bash
+# Single-layer chart with -set axis formatting & value labels
 pytae tips.parquet \
   -by day -agg "avg_bill=mean(total_bill)" \
-  -plot "kind=bar, x=day, y=avg_bill, title='Average Bill by Day', style=seaborn-v0_8-whitegrid, xlabel='Day of Week', ylabel='Average Bill ($)'" \
+  -plot "kind=bar, x=day, y=avg_bill, style=seaborn-v0_8-whitegrid" \
+  -set "title='Average Bill by Day', xlabel='Day of Week', ylabel='Average Bill', yfmt='$,.0f', xrot=0, data_labels='$.1f'" \
   -o daily_bill.svg
+
+# Dual-axis layered chart (-plot ... -plot ... -set ... -set ...)
+pytae tips.parquet \
+  -by day -agg "bill=mean(total_bill), tip=mean(tip)" \
+  -plot "kind=bar, x=day, y=bill" \
+  -plot "kind=line, x=day, y=tip, on=A^, color=crimson" \
+  -set "on=A, xlabel='Day', ylabel='Bill', yfmt='$,.0f', xrot=0, ylim=(0, None)" \
+  -set "on=A^, ylabel='Tip', yfmt='$.2f'" \
+  -o dual_axis.png
 ```
 
 Supported figure-level `-plot` keys:
-- `title='...'`: Figure or chart title
-- `xlabel='...'`, `ylabel='...'`: Axis labels
 - `style='...'`: `true` (pytae clean defaults), `false` (raw matplotlib), or any Matplotlib stylesheet (e.g. `seaborn-v0_8-whitegrid`, `dark_background`)
 - `tight_layout=true`: Apply tight bounding box (default `true`)
 - `sharex=true`, `sharey=true`: Link axis scales across subplots/facets
-- `consolidate_legends=true`: Consolidate legends across panels (`true`/`figure` or `panel`)
+- `consolidate_legends=auto`: `"auto"` (auto-merges dual-axis `A`+`A^` panels), `false`, `true`/`figure`, or `panel`
+
+Supported `-set` keys (mirrors `Plotter.set()`):
+- `on=all|primary|secondary|A|A^`, `exclude=...`
+- `title='...'`, `xlabel='...'`, `ylabel='...'`
+- `xfmt='...'`, `yfmt='...'` (e.g. `'$,.0f'`, `'%'`, `'compact'`, `'$abs_compact'`, `'.1f%'`)
+- `xlim=(lo, hi)`, `ylim=(lo, hi)` | `symmetric`, `xmargin=...`, `ymargin=...`
+- `xrot=0`, `yrot=0`, `xha=right`, `xtick_every=N`, `fontsize=9`, `grid=y|x|both`, `data_labels='$.1f'`
 
 ### 5. Exporting Figures (`-o`)
 
@@ -5733,7 +5772,7 @@ pytae penguins.parquet \
 
 [← Back to Master Reference](../pytae.md) | [Interactive Notebook](../notebooks/plotting/plotting.ipynb) | [CLI Plotting Guide](cli_plots.md)
 
-`pytae`'s Python plotting engine (`Plotter`, `pt.plot`, `df.plot`) is a fluent, chainable wrapper around Matplotlib and `pandas.DataFrame.plot()` designed for exploratory charts and multi-panel dashboards without boilerplate.
+`pytae`'s Python plotting engine (`Plotter`, `pt.plot`, `df.plot`) is a fluent, stateless Grammar-of-Graphics wrapper around Matplotlib and `pandas.DataFrame.plot()` designed for exploratory charts and multi-panel dashboards without boilerplate.
 
 ---
 
@@ -5755,13 +5794,13 @@ pytae penguins.parquet \
 2. **Compute in Polars, render in Matplotlib**: `Plotter` accepts `pytae.DataFrame`, Polars `DataFrame`, or pandas `DataFrame`, converting to pandas only at render time.
 3. **Automatic layout & styling (no `.finalize()`)**: Clean spines, legend management, `tight_layout` / `subplots_adjust`, and scoped `rcParams` are applied automatically and idempotently whenever you display in Jupyter (`_repr_png_()`), call `.save()` / `.show()`, or access `.fig`.
 4. **Scoped styling only**: Passing a stylesheet or `rcParams` overrides via `style=` uses `plt.style.context(...)` and **never** mutates global `matplotlib.rcParams`.
-5. **No per-panel kwarg bleed**: While data encodings (`x`, `y`, `by`, `color`, `palette`) carry over across same-kind `.plot()` calls on the same `.data()`, per-panel controls (`on`, `secondary_y`, `title`, `xlabel`, `ylabel`, `legend`, `print_data`, `clip_data`) never leak into subsequent panels.
+5. **Stateless layers (no `.data()`, no kwarg bleed)**: Base data encodings passed to `Plotter(df, x=..., y=...)` act as explicit defaults for all layers, while every `.plot(df, kind=..., ...)` call is stateless—neither per-panel controls (`on`, `secondary_y`, `title`, `xlabel`, `ylabel`, `legend`) nor sibling layer encodings ever bleed into subsequent layers.
 
 ---
 
 ## Entry Points
 
-All three entry points share the same engine (`create_plot`) and return a `Plotter`:
+All entry points share the same unified `.plot(kind=...)` engine (matching CLI `-plot "kind=..."`) and return a `Plotter`:
 
 ```python
 import pytae as pt
@@ -5769,15 +5808,49 @@ import pytae as pt
 tips = pt.sample("tips")
 
 # 1. DataFrame method (fluent wrangle -> plot)
-tips.by("day", "sex").agg(avg_bill="mean(total_bill)").plot(
-    kind="bar", x="day", y="avg_bill", by="sex", title="Average Bill by Day"
+(
+    tips.by("day", "sex").agg(avg_bill="mean(total_bill)")
+    .plot(kind="bar", x="day", y="avg_bill", by="sex", title="Average Bill by Day")
 )
 
 # 2. Standalone function
-pt.plot(tips, kind="scatter", x="total_bill", y="tip", by="sex")
+pt.plot(tips, kind="scatter", x="total_bill", y="tip", color="sex")
 
-# 3. Plotter class (multi-panel layouts, custom style dict, subplot controls)
+# 3. Plotter class (multi-layer, multi-panel layouts, custom style dict, subplot controls)
 k = pt.Plotter(mosaic="AB", figsize=(11, 4.5), style={"consolidate_legends": True})
+```
+
+---
+
+## Stateless Layered Grammar (`.plot(df, kind=...)`)
+
+Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that inherits explicit base defaults from `Plotter(df, x=..., y=...)` with **zero hidden sibling carryover**:
+
+- **Kinds**: `"bar"`, `"barh"`, `"line"`, `"scatter"`, `"area"`, `"box"`, `"hist"`, `"kde"` / `"density"`, `"heatmap"`, `"pie"`, `"hexbin"`, `"ribbon"` (`ymin=`, `ymax=`)
+- **Per-layer DataFrames**: pass an optional `df` as the first positional arg (`.plot(df_bars, kind="bar", y="Value")`) without mutating `self.df`.
+- **Multi-channel aesthetics**:
+  - `scatter`: `color="<col>"`, `shape="<col>"`, `size="<col>"`
+  - `line`: `color="<col>"`, `linetype="<col>"`
+  - String values matching a column in `df.columns` map to visual cycles automatically; other strings are treated as literal Matplotlib values (`color="black"`, `linetype=":"`).
+- **2D Multi-layer Facets**: `Plotter.facet(df, rows="island", cols="sex")` (or 1D `by=`) supports deferred multi-layer chaining—`.plot(kind="ribbon", ...).plot(kind="line", ...).hline(0)` fans out automatically across every facet panel!
+
+```python
+# Layered dual-axis dashboard with shared x="Quarter"
+(
+    pt.Plotter(x="Quarter", figsize=(10, 5), style={"consolidate_legends": "panel"})
+    .plot(df_bars, kind="bar", y="Value", by="Metric", stacked=True, color=col_bar)
+    .plot(df_ratio, kind="line", y="CET1%", on="A^", color="black", linestyle=":")
+    .hline(0, color="black", linestyle="--", linewidth=0.6)
+    .set(on="primary", yfmt="$abs_compact", xrot=90, xlabel="")
+    .set(on="secondary", ymargin=0.15, ylim=(0, None), yfmt="%")
+)
+
+# Multi-channel scatter + 2D facet grid
+(
+    pt.Plotter.facet(penguins, rows="island", cols="sex", sharex=True, sharey=True)
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g")
+    .set(on="all", grid="both")
+)
 ```
 
 ---
@@ -5798,14 +5871,14 @@ Unsupported `kind` values raise a `ValueError` listing all valid kinds.
 | `kde`, `density` | `column=` or `x=` | Requires ≥2 non-null observations per group |
 | `heatmap` | *(none)* | Numeric matrix, `x=` index + numeric cols, or tidy `(x, by, y)`; `annot=True`, `fmt=".2f"`, `colorbar=True/False` |
 
-### Pytae Control Kwargs (`.plot(...)`)
+### Pytae Control Kwargs (`.plot(...)` & CLI `-plot`)
 
 | Kwarg | Purpose |
 |---|---|
 | `on` | Target mosaic key (default `"A"`) or twin axis (`"A^"`) |
 | `secondary_y` | `True` routes to `<on>^` twin y-axis |
 | `palette` | Named Matplotlib colormap/palette for discrete categories (e.g. `"tab10"`, `"Set2"`) |
-| `xlabel`, `ylabel` | Per-axis label overrides |
+| `xlabel`, `ylabel` | Per-axis label overrides (prefer `.set()` for consistent axis styling) |
 | `annot`, `fmt` | Heatmap cell value annotations and format specifier |
 | `print_data` | Print the exact DataFrame plotted to stdout |
 | `clip_data` | Copy the plotted DataFrame to the system clipboard |
@@ -5836,14 +5909,14 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 
 ```python
 (
-    pt.Plotter(figsize=(9, 4.5), style={"consolidate_legends": "panel"})
-    .data(df_bar).plot(on="A", kind="bar", x="quarter", y="amount")
-    .data(df_line).plot(on="A^", kind="line", x="quarter", y="ratio", color="red")
+    pt.Plotter(x="quarter", figsize=(9, 4.5), style={"consolidate_legends": "panel"})
+    .plot(df_bar, kind="bar", on="A", y="amount")
+    .plot(df_line, kind="line", on="A^", y="ratio", color="red")
 )
 ```
 
 ### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`) to `df.plot(...)`, `pt.plot(...)`, or `pt.Plotter(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, `pt.Plotter(...)`, or `pt.Plotter.facet(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
 
 ```python
 penguins = pt.sample("penguins")
@@ -5888,7 +5961,7 @@ penguins.plot(
 | `legend_ncols` | `10` | Columns for consolidated legends |
 | `legend_fontsize` | `None` | Font size for legends |
 | `legend_bbox_to_anchor` | `None` | Anchor for per-axis / `"panel"` legends |
-| `consolidate_legends` | `False` | `False` (per axis), `True` / `"figure"` (one figure legend), or `"panel"` (merge `A` + `A^` per subplot) |
+| `consolidate_legends` | `"auto"` | `"auto"` (auto-merges dual-axis `A`+`A^` panels), `False` (per axis), `True` / `"figure"` (one figure legend), or `"panel"` |
 | `bbox_to_anchor` | `(0.5, -0.05)` | Anchor for `"figure"` consolidated legend |
 | `hide_secondary_y` | `False` | Hide right ticks/labels/spine on `^` axes |
 | `tight_layout` | `True` | `bool` or `dict` of `fig.tight_layout(...)` kwargs (e.g. `{"h_pad": 2.4, "w_pad": 2.0}`) |
@@ -5978,8 +6051,8 @@ k.hline(0, on="primary", color="black", linestyle="--", linewidth=0.6) \
             "grid.alpha": 0.25,
         },
     )
-    .data(df_bars).plot(on="A", kind="bar", x="quarter", y="amount", by="component", stacked=True)
-    .data(df_line).plot(on="A^", kind="line", x="quarter", y="ratio", color="crimson")
+    .plot(df_bars, kind="bar", on="A", x="quarter", y="amount", by="component", stacked=True)
+    .plot(df_line, kind="line", on="A^", x="quarter", y="ratio", color="crimson")
     .hline(0, on="primary", color="black", linestyle="--", linewidth=0.6)
     .set(on="all", xlabel="", xrot=90, xha="right", fontsize=8)
     .set(on="primary", exclude="D", ylim=(-1e9, 1e9), yfmt="$compact")
@@ -6595,6 +6668,52 @@ flat = df.explode("items", "quantities")
 
 # Or via pandas accessor:
 flat = df.pt.explode("tags")
+```
+
+---
+
+## Panel & Time-Series Completion (`complete` / `-complete`)
+
+Turns **implicit missing combinations** into **explicit rows** (inspired by `tidyr::complete()`) so `lag()`, `rolling_mean()`, and stacked/time-series plots never silently skip missing periods or categories.
+
+### Python API (`df.complete()` / `df.by(...).complete()` / `pt.complete()`)
+
+```python
+import pytae as pt
+
+# 1. Cross observed unique values (newly added rows get null)
+df.complete("bank", "quarter")
+
+# 2. Fill ONLY newly added rows (pre-existing real nulls stay untouched)
+df.complete("bank", "quarter", fill={"ecl": 0})
+df.complete("bank, quarter", fill=0)
+
+# 3. Explicit domain kwargs (works even when a category/year has 0 rows in a subset)
+df.complete(
+    "bank",
+    stage=["Stage 1", "Stage 2", "Stage 3"],
+    year=range(2020, 2026),
+    fill={"ecl": 0},
+)
+
+# 4. Borrow full domain from an unfiltered DataFrame
+sub_df.complete("bank", quarter=full_df["quarter"], fill={"ecl": 0})
+
+# 5. Per-group / nested completion (only crosses banks x quarters within each country)
+df.by("country").complete("bank", "quarter", fill={"ecl": 0})
+```
+
+### CLI (`-complete`)
+
+```bash
+# Observed completion with scalar fill
+pytae ecl.csv -complete "bank, quarter, fill=0" -o completed.csv
+
+# Explicit domain list + dict fill
+pytae ecl.csv -complete "bank, stage=['Stage 1', 'Stage 2', 'Stage 3'], fill={'ecl': 0}" -o completed.csv
+
+# Grouped completion within each country
+pytae ecl.csv -by country -complete "bank, quarter, fill=0" -o completed.csv
 ```
 
 ---
@@ -13245,19 +13364,18 @@ shape: (6, 4)
 ################################################################################
 # Notebook: plotting.ipynb
 
-# pytae Visualization with `Plotter` & `pt.plot`
+# pytae Visualization with `Plotter` & `.plot(kind=...)`
 
-`Plotter` is `pytae`'s method-chainable visualization engine built on top of Matplotlib and `pandas.plot()`. It eliminates visualization boilerplate by providing:
+`Plotter` is `pytae`'s unified, stateless visualization engine built on top of Matplotlib. Every chart—whether from a DataFrame (`df.plot(kind=...)`), standalone (`pt.plot(df, kind=...)`), multi-layer `Plotter` (`p.plot(df, kind=...)`), or CLI (`-plot "kind=..."`)—uses the same `.plot(kind=...)` syntax:
 - **Single Subplot by Default**: Omit `mosaic` for single charts where `on=` is optional
+- **Stateless Layered Composition**: No `.data()` and no hidden sibling kwarg carryover—pass base defaults to `Plotter(df, x=...)` and optional per-layer `df` directly to `.plot(df, kind=...)`
 - **Automatic Layout & Styling (`style={...}`)**: Clean spines, legends, `tight_layout`, and scoped `rcParams` overrides applied automatically—no `.finalize()` needed
 - **Subplots Without Mosaic**: Use standard `nrows` and `ncols` (e.g. `pt.Plotter(df, nrows=1, ncols=2)`)
-- **Chainable Subplot Controls**: Bulk axis formatting via `.set()`, `.apply()`, `.hline()`, and `.vline()` without `for ax` loops
-- **Direct Accessor & Functional Chaining**: `df.plot(...)` and `pt.plot(df, ...)`
-- **Direct Pipeline Plotting**: Designed to work cleanly with `pt.agg()` and `pt.pivot()`, with built-in `palette=`
+- **Chainable Subplot Controls**: Bulk axis formatting via `.set()`, `.apply()`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()` without `for ax` loops
 - **True Distribution Semantics**: Unaggregated `box` plots alongside `kde` and `hist`
 - **Secondary Y-Axis Overlays**: Effortless dual axes via `on="A^"` syntax
 - **Multi-Panel Mosaic Dashboards**: Arbitrary subplot grids using ASCII string diagrams
-- **Automated Grid Faceting**: Small multiples via `pt.plot(df, by=..., ncols=...)` with auto-scaled `figsize`
+- **1D & 2D Multi-Layer Faceting**: Small multiples via `df.plot(by=..., ncols=...)` or `pt.Plotter.facet(df, rows=..., cols=...)`
 - **Jupyter Auto-Display**: Direct inline rendering via `_repr_png_()` without requiring `p.fig`
 
 ```python
@@ -13276,15 +13394,15 @@ titanic = pt.sample("titanic")
 
 When `mosaic` is omitted, `Plotter` automatically creates a **single subplot** (axis `"A"`), and specifying `on="A"` is completely optional. Layout, spines, and legends are styled automatically when rendered or saved.
 
-`pytae` provides three interchangeable entry points depending on your workflow:
-1. **DataFrame Method (`df.plot(...)`)**: Plugs directly into pytae / pandas transformation chains with fluent chaining throughout.
-2. **Functional Style (`pt.plot(df, ...)`)**: Concise standalone function for procedural workflows.
-3. **Class Constructor (`pt.Plotter(df, style=...)`)**: Object-oriented initialization with figure-level `style={...}` and subplot controls.
+`pytae` provides three unified `.plot(kind=...)` entry points that all return a `Plotter`:
+1. **DataFrame Method (`df.plot(kind=...)`)**: Plugs directly onto the end of wrangling chains.
+2. **Functional Style (`pt.plot(df, kind=...)`)**: Concise standalone function for single-shot charts.
+3. **Class Constructor (`pt.Plotter(df, x=..., style=...).plot(kind=...)`)**: Multi-layer, multi-panel mosaics, shared defaults, and subplot controls.
 
 ```python
 tips = pt.sample("tips")
 
-# 1.1 DataFrame Accessor: single subplot without mosaic, chained directly from wrangling
+# 1.1 DataFrame Method: single subplot without mosaic, chained directly from wrangling
 (
     tips
     .filter("total_bill > 10")
@@ -13302,7 +13420,7 @@ tips = pt.sample("tips")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a91cad0>
+<pytae.plotting.Plotter at 0x11cef0ad0>
 ```
 
 ```python
@@ -13314,14 +13432,14 @@ pt.plot(
     kind="scatter",
     x="bill_length_mm",
     y="bill_depth_mm",
-    by="species",
+    color="species",
     palette="Set2",
     title="Penguin Bill Dimensions by Species",
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11abb1950>
+<pytae.plotting.Plotter at 0x11d111590>
 ```
 
 ```python
@@ -13332,7 +13450,7 @@ pt.Plotter(tips.by("day").agg(total_bill="mean"), figsize=(8, 4.5)).plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x10efda490>
+<pytae.plotting.Plotter at 0x11d200050>
 ```
 
 ## 2. Plot Kinds & Distribution Semantics
@@ -13358,7 +13476,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11aca56e0>
+<pytae.plotting.Plotter at 0x11d2056e0>
 ```
 
 ```python
@@ -13379,7 +13497,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11aca4c30>
+<pytae.plotting.Plotter at 0x11d204c30>
 ```
 
 ```python
@@ -13400,7 +13518,7 @@ diamonds = pt.sample("diamonds").sample(1000, random_state=42)
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x10deb03b0>
+<pytae.plotting.Plotter at 0x110468290>
 ```
 
 ```python
@@ -13417,13 +13535,13 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a9fbac0>
+<pytae.plotting.Plotter at 0x11d274290>
 ```
 
 ```python
 titanic = pt.sample("titanic")
 
-# 2.5 Overlapping histograms split by group (accepts x= or column=)
+# 2.5 Overlapping Histograms by category
 (
     titanic
     .plot(
@@ -13439,7 +13557,7 @@ titanic = pt.sample("titanic")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a9fb350>
+<pytae.plotting.Plotter at 0x11d275b50>
 ```
 
 ```python
@@ -13457,7 +13575,7 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a9fb460>
+<pytae.plotting.Plotter at 0x11d275d90>
 ```
 
 ## 3. Subplots & Multi-Panel Dashboards (With & Without Mosaic)
@@ -13472,33 +13590,30 @@ Additionally, append `^` to an axis identifier (e.g. `on="A^"`) to overlay an in
 # 3.1 Subplots WITHOUT Mosaic: use standard nrows and ncols
 (
     pt.Plotter(nrows=1, ncols=2, figsize=(11, 4.5))
-    .data(tips.by("day").agg(total_bill="mean"))
-    .plot(on="A", kind="bar", x="day", y="total_bill", palette="tab10", title="Mean Bill by Day")
-    .data(tips)
-    .plot(on="B", kind="scatter", x="total_bill", y="tip", c="day", cmap="viridis", title="Bill vs Tip")
+    .plot(tips.by("day").agg(total_bill="mean"), kind="bar", on="A", x="day", y="total_bill", palette="tab10", title="Mean Bill by Day")
+    .plot(tips, kind="scatter", on="B", x="total_bill", y="tip", c="day", cmap="viridis", title="Bill vs Tip")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a9fb790>
+<pytae.plotting.Plotter at 0x11d276690>
 ```
 
 ```python
 # 3.2 Dual-axis overlay: average bill (bar) vs average tip (line on A^)
 (
     pt.Plotter(
+        x="day",
         figsize=(9, 5),
         style={"consolidate_legends": True, "bbox_to_anchor": (0.5, -0.15), "legend_ncols": 2},
     )
-    .data(tips.by("day").agg(total_bill="mean"))
-    .plot(on="A", kind="bar", x="day", y="total_bill", legend=False, title="Average Bill (Bars) vs Average Tip (Line)")
-    .data(tips.by("day").agg(tip="mean"))
-    .plot(on="A^", kind="line", x="day", y="tip", color="crimson", marker="o", linewidth=2.5)
+    .plot(tips.by("day").agg(total_bill="mean"), kind="bar", on="A", y="total_bill", legend=False, title="Average Bill (Bars) vs Average Tip (Line)")
+    .plot(tips.by("day").agg(tip="mean"), kind="line", on="A^", y="tip", color="crimson", marker="o", linewidth=2.5)
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11af54c00>
+<pytae.plotting.Plotter at 0x11d276330>
 ```
 
 ```python
@@ -13510,22 +13625,20 @@ CD
 
 (
     pt.Plotter(
+        titanic,
         mosaic=mosaic,
         figsize=(14, 9),
         style={"consolidate_legends": True, "bbox_to_anchor": (0.5, -0.05), "legend_ncols": 4},
     )
-    .data(titanic.by("pclass").agg(survived="mean"))
-    .plot(on="A", kind="bar", x="pclass", y="survived", palette="Set1", title="Survival Rate by Class")
-    .data(titanic.by("sex").agg(survived="mean"))
-    .plot(on="B", kind="bar", x="sex", y="survived", palette="tab10", title="Survival Rate by Sex")
-    .data(titanic)
-    .plot(on="C", kind="hist", x="age", by="alive", bins=20, alpha=0.6, palette="Set2", title="Age Distribution by Survival")
-    .plot(on="D", kind="kde", x="fare", by="class", title="Fare Density by Class")
+    .plot(titanic.by("pclass").agg(survived="mean"), kind="bar", on="A", x="pclass", y="survived", palette="Set1", title="Survival Rate by Class")
+    .plot(titanic.by("sex").agg(survived="mean"), kind="bar", on="B", x="sex", y="survived", palette="tab10", title="Survival Rate by Sex")
+    .plot(kind="hist", on="C", x="age", by="alive", bins=20, alpha=0.6, palette="Set2", title="Age Distribution by Survival")
+    .plot(kind="kde", on="D", x="fare", by="class", title="Fare Density by Class")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11af54f30>
+<pytae.plotting.Plotter at 0x11d2757f0>
 ```
 
 ```python
@@ -13542,26 +13655,23 @@ AAC
         style={"consolidate_legends": True, "bbox_to_anchor": (0.5, -0.05), "legend_ncols": 3},
     )
     # Panel A: Penguins scatter
-    .data(penguins)
-    .plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species", palette="tab10", title="Penguin Bill Dimensions")
+    .plot(penguins, kind="scatter", on="A", x="bill_length_mm", y="bill_depth_mm", color="species", palette="tab10", title="Penguin Bill Dimensions")
     # Panel B: Tips bar chart
-    .data(tips.by("day").agg(total_bill="mean"))
-    .plot(on="B", kind="bar", x="day", y="total_bill", color="#2a9d8f", title="Mean Bill by Day")
+    .plot(tips.by("day").agg(total_bill="mean"), kind="bar", on="B", x="day", y="total_bill", color="#2a9d8f", title="Mean Bill by Day")
     # Panel C: Titanic survival rate
-    .data(titanic.by("pclass").agg(survived="mean"))
-    .plot(on="C", kind="bar", x="pclass", y="survived", color="#e76f51", title="Survival Rate by Class")
+    .plot(titanic.by("pclass").agg(survived="mean"), kind="bar", on="C", x="pclass", y="survived", color="#e76f51", title="Survival Rate by Class")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12834b570>
+<pytae.plotting.Plotter at 0x11d2768d0>
 ```
 
-## 4. Grid Faceting / Small Multiples (Auto-Faceting with `by` & `ncols`)
+## 4. Grid Faceting / Small Multiples (`by` & `ncols`, or 2D `rows` & `cols`)
 
 Split a dataset across an automated grid of subplots for each distinct level of a categorical column.
 
-`pytae` automatically recognizes faceting whenever `by=` and `ncols=` are passed to **`pt.plot(...)`**, **`df.plot(...)`**, or **`pt.Plotter(...)`**—no need to remember a separate `pt.Plotter.facet` class method! (The explicit `pt.Plotter.facet` is still fully supported as an alias). Leftover grid cells are automatically kept clean.
+`pytae` automatically builds a facet grid whenever `by=` and `ncols=` (or 2D `rows=` / `cols=`) are passed to **`pt.plot(...)`**, **`df.plot(...)`**, **`pt.Plotter(...)`**, or **`pt.Plotter.facet(...)`**. Leftover grid cells are automatically kept clean.
 
 ```python
 # 4.1 Auto-Faceting with pt.plot(by="species", ncols=3): automatic small multiples grid
@@ -13569,9 +13679,9 @@ pt.plot(
     penguins,
     by="species",
     ncols=3,
+    kind="scatter",
     x="bill_length_mm",
     y="bill_depth_mm",
-    kind="scatter",
     sharex=True,
     sharey=True,
     figsize=(12, 4),
@@ -13580,18 +13690,18 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12834b9b0>
+<pytae.plotting.Plotter at 0x12a9d4cb0>
 ```
 
 ```python
-# 4.2 Fluent Accessor Auto-Faceting: df.plot(by="cut", ncols=2)
+# 4.2 Fluent DataFrame Auto-Faceting: df.plot(by="cut", ncols=2)
 (
     diamonds
     .plot(
         by="cut",
         ncols=2,
-        x="price",
         kind="hist",
+        x="price",
         bins=30,
         figsize=(12, 6),
         titles=True,
@@ -13601,7 +13711,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12834bbd0>
+<pytae.plotting.Plotter at 0x12a9d55b0>
 ```
 
 ## 5. End-to-End Pipelines: Mixing pandas, pytae, and Multi-Panel Mosaics
@@ -13620,6 +13730,7 @@ wrangle_penguins = (
 
 (
     pt.Plotter(
+        wrangle_penguins,
         mosaic="""
         AB
         CD
@@ -13627,18 +13738,15 @@ wrangle_penguins = (
         figsize=(13, 9),
         style={"consolidate_legends": True, "bbox_to_anchor": (0.5, -0.05), "legend_ncols": 3},
     )
-    .data(wrangle_penguins)
-    .plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species", palette="Set1", title="Bill Dimensions")
-    .plot(on="B", kind="box", x="species", y="body_mass_g", title="Body Mass Distribution")
-    .data(wrangle_penguins.by("species").agg(bill_ratio="mean"))
-    .plot(on="C", kind="bar", x="species", y="bill_ratio", palette="tab10", title="Mean Bill Ratio")
-    .data(wrangle_penguins)
-    .plot(on="D", kind="kde", x="body_mass_g", by="species", title="Body Mass Density")
+    .plot(kind="scatter", on="A", x="bill_length_mm", y="bill_depth_mm", color="species", palette="Set1", title="Bill Dimensions")
+    .plot(kind="box", on="B", x="species", y="body_mass_g", title="Body Mass Distribution")
+    .plot(wrangle_penguins.by("species").agg(bill_ratio="mean"), kind="bar", on="C", x="species", y="bill_ratio", palette="tab10", title="Mean Bill Ratio")
+    .plot(kind="kde", on="D", x="body_mass_g", by="species", title="Body Mass Density")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a9fa7a0>
+<pytae.plotting.Plotter at 0x12a9d6450>
 ```
 
 ```python
@@ -13653,6 +13761,7 @@ cleaned_diamonds = (
 
 (
     pt.Plotter(
+        cleaned_diamonds,
         mosaic="""
         AA
         BC
@@ -13660,16 +13769,14 @@ cleaned_diamonds = (
         figsize=(12, 8),
         style={"consolidate_legends": True, "bbox_to_anchor": (0.5, -0.05), "legend_ncols": 4},
     )
-    .data(cleaned_diamonds.by("cut", "color").agg(price_per_carat="mean"))
-    .plot(on="A", kind="bar", x="cut", y="price_per_carat", by="color", palette="tab10", title="Mean Price/Carat by Cut & Color")
-    .data(cleaned_diamonds)
-    .plot(on="B", kind="box", x="cut", y="price_per_carat", title="Price/Carat Distribution")
-    .plot(on="C", kind="scatter", x="carat", y="price", by="cut", palette="Set2", title="Carat vs Price")
+    .plot(cleaned_diamonds.by("cut", "color").agg(price_per_carat="mean"), kind="bar", on="A", x="cut", y="price_per_carat", by="color", palette="tab10", title="Mean Price/Carat by Cut & Color")
+    .plot(kind="box", on="B", x="cut", y="price_per_carat", title="Price/Carat Distribution")
+    .plot(kind="scatter", on="C", x="carat", y="price", color="cut", palette="Set2", title="Carat vs Price")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11a9f9150>
+<pytae.plotting.Plotter at 0x12a9d6b10>
 ```
 
 ## 6. Advanced Controls & Customization (`_CONTROL_KWARGS`)
@@ -13732,29 +13839,29 @@ Retrieved via p.get_data('A'):
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12834b680>
+<pytae.plotting.Plotter at 0x12a9d7bf0>
 ```
 
 ```python
-# 6.2 Control Kwarg: secondary_y=True + per-panel merged legends (consolidate_legends="panel")
+# 6.2 Dual-axis overlay: automatic merged panel legend + consistent .set() axis formatting
+daily = tips.by("day").agg(total_bill="mean", tip="mean")
+
 (
     pt.Plotter(
+        daily,
+        x="day",
         figsize=(9, 5),
-        style={"consolidate_legends": "panel", "legend_loc": "upper left"},
+        style={"title": "Average Bill (Bars) vs Tip (Line)", "legend_loc": "upper left"},
     )
-    .data(tips.by("day").agg(total_bill="mean"))
-    .plot(on="A", kind="bar", x="day", y="total_bill",
-          xlabel="Day of Week", ylabel="Mean Total Bill ($)", title="Average Bill (Bars) vs Tip (Line)")
-    .data(tips.by("day").agg(tip="mean"))
-    .plot(kind="line", x="day", y="tip", secondary_y=True,
-          color="crimson", marker="o", linewidth=2.5, ylabel="Mean Tip ($)")
-    .set(on="primary", yfmt="$,.0f")
-    .set(on="secondary", yfmt="$.2f")
+    .plot(kind="bar", y="total_bill")
+    .plot(kind="line", y="tip", on="A^", color="crimson", marker="o", linewidth=2.5)
+    .set(on="A", xlabel="Day of Week", ylabel="Mean Total Bill ($)", yfmt="$,.0f", xrot=0)
+    .set(on="A^", ylabel="Mean Tip ($)", yfmt="$.2f")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916c8d0>
+<pytae.plotting.Plotter at 0x12b708050>
 ```
 
 ```python
@@ -13768,7 +13875,7 @@ pre_aggregated.plot(kind="bar", x="quarter", y="revenue", color="#457b9d", title
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916c7c0>
+<pytae.plotting.Plotter at 0x12b708950>
 ```
 
 ```python
@@ -13786,7 +13893,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916caf0>
+<pytae.plotting.Plotter at 0x12b708830>
 ```
 
 ```python
@@ -13798,10 +13905,8 @@ Output:
         figsize=(11, 4.5),
         style={"title": "Tips Overview", "title_kws": {"fontsize": 13, "fontweight": "bold"}},
     )
-    .data(tips.by("day").agg(total_bill="mean"))
-    .plot(on="A", kind="bar", x="day", y="total_bill", palette="tab10")
-    .data(tips)
-    .plot(on="B", kind="scatter", x="total_bill", y="tip", c="day", cmap="viridis")
+    .plot(tips.by("day").agg(total_bill="mean"), kind="bar", on="A", x="day", y="total_bill", palette="tab10")
+    .plot(tips, kind="scatter", on="B", x="total_bill", y="tip", c="day", cmap="viridis")
     .set(on="all", grid=True, fontsize=9, title={"A": "[A] Mean Bill by Day", "B": "[B] Bill vs Tip"})
     .set(on="A", xrot=0, yfmt="$,.0f")
     .hline(3.0, on="B", color="crimson", linestyle="--", linewidth=1.2, label=r"Tip Ref (\$3)")
@@ -13810,7 +13915,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916cd10>
+<pytae.plotting.Plotter at 0x12b708cb0>
 ```
 
 ## 7. Pointed Subplot Control with `.set()`, `.hspan()` / `.vspan()`, & Per-Bar Colors
@@ -13836,12 +13941,13 @@ day_colors = {"Thur": "#6c757d", "Fri": "#457b9d", "Sat": "#2a9d8f", "Sun": "#e7
 
 (
     pt.Plotter(
+        daily,
+        x="day",
         figsize=(9, 4.5),
         style={"legend": False, "title": "Mean Bill ($) & Tip Rate (%) by Day"},
     )
-    .data(daily)
-    .plot(on="A", kind="bar", x="day", y="avg_bill", color=day_colors)
-    .plot(on="A^", kind="scatter", x="day", y="tip_pct", color="black", s=50)
+    .plot(kind="bar", on="A", y="avg_bill", color=day_colors)
+    .plot(kind="scatter", on="A^", y="tip_pct", color="black", s=50)
     .set(
         on="A",
         xlabel="",
@@ -13866,7 +13972,7 @@ day_colors = {"Thur": "#6c757d", "Fri": "#457b9d", "Sat": "#2a9d8f", "Sun": "#e7
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916ce20>
+<pytae.plotting.Plotter at 0x12b709010>
 ```
 
 ```python
@@ -13880,14 +13986,16 @@ cf = pt.DataFrame({
 
 (
     pt.Plotter(
+        cf,
+        x="quarter",
+        by="component",
         mosaic="AB",
         figsize=(11, 4.5),
         style={"consolidate_legends": True, "title": "Mirrored Inflows vs Outflows (Absolute Y-Axis)"},
     )
-    .data(cf)
-    .plot(on="A", kind="bar", x="quarter", y="region_a", by="component", stacked=True,
+    .plot(kind="bar", on="A", y="region_a", stacked=True,
           color={"Inflow": "#2a9d8f", "Outflow": "#457b9d"}, title="Region A (Symmetric)")
-    .plot(on="B", kind="bar", x="quarter", y="region_b", by="component", stacked=True,
+    .plot(kind="bar", on="B", y="region_b", stacked=True,
           color={"Inflow": "#2a9d8f", "Outflow": "#457b9d"}, title="Region B (Excluded from A Limit)")
     .hline(0, on="primary", color="black", linestyle="--", linewidth=0.8)
     .set(on="all", xlabel="", xrot=0, yfmt="$abs_compact", grid="y")
@@ -13897,7 +14005,7 @@ cf = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916d150>
+<pytae.plotting.Plotter at 0x12b709c70>
 ```
 
 ```python
@@ -13911,10 +14019,11 @@ ts = pt.DataFrame({
 (
     pt.Plotter(
         ts,
+        x="quarter",
         figsize=(10, 4.2),
         style={"title": "Quarterly Capital Ratio with Target Band & Forecast Horizon"},
     )
-    .plot(kind="line", x="quarter", y="ratio", marker="o", color="#1d3557", linewidth=2)
+    .plot(kind="line", y="ratio", marker="o", color="#1d3557", linewidth=2)
     .hspan(11.0, 12.5, color="green", alpha=0.10, label="Target Band (11%–12.5%)")
     .vspan(11, 15, color="steelblue", alpha=0.12, label="Forecast Horizon")
     .set(
@@ -13930,7 +14039,7 @@ ts = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12916d370>
+<pytae.plotting.Plotter at 0x12b70a330>
 ```
 
 ```python
@@ -13941,10 +14050,134 @@ for plot_kind in ["scatter", "bar", "box", "hist"]:
 ```
 Output:
 ```text
-kind='scatter': unsupported=['dropna'], controls=['annot', 'clip_data', 'fmt', 'on', 'palette', 'print_data', 'secondary_y', 'xlabel', 'ylabel']
-kind='bar': unsupported=[], controls=['annot', 'by', 'clip_data', 'dropna', 'fmt', 'on', 'palette', 'print_data', 'secondary_y', 'xlabel', 'y', 'ylabel']
-kind='box': unsupported=['dropna'], controls=['annot', 'by', 'clip_data', 'column', 'fmt', 'on', 'palette', 'print_data', 'secondary_y', 'x', 'xlabel', 'y', 'ylabel']
-kind='hist': unsupported=[], controls=['annot', 'by', 'clip_data', 'column', 'dropna', 'fmt', 'on', 'palette', 'print_data', 'secondary_y', 'x', 'xlabel', 'y', 'ylabel']
+kind='scatter': unsupported=['dropna'], controls=['annot', 'clip_data', 'fmt', 'linetype', 'on', 'palette', 'print_data', 'secondary_y', 'shape', 'size', 'xlabel', 'ylabel']
+kind='bar': unsupported=[], controls=['annot', 'by', 'clip_data', 'dropna', 'fmt', 'linetype', 'on', 'palette', 'print_data', 'secondary_y', 'shape', 'size', 'xlabel', 'y', 'ylabel']
+kind='box': unsupported=['dropna'], controls=['annot', 'by', 'clip_data', 'column', 'fmt', 'linetype', 'on', 'palette', 'print_data', 'secondary_y', 'shape', 'size', 'x', 'xlabel', 'y', 'ylabel']
+kind='hist': unsupported=[], controls=['annot', 'by', 'clip_data', 'column', 'dropna', 'fmt', 'linetype', 'on', 'palette', 'print_data', 'secondary_y', 'shape', 'size', 'x', 'xlabel', 'y', 'ylabel']
+```
+
+## 8. Layered Grammar: `kind="ribbon"`, Multi-Channel Aesthetics, & 2D Multi-Layer Facets
+
+`Plotter.plot(df, kind=...)` composes stateless layers with explicit base defaults in `Plotter(df, x=..., y=...)`:
+- **`kind="ribbon"` (`ymin=`, `ymax=`)**: Shaded confidence / range bands composed directly beneath `kind="line"`
+- **Multi-channel aesthetics**: Map `color=`, `shape=`, `size=` on `kind="scatter"` and `color=`, `linetype=` on `kind="line"`
+- **2D Multi-Layer Facets**: `Plotter.facet(df, rows=..., cols=...)` supports deferred multi-layer `.plot(...)` chaining across every panel
+
+```python
+# 8.1 Ribbon confidence band + trend line
+band_df = pt.DataFrame({
+    "quarter": ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"],
+    "lo": [9.2, 9.5, 9.8, 10.1, 10.0, 10.3],
+    "mid": [10.4, 10.8, 11.1, 11.5, 11.6, 12.0],
+    "hi": [11.6, 12.1, 12.4, 12.9, 13.2, 13.7],
+})
+
+(
+    pt.Plotter(band_df, x="quarter", figsize=(9, 4.2), style={"title": "Forecast Trend with 90% Band"})
+    .plot(kind="ribbon", ymin="lo", ymax="hi", color="#457b9d", alpha=0.22, label="90% Band")
+    .plot(kind="line", y="mid", color="#1d3557", marker="o", linewidth=2, label="Median")
+    .set(xlabel="", ylabel="Ratio (%)", yfmt="%", xrot=0, grid="y")
+)
+```
+Output:
+```text
+<pytae.plotting.Plotter at 0x12b70a8d0>
+```
+
+```python
+# 8.2 Multi-channel aesthetics (color + size) & 2D multi-layer facet grid
+clean_penguins = penguins.dropna(subset=["bill_length_mm", "bill_depth_mm", "body_mass_g", "sex"])
+
+(
+    pt.Plotter.facet(clean_penguins, rows="island", cols="sex", sharex=True, sharey=True, figsize=(9, 7),
+                     style={"consolidate_legends": True, "title": "Penguin Bills by Island × Sex"})
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g", alpha=0.8)
+    .set(on="all", grid="both")
+)
+```
+Output:
+```text
+<pytae.plotting.Plotter at 0x12b70a7b0>
+```
+
+## 9. Full 10-Panel Mosaic Kitchen-Sink Showcase
+
+Combines 3 datasets (`fmri`, `tips`, `healthexp`) and every major plot kind (`line`, `bar`, `barh`, `scatter`, `hexbin`, `pie`, `area`, `kde`, `density`, `hist`) in one `ABC / DEF / GHI / JJJ` mosaic using explicit pre-aggregation, stateless `.plot(df, kind=...)`, twin axes (`^`), figure-level `style={...}` legend consolidation, and `.set(title={...})`.
+
+```python
+import numpy as np
+
+fmri = pt.sample("fmri")
+tips = pt.sample("tips")
+healthexp = pt.sample("healthexp")
+
+color = {
+    "cue": "blue", "stim": "black", "parietal": "red", "frontal": "green",
+    "Male": "blue", "Female": "pink", "Dinner": "green", "Lunch": "orange",
+    "Yes": "grey", "No": "brown",
+}
+line_style = {"cue": "-", "stim": "--"}
+line_width = {"cue": 3, "stim": 1}
+
+# Pre-aggregate explicitly before plotting (no hidden aggfunc inside Plotter)
+fmri_event = fmri.by("timepoint", "event").agg(signal="mean")
+fmri_region = fmri.by("timepoint", "region").agg(signal="mean")
+tips_bill_sex = tips.by("day", "sex").agg(total_bill="mean")
+tips_smoker = tips.by("size", "smoker").agg(tip="mean")
+tips_time = tips.by("time").agg(tip="mean")
+healthexp_yr = healthexp.by("Year", "Country").agg(Spending_USD="mean")
+
+mosaic = """
+ABC
+DEF
+GHI
+JJJ
+"""
+
+(
+    pt.Plotter(
+        mosaic,
+        figsize=(14, 14),
+        style={
+            "title": "All-in-One Plotter Mosaic Showcase",
+            "title_kws": {"fontsize": 14, "fontweight": "bold"},
+            "consolidate_legends": True,
+            "legend_ncols": 6,
+            "bbox_to_anchor": (0.5, -0.02),
+            "tight_layout": {"h_pad": 2.0, "w_pad": 2.0},
+        },
+    )
+    .plot(fmri_event, kind="line", x="timepoint", y="signal", by="event", color=color, style=line_style, width=line_width, on="A")
+    .plot(fmri_region, kind="bar", x="timepoint", y="signal", by="region", stacked=True, color=color, on="A")
+    .plot(tips_bill_sex, kind="bar", x="day", y="total_bill", by="sex", color=color, legend=False, on="B^")
+    .plot(tips_smoker, kind="barh", x="size", y="tip", by="smoker", color=color, on="C")
+    .plot(tips, kind="scatter", x="total_bill", y="tip", marker="x", s=12, c="day", cmap="viridis", on="D")
+    .plot(tips, kind="hexbin", x="total_bill", y="tip", C="size", reduce_C_function=np.sum, cmap="viridis", gridsize=20, on="E")
+    .plot(tips_time, kind="pie", y="tip", by="time", autopct="%1.1f%%", colors=color, explode=(0, 0.05), on="F")
+    .plot(healthexp_yr, kind="area", x="Year", y="Spending_USD", by="Country", legend=False, on="G^")
+    .plot(tips, kind="kde", column="tip", by="day", on="H^")
+    .plot(tips, kind="kde", column="tip", by="sex", on="H")
+    .plot(tips, kind="density", column="tip", by="day", on="I")
+    .plot(fmri, kind="hist", column="signal", by="event", bins=50, alpha=0.6, on="J")
+    .set(
+        title={
+            "A": "Region (Bar) & Event (Line)",
+            "B": "Avg Bill by Sex (Right Axis)",
+            "C": "Avg Tips by Smoker Status",
+            "D": "Scatter Plot Demo",
+            "E": "Hexbin Demo",
+            "F": "Pie Demo",
+            "G": "Health Spending Area (Right Axis)",
+            "H": "Dual KDE (Sex & Day)",
+            "I": "Density by Day",
+            "J": "FMRI Signal Histogram by Event",
+        }
+    )
+)
+```
+Output:
+```text
+<pytae.plotting.Plotter at 0x12b70b530>
 ```
 
 ================================================================================
@@ -14126,7 +14359,7 @@ Pytae establishes a single, uniform missing value architecture: **all missing va
 ### 5. Decoupled Compute & Presentation Engines
 
 Pytae enforces a clean separation of concerns between high-throughput data processing and output rendering:
-- **Compute in Polars, Visualize in Plotter**: High-performance transformations execute in the multithreaded SIMD Polars core; visualizations route through Pytae's native `Plotter` engine (`df.plot()`). Pytae strictly prohibits implicit in-plot aggregations, ensuring pipelines remain predictable, performant, and reproducible.
+- **Compute in Polars, Visualize in Plotter**: High-performance transformations execute in the multithreaded SIMD Polars core; visualizations route through Pytae's unified stateless `Plotter` engine (`df.plot(kind=...)` / `pt.Plotter(df).plot(kind=...)`). Pytae strictly prohibits implicit in-plot aggregations, ensuring pipelines remain predictable, performant, and reproducible.
 - **Adaptive Terminal & Pipeline Presentation**: In an interactive TTY, outputs display formatted ASCII/Unicode tables sized to terminal width; when piped into Unix tools (`grep`, `awk`), Pytae switches to clean delimited streams.
 - 👉 **Interactive Plotting Notebook**: [notebooks/plotting/plotting.ipynb](notebooks/plotting/plotting.ipynb)
 
@@ -14334,7 +14567,7 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Cross-Tab** | **[pivot.ipynb](notebooks/library/pivot.ipynb)** | **[pivot.md](guides/pivot.md)** | `pivot`, `r=`, `c=`, `v=`, `a=`, `f_v=`, flat 1D columns (no MultiIndex traps) |
 | **Deduplication** | **[distinct.ipynb](notebooks/library/distinct.ipynb)** | **[distinct.md](guides/distinct.md)** | `distinct`, whole-table deduplication, subset uniqueness, `keep='first'\|'last'\|'none'` |
 | **Slicing** | **[head_tail.ipynb](notebooks/library/head_tail.ipynb)** | **[head_tail.md](guides/head_tail.md)** | `arrange` + `head`/`tail`, group-aware with `by`, percentage `prop=`, ties `with_ties=` |
-| **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), and `explode` (unnesting list/array columns) |
+| **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), `complete` (panel/grid completion), and `explode` (unnesting list/array columns) |
 | **Relational Joins**| **[join.ipynb](notebooks/library/join.ipynb)** | **[join.md](guides/join.md)** | `df.join`, `pt.join`, `pt.concat`, inner/left/right/full/semi/anti/cross, colon keys, `validate` |
 | **Masking & Privacy**| **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[mask.md](guides/mask.md)** | `mask`, `unmask`, `alias`, `-mask`, `-unmask`, `-alias`, SHA-256 hash, salt, redact, readable aliases, key encryption, vault tokenization |
 | **IPython Workbench**| — | **[ipython.md](ipython.md)** | `import pytae as pt`, `%pt`/`%%pt`, `%%pt -sql`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`, `-history`, `-load` |
@@ -14342,7 +14575,7 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Inspection** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[inspect.md](guides/inspect.md)** | `-cols`, `-dtype`, `-shape`, `-nulls`, `-head`, `-tail`, `-glimpse`, `-summary`, `-freq`, `-hist`, `-bar`, `-scatter`, `-corr` |
 | **Multi-File** | **[join.ipynb](notebooks/library/join.ipynb)** | **[multi_file.md](guides/multi_file.md)** | Multi-table pipelines (`alias=source`), multi-file globbing (`*.parquet`), multi-table joining, batch inputs, pipes, Unix redirection |
 | **SQL Engine** | **[sql.ipynb](notebooks/library/sql.ipynb)** | **[sql.md](guides/sql.md)** | `df.sql()`, `pt.sql()`, `-sql` native Polars SQL engine (SQLContext) on data and files |
-| **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `Plotter(..., style={...})`, `.set()`, `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
+| **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `pt.plot()`, `Plotter(..., style={...}).plot(df, kind=...)`, `.set()`, CLI `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
 | **Doc Search & MCP** | — | — | `pytae -doc <query>`, `pt.doc()`, `pytae -mcp` stdio JSON-RPC 2.0 server for Copilot/Cursor |
 | **Comparisons** | **[vs. Pandas](comparisons/comparison_to_pandas.md)**<br>**[vs. dplyr](comparisons/comparison_to_dplyr.md)**<br>**[vs. SAS](comparisons/comparison_to_sas.md)** | — | Pytae vs. Pandas vs. dplyr vs. SAS, core architecture, "one and only one obvious way" |
 | **Benchmarks** | **[benchmarks.ipynb](benchmarks/benchmarks.ipynb)** | **[run_benchmarks.py](benchmarks/run_benchmarks.py)**<br>**[README](benchmarks/README.md)** | Reproducible 5M-row speed benchmarks: Pytae vs. Pandas/dplyr/SAS, timings & plots |
@@ -16006,7 +16239,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytae"
-version = "3.15.2"
+version = "3.15.3"
 description = "Fast, ergonomic pandas tools and zero-code CLI for tabular data manipulation and plotting"
 authors = [{ name = "Madhukar Kumar Jha", email = "madhukar.k.jha@gmail.com" }]
 readme = "readme.md"
