@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [3.15.4] - 2026-12-01
+
+### Added
+- **Chainable `Plotter.facet(...)` with Multi-DataFrame Fan-Out, `order=`, & `titles=` (`src/pytae/plotting.py`)**:
+  - Converted `Plotter.facet()` into a chainable instance method (`pt.Plotter(df, x="date", ...).facet(by="bank", ncols=2, order=[...], titles={...}, sharex=True).plot(...)`).
+  - Added multi-DataFrame facet fan-out: calling `.plot(df_other, kind="line", secondary_y=True, ...)` on a faceted `Plotter` automatically slices `df_other` by the active facet column(s) across every panel, eliminating manual `for bank, ax` loops.
+- **CLI `-facet` Flag & 3-Verb Plotting Grammar (`src/pytae/cli.py`, `src/pytae/cli_run.py`, `src/pytae/cli_help.py`)**:
+  - Added `-facet SPEC` (`by=`, `rows=`, `cols=`, `ncols=`, `order=`, `titles=`, `sharex=`, `sharey=`, `figsize=`, `style=`) so CLI and Python share the exact same 3-verb grammar: `facet` → `plot` → `set`.
+
+### Changed
+- **Unified Reference Layers under `.plot(kind=...)` / `-plot`**:
+  - Moved `hline`, `vline`, `hspan`, and `vspan` into `.plot(kind="hline" | "vline" | "hspan" | "vspan", ...)` (and CLI `-plot "kind=hline, y=0, ..."`), removing the 4 standalone `Plotter.hline()`/`.vline()`/`.hspan()`/`.vspan()` methods.
+- **Retired Auto-Faceting Magic**:
+  - Removed `Plotter.__new__` and `create_plot()` auto-faceting triggers (`by=` + `ncols=`), making `.facet()` / `-facet` the single canonical way to facet and keeping `by=` in `.plot()` unambiguously for series grouping.
+  - Updated `docs/guides/plotting.md`, `docs/guides/cli_plots.md`, `docs/notebooks/plotting/plotting.ipynb`, `scripts/generate_reference.py`, and regenerated reference files.
+
 ## [3.15.3] - 2026-12-01
 
 ### Added
