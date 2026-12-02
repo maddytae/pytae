@@ -81,7 +81,7 @@ pdf = summary.to("pandas")       # Pandas DataFrame
 
 ### Visualizations & Dashboards (Compute in Polars, Visualize in Pandas)
 
-While **Polars** provides multithreaded SIMD speed for transformations, **Pandas** and **Matplotlib** provide the richest visualization ecosystem. Calling `.plot()` automatically converts prepared data into Pandas and delegates directly to `pandas.DataFrame.plot()`:
+While **Polars** provides multithreaded SIMD speed for transformations, **Pandas** and **Matplotlib** provide the richest visualization ecosystem. Calling `.plot(kind=...)` (or `pt.Plotter(...).plot(df, kind=...)`) converts prepared data into Pandas only at render time with stateless layered composition:
 
 ```python
 import pytae as pt
@@ -107,9 +107,9 @@ plotter = (
         figsize=(12, 6),
         style={"title": "Penguin Morphology Dashboard", "title_kws": {"fontsize": 14, "fontweight": "bold"}},
     )
-    .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
-    .data(penguins.by("species").count()).plot(on="B", kind="bar", x="species", y="n")
-    .data(penguins).plot(on="C", kind="box", x="species", y="body_mass_g")
+    .plot(penguins, kind="scatter", on="A", x="bill_length_mm", y="bill_depth_mm", color="species")
+    .plot(penguins.by("species").count(), kind="bar", on="B", x="species", y="n")
+    .plot(penguins, kind="box", on="C", x="species", y="body_mass_g")
     .set(on="all", fontsize=9)
     .save("dashboard.png")
 )

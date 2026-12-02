@@ -253,24 +253,40 @@ pytae penguins.parquet \
   -o flipper_box.png
 ```
 
-### 4. Custom Styling & Layout (`style=`, `title=`, `ncols=`)
+### 4. Axis Formatting, Multi-Layer Charts & `-set`
 
-Pass figure-level styling and layout options directly inside `-plot`:
+Chain `-set` after `-plot` (mirroring `Plotter.set()` in Python) to configure titles, labels, formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), rotation (`xrot`), grids, and `data_labels` — and repeat `-plot` for layered / dual-axis charts:
 
 ```bash
+# Single-layer chart with -set axis formatting & value labels
 pytae tips.parquet \
   -by day -agg "avg_bill=mean(total_bill)" \
-  -plot "kind=bar, x=day, y=avg_bill, title='Average Bill by Day', style=seaborn-v0_8-whitegrid, xlabel='Day of Week', ylabel='Average Bill ($)'" \
+  -plot "kind=bar, x=day, y=avg_bill, style=seaborn-v0_8-whitegrid" \
+  -set "title='Average Bill by Day', xlabel='Day of Week', ylabel='Average Bill', yfmt='$,.0f', xrot=0, data_labels='$.1f'" \
   -o daily_bill.svg
+
+# Dual-axis layered chart (-plot ... -plot ... -set ... -set ...)
+pytae tips.parquet \
+  -by day -agg "bill=mean(total_bill), tip=mean(tip)" \
+  -plot "kind=bar, x=day, y=bill" \
+  -plot "kind=line, x=day, y=tip, on=A^, color=crimson" \
+  -set "on=A, xlabel='Day', ylabel='Bill', yfmt='$,.0f', xrot=0, ylim=(0, None)" \
+  -set "on=A^, ylabel='Tip', yfmt='$.2f'" \
+  -o dual_axis.png
 ```
 
 Supported figure-level `-plot` keys:
-- `title='...'`: Figure or chart title
-- `xlabel='...'`, `ylabel='...'`: Axis labels
 - `style='...'`: `true` (pytae clean defaults), `false` (raw matplotlib), or any Matplotlib stylesheet (e.g. `seaborn-v0_8-whitegrid`, `dark_background`)
 - `tight_layout=true`: Apply tight bounding box (default `true`)
 - `sharex=true`, `sharey=true`: Link axis scales across subplots/facets
-- `consolidate_legends=true`: Consolidate legends across panels (`true`/`figure` or `panel`)
+- `consolidate_legends=auto`: `"auto"` (auto-merges dual-axis `A`+`A^` panels), `false`, `true`/`figure`, or `panel`
+
+Supported `-set` keys (mirrors `Plotter.set()`):
+- `on=all|primary|secondary|A|A^`, `exclude=...`
+- `title='...'`, `xlabel='...'`, `ylabel='...'`
+- `xfmt='...'`, `yfmt='...'` (e.g. `'$,.0f'`, `'%'`, `'compact'`, `'$abs_compact'`, `'.1f%'`)
+- `xlim=(lo, hi)`, `ylim=(lo, hi)` | `symmetric`, `xmargin=...`, `ymargin=...`
+- `xrot=0`, `yrot=0`, `xha=right`, `xtick_every=N`, `fontsize=9`, `grid=y|x|both`, `data_labels='$.1f'`
 
 ### 5. Exporting Figures (`-o`)
 

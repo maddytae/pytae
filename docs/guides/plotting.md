@@ -2,7 +2,7 @@
 
 [← Back to Master Reference](../pytae.md) | [Interactive Notebook](../notebooks/plotting/plotting.ipynb) | [CLI Plotting Guide](cli_plots.md)
 
-`pytae`'s Python plotting engine (`Plotter`, `pt.plot`, `df.plot`) is a fluent, chainable wrapper around Matplotlib and `pandas.DataFrame.plot()` designed for exploratory charts and multi-panel dashboards without boilerplate.
+`pytae`'s Python plotting engine (`Plotter`, `pt.plot`, `df.plot`) is a fluent, stateless Grammar-of-Graphics wrapper around Matplotlib and `pandas.DataFrame.plot()` designed for exploratory charts and multi-panel dashboards without boilerplate.
 
 ---
 
@@ -24,13 +24,13 @@
 2. **Compute in Polars, render in Matplotlib**: `Plotter` accepts `pytae.DataFrame`, Polars `DataFrame`, or pandas `DataFrame`, converting to pandas only at render time.
 3. **Automatic layout & styling (no `.finalize()`)**: Clean spines, legend management, `tight_layout` / `subplots_adjust`, and scoped `rcParams` are applied automatically and idempotently whenever you display in Jupyter (`_repr_png_()`), call `.save()` / `.show()`, or access `.fig`.
 4. **Scoped styling only**: Passing a stylesheet or `rcParams` overrides via `style=` uses `plt.style.context(...)` and **never** mutates global `matplotlib.rcParams`.
-5. **No per-panel kwarg bleed**: While data encodings (`x`, `y`, `by`, `color`, `palette`) carry over across same-kind `.plot()` calls on the same `.data()`, per-panel controls (`on`, `secondary_y`, `title`, `xlabel`, `ylabel`, `legend`, `print_data`, `clip_data`) never leak into subsequent panels.
+5. **Stateless layers (no `.data()`, no kwarg bleed)**: Base data encodings passed to `Plotter(df, x=..., y=...)` act as explicit defaults for all layers, while every `.plot(df, kind=..., ...)` call is stateless—neither per-panel controls (`on`, `secondary_y`, `title`, `xlabel`, `ylabel`, `legend`) nor sibling layer encodings ever bleed into subsequent layers.
 
 ---
 
 ## Entry Points
 
-All three entry points share the same engine (`create_plot`) and return a `Plotter`:
+All entry points share the same unified `.plot(kind=...)` engine (matching CLI `-plot "kind=..."`) and return a `Plotter`:
 
 ```python
 import pytae as pt
@@ -38,15 +38,49 @@ import pytae as pt
 tips = pt.sample("tips")
 
 # 1. DataFrame method (fluent wrangle -> plot)
-tips.by("day", "sex").agg(avg_bill="mean(total_bill)").plot(
-    kind="bar", x="day", y="avg_bill", by="sex", title="Average Bill by Day"
+(
+    tips.by("day", "sex").agg(avg_bill="mean(total_bill)")
+    .plot(kind="bar", x="day", y="avg_bill", by="sex", title="Average Bill by Day")
 )
 
 # 2. Standalone function
-pt.plot(tips, kind="scatter", x="total_bill", y="tip", by="sex")
+pt.plot(tips, kind="scatter", x="total_bill", y="tip", color="sex")
 
-# 3. Plotter class (multi-panel layouts, custom style dict, subplot controls)
+# 3. Plotter class (multi-layer, multi-panel layouts, custom style dict, subplot controls)
 k = pt.Plotter(mosaic="AB", figsize=(11, 4.5), style={"consolidate_legends": True})
+```
+
+---
+
+## Stateless Layered Grammar (`.plot(df, kind=...)`)
+
+Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that inherits explicit base defaults from `Plotter(df, x=..., y=...)` with **zero hidden sibling carryover**:
+
+- **Kinds**: `"bar"`, `"barh"`, `"line"`, `"scatter"`, `"area"`, `"box"`, `"hist"`, `"kde"` / `"density"`, `"heatmap"`, `"pie"`, `"hexbin"`, `"ribbon"` (`ymin=`, `ymax=`)
+- **Per-layer DataFrames**: pass an optional `df` as the first positional arg (`.plot(df_bars, kind="bar", y="Value")`) without mutating `self.df`.
+- **Multi-channel aesthetics**:
+  - `scatter`: `color="<col>"`, `shape="<col>"`, `size="<col>"`
+  - `line`: `color="<col>"`, `linetype="<col>"`
+  - String values matching a column in `df.columns` map to visual cycles automatically; other strings are treated as literal Matplotlib values (`color="black"`, `linetype=":"`).
+- **2D Multi-layer Facets**: `Plotter.facet(df, rows="island", cols="sex")` (or 1D `by=`) supports deferred multi-layer chaining—`.plot(kind="ribbon", ...).plot(kind="line", ...).hline(0)` fans out automatically across every facet panel!
+
+```python
+# Layered dual-axis dashboard with shared x="Quarter"
+(
+    pt.Plotter(x="Quarter", figsize=(10, 5), style={"consolidate_legends": "panel"})
+    .plot(df_bars, kind="bar", y="Value", by="Metric", stacked=True, color=col_bar)
+    .plot(df_ratio, kind="line", y="CET1%", on="A^", color="black", linestyle=":")
+    .hline(0, color="black", linestyle="--", linewidth=0.6)
+    .set(on="primary", yfmt="$abs_compact", xrot=90, xlabel="")
+    .set(on="secondary", ymargin=0.15, ylim=(0, None), yfmt="%")
+)
+
+# Multi-channel scatter + 2D facet grid
+(
+    pt.Plotter.facet(penguins, rows="island", cols="sex", sharex=True, sharey=True)
+    .plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species", size="body_mass_g")
+    .set(on="all", grid="both")
+)
 ```
 
 ---
@@ -67,14 +101,14 @@ Unsupported `kind` values raise a `ValueError` listing all valid kinds.
 | `kde`, `density` | `column=` or `x=` | Requires ≥2 non-null observations per group |
 | `heatmap` | *(none)* | Numeric matrix, `x=` index + numeric cols, or tidy `(x, by, y)`; `annot=True`, `fmt=".2f"`, `colorbar=True/False` |
 
-### Pytae Control Kwargs (`.plot(...)`)
+### Pytae Control Kwargs (`.plot(...)` & CLI `-plot`)
 
 | Kwarg | Purpose |
 |---|---|
 | `on` | Target mosaic key (default `"A"`) or twin axis (`"A^"`) |
 | `secondary_y` | `True` routes to `<on>^` twin y-axis |
 | `palette` | Named Matplotlib colormap/palette for discrete categories (e.g. `"tab10"`, `"Set2"`) |
-| `xlabel`, `ylabel` | Per-axis label overrides |
+| `xlabel`, `ylabel` | Per-axis label overrides (prefer `.set()` for consistent axis styling) |
 | `annot`, `fmt` | Heatmap cell value annotations and format specifier |
 | `print_data` | Print the exact DataFrame plotted to stdout |
 | `clip_data` | Copy the plotted DataFrame to the system clipboard |
@@ -105,14 +139,14 @@ Append `^` to any panel key (or pass `secondary_y=True`) to create a shared-x tw
 
 ```python
 (
-    pt.Plotter(figsize=(9, 4.5), style={"consolidate_legends": "panel"})
-    .data(df_bar).plot(on="A", kind="bar", x="quarter", y="amount")
-    .data(df_line).plot(on="A^", kind="line", x="quarter", y="ratio", color="red")
+    pt.Plotter(x="quarter", figsize=(9, 4.5), style={"consolidate_legends": "panel"})
+    .plot(df_bar, kind="bar", on="A", y="amount")
+    .plot(df_line, kind="line", on="A^", y="ratio", color="red")
 )
 ```
 
 ### Auto-Faceting (Small Multiples)
-Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`) to `df.plot(...)`, `pt.plot(...)`, or `pt.Plotter(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
+Passing `by=` (or `col=`) together with `ncols=` (or `facet=True`), or 2D `rows=` / `cols=`, to `df.plot(...)`, `pt.plot(...)`, `pt.Plotter(...)`, or `pt.Plotter.facet(...)` automatically builds a facet grid and auto-scales `figsize` when omitted:
 
 ```python
 penguins = pt.sample("penguins")
@@ -157,7 +191,7 @@ penguins.plot(
 | `legend_ncols` | `10` | Columns for consolidated legends |
 | `legend_fontsize` | `None` | Font size for legends |
 | `legend_bbox_to_anchor` | `None` | Anchor for per-axis / `"panel"` legends |
-| `consolidate_legends` | `False` | `False` (per axis), `True` / `"figure"` (one figure legend), or `"panel"` (merge `A` + `A^` per subplot) |
+| `consolidate_legends` | `"auto"` | `"auto"` (auto-merges dual-axis `A`+`A^` panels), `False` (per axis), `True` / `"figure"` (one figure legend), or `"panel"` |
 | `bbox_to_anchor` | `(0.5, -0.05)` | Anchor for `"figure"` consolidated legend |
 | `hide_secondary_y` | `False` | Hide right ticks/labels/spine on `^` axes |
 | `tight_layout` | `True` | `bool` or `dict` of `fig.tight_layout(...)` kwargs (e.g. `{"h_pad": 2.4, "w_pad": 2.0}`) |
@@ -247,8 +281,8 @@ k.hline(0, on="primary", color="black", linestyle="--", linewidth=0.6) \
             "grid.alpha": 0.25,
         },
     )
-    .data(df_bars).plot(on="A", kind="bar", x="quarter", y="amount", by="component", stacked=True)
-    .data(df_line).plot(on="A^", kind="line", x="quarter", y="ratio", color="crimson")
+    .plot(df_bars, kind="bar", on="A", x="quarter", y="amount", by="component", stacked=True)
+    .plot(df_line, kind="line", on="A^", x="quarter", y="ratio", color="crimson")
     .hline(0, on="primary", color="black", linestyle="--", linewidth=0.6)
     .set(on="all", xlabel="", xrot=90, xha="right", fontsize=8)
     .set(on="primary", exclude="D", ylim=(-1e9, 1e9), yfmt="$compact")

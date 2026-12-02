@@ -186,6 +186,7 @@ _CLI_FLAGS = {
     "-scatter",
     "-corr",
     "-plot",
+    "-set",
     "-browse",
     "-doc",
     "-mcp",
@@ -867,10 +868,18 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
     parser.add_argument(
         "-plot",
         dest="plot",
-        action=_OrderedStore,
+        action=_OrderedAppend,
         default=None,
         metavar="SPEC",
-        help='render visualization using pytae Plotter; e.g. -plot "kind=scatter, x=col1, y=col2, title=\'My Plot\', style=seaborn-v0_8-whitegrid"',
+        help='render visualization using pytae Plotter; repeatable for layered charts; e.g. -plot "kind=scatter, x=col1, y=col2, color=grp"',
+    )
+    parser.add_argument(
+        "-set",
+        dest="plot_set",
+        action=_OrderedAppend,
+        default=None,
+        metavar="SPEC",
+        help='configure axes, labels, limits, ticks, and formatters on the active -plot figure; repeatable; e.g. -set "xlabel=Day, ylabel=Bill, yfmt=\'$,.0f\', xrot=0, grid=y"',
     )
     parser.add_argument(
         "-progress",
@@ -1248,6 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
             args.meta,
             args.diff is not None,
             args.plot is not None,
+            args.plot_set is not None,
         ]
     )
 
@@ -1287,6 +1297,7 @@ def main(argv: list[str] | None = None) -> int:
             args.join,
             args.concat,
             args.plot is not None,
+            args.plot_set is not None,
         ]
     )
     if is_clip and args.shape and wants_df:

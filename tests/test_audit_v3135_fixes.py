@@ -105,7 +105,7 @@ def test_plotter_show_non_interactive_no_warning():
     import matplotlib.pyplot as plt
 
     df = pt.DataFrame({"x": [1, 2, 3], "y": [4, 5, 6]})
-    plotter = Plotter().data(df).plot(kind="line", x="x", y="y")
+    plotter = Plotter(df).plot(kind="line", x="x", y="y")
 
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter("always")

@@ -41,6 +41,12 @@ _VALID_KINDS: frozenset[str] = frozenset(
     {"line", "bar", "barh", "area", "scatter", "hexbin", "pie", "box", "hist", "kde", "density", "heatmap"}
 )
 
+_MARKER_CYCLE: tuple[str, ...] = ("o", "s", "^", "D", "v", "P", "X")
+_LINESTYLE_CYCLE: tuple[str, ...] = ("-", "--", ":", "-.")
+_BASE_DEFAULT_KEYS: frozenset[str] = frozenset(
+    {"x", "y", "by", "column", "color", "shape", "size", "linetype", "palette"}
+)
+
 # Minimal pytae rcParams defaults applied via scoped plt.style.context (never mutates global rcParams).
 _PYTAE_RC: dict[str, Any] = {
     "axes.spines.top": False,
@@ -66,7 +72,7 @@ _STYLE_DEFAULTS: dict[str, Any] = {
     "legend_ncols": 10,
     "legend_fontsize": None,
     "legend_bbox_to_anchor": None,
-    "consolidate_legends": False,  # False | True / "figure" | "panel"
+    "consolidate_legends": "auto",  # "auto" (merge dual-axis panels) | False | True / "figure" | "panel"
     "bbox_to_anchor": (0.5, -0.05),
     "hide_secondary_y": False,
     "tight_layout": True,  # bool | dict
@@ -88,14 +94,12 @@ _CONTROL_KWARGS = [
     "palette",
     "annot",
     "fmt",
+    "shape",
+    "size",
+    "linetype",
 ]
 
-# Per-axis kwargs that should NEVER bleed into subsequent chained .plot() calls.
-_NO_CARRYOVER_KWARGS = frozenset(
-    {"on", "secondary_y", "title", "xlabel", "ylabel", "legend", "print_data", "clip_data"}
-)
-
-# Per-kind config: `strip` = last_kwargs keys to remove before calling pandas'
+# Per-kind config: `strip` = call keys to remove before calling pandas'
 # own .plot(kind=...) (pytae-only knobs that aren't real pandas.plot() kwargs for
 # that kind); `unsupported` = {kwarg: warning message} for kwargs that don't
 # apply to this kind at all (warned about, then dropped via `strip`).
@@ -521,9 +525,9 @@ def _reshape_by_to_wide(
 
 class Plotter:
     """
-    Fluent, chainable Matplotlib wrapper for pytae DataFrames.
+    Fluent, Grammar-of-Graphics Matplotlib wrapper for pytae DataFrames.
 
-    Chain `.data()` -> `.plot()` -> `.set()` / `.apply()` / `.hline()` / `.vline()` / `.hspan()` / `.vspan()` -> `.save()` / `.show()`.
+    Chain `Plotter(df, x=...)` -> `.plot(kind=...)` -> `.hline()` / `.vspan()` -> `.set()` / `.apply()` -> `.save()` / `.show()`.
     Figure-level layout, legend consolidation, and scoped `rcParams` overrides live in `style={...}`
     and are applied automatically whenever the figure is displayed, saved, or accessed via `.fig`.
     """
@@ -531,33 +535,32 @@ class Plotter:
     def __new__(cls, *args, **kwargs):
         df = args[0] if args else kwargs.get("df")
         by_col = kwargs.get("by") if kwargs.get("by") is not None else kwargs.get("col")
+        rows_col = kwargs.get("rows")
+        cols_col = kwargs.get("cols")
+        has_2d_facet = rows_col is not None or cols_col is not None
         has_facet_trigger = kwargs.get("ncols") is not None or kwargs.get("facet") is True or "col" in kwargs
-        is_plot_call = bool({"kind", "x", "y", "column"}.intersection(kwargs.keys()))
 
         df = _to_pandas(df)
 
-        if (
-            not kwargs.get("_is_facet_grid")
-            and isinstance(df, pd.DataFrame)
-            and by_col is not None
-            and by_col in df
-            and has_facet_trigger
-            and is_plot_call
+        if not kwargs.get("_is_facet_grid") and isinstance(df, pd.DataFrame) and (
+            has_2d_facet or (by_col is not None and by_col in df and has_facet_trigger)
         ):
             if "mosaic" in kwargs or (len(args) > 1 and args[1] is not None):
-                raise ValueError("Cannot combine 'mosaic' with faceting ('by' with 'ncols'/'facet'/'col').")
+                raise ValueError("Cannot combine 'mosaic' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet').")
             if "nrows" in kwargs:
                 raise ValueError(
-                    "Cannot combine 'nrows' with faceting ('by' with 'ncols'/'facet'/'col'). Use 'ncols' to control grid columns."
+                    "Cannot combine 'nrows' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet'). Use 'ncols' to control grid columns."
                 )
 
             facet_kwargs = dict(kwargs)
             facet_kwargs.pop("df", None)
             facet_kwargs.pop("by", None)
             facet_kwargs.pop("col", None)
+            facet_kwargs.pop("rows", None)
+            facet_kwargs.pop("cols", None)
             facet_kwargs.pop("facet", None)
             ncols = facet_kwargs.pop("ncols", None)
-            return cls.facet(df, by=by_col, ncols=ncols, **facet_kwargs)
+            return cls.facet(df, by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
 
         return super().__new__(cls)
 
@@ -583,6 +586,8 @@ class Plotter:
         self._fig_legend: Any = None
         self._configured_axes: dict[str, set[str]] = {}
         self._configured_xha: dict[str, str] = {}
+        self._defaults: dict[str, Any] = {}
+        self._facet_subsets: dict[str, pd.DataFrame] | None = None
 
         df = _to_pandas(df)
         if df is not None and not isinstance(df, pd.DataFrame):
@@ -616,20 +621,20 @@ class Plotter:
                 mosaic=mosaic, figsize=figsize, sharex=sharex, sharey=sharey
             )
 
-        self.last_kwargs: dict[str, Any] = {}
-        self.df: pd.DataFrame | None = None
+        self.df: pd.DataFrame | None = df
         self.plot_kwargs_store: dict[str, dict[str, Any]] = {}
         self.tables: dict[str, pd.DataFrame] = {}
         self.ax: Any = None
-        if df is not None:
-            self.data(df)
         plt.close(self._fig)
 
-        plot_keys = {"kind", "x", "y", "column"}
         plot_kwargs = {k: v for k, v in kwargs.items() if k != "_is_facet_grid"}
-        if plot_keys.intersection(plot_kwargs.keys()):
+        if "kind" in plot_kwargs:
             if self.df is not None:
-                self.plot(**plot_kwargs)
+                kind = plot_kwargs.pop("kind")
+                self.plot(kind=kind, **plot_kwargs)
+        elif plot_kwargs and set(plot_kwargs.keys()).issubset(_BASE_DEFAULT_KEYS):
+            # Explicit grammar base encodings e.g. Plotter(df, x="date", y="val") or Plotter(x="Quarter")
+            self._defaults.update(plot_kwargs)
         elif plot_kwargs:
             unexpected = ", ".join(repr(k) for k in plot_kwargs.keys())
             raise TypeError(f"Plotter.__init__() got unexpected keyword argument(s): {unexpected}")
@@ -657,11 +662,6 @@ class Plotter:
         """Allow consistent fluent chaining using the .pt namespace."""
         return self
 
-    def data(self, df: Any) -> Plotter:
-        self.df = _to_pandas(df)
-        self.last_kwargs = {}  # Reset kwargs when new data is chained
-        return self
-
     def get_data(self, on: str = "A") -> pd.DataFrame:
         """Retrieve the DataFrame plotted on the specified axis key."""
         if on in self.tables:
@@ -675,8 +675,10 @@ class Plotter:
     def facet(
         cls,
         df: Any,
-        by: Any,
+        by: Any = None,
         *,
+        rows: Any = None,
+        cols: Any = None,
         ncols: int | None = None,
         sort: bool = True,
         titles: bool = True,
@@ -686,34 +688,20 @@ class Plotter:
         style: bool | str | dict[str, Any] = True,
         **plot_kwargs,
     ) -> Plotter:
-        """Build a small-multiples grid, one axis per distinct value of `by`, and plot
-        the same chart (**plot_kwargs, e.g. x=/y=/kind=) on each facet's own subset of rows.
+        """Build a 1D (`by=`) or 2D (`rows=`, `cols=`) small-multiples grid.
+
+        Can be used either one-shot (`Plotter.facet(df, by='species', kind='scatter', x=..., y=...)`)
+        or deferred for multi-layer chaining (`Plotter.facet(df, rows='island', cols='sex').scatter(...).hline(0)`).
         """
         _check_no_aggregation(plot_kwargs)
         df = _to_pandas(df)
-        if isinstance(df[by].dtype, pd.CategoricalDtype):
-            present = set(df[by].dropna().unique())
-            groups = [g for g in df[by].cat.categories if g in present]
-        else:
-            groups = list(pd.unique(df[by].dropna()))
-            if sort:
-                groups = sorted(groups)
-        if not groups:
-            raise ValueError(f"facet: no groups found in column '{by}'")
 
-        keys = [str(g) for g in groups]
-        if len(set(keys)) != len(keys):
-            raise ValueError(f"facet: group values in '{by}' produce duplicate axis keys once stringified: {keys}")
-
-        if ncols is not None and ncols < 1:
-            raise ValueError(f"facet: ncols must be at least 1, got {ncols}")
-        ncols = ncols or math.ceil(math.sqrt(len(groups)))
-        nrows = math.ceil(len(groups) / ncols)
-        cells = keys + ["."] * (nrows * ncols - len(keys))
-        grid = [cells[i : i + ncols] for i in range(0, len(cells), ncols)]
-
-        if figsize is None:
-            figsize = (min(4.0 * ncols, 20.0), min(3.2 * nrows, 18.0))
+        def _ordered_levels(col_name: Any) -> list[Any]:
+            if isinstance(df[col_name].dtype, pd.CategoricalDtype):
+                present = set(df[col_name].dropna().unique())
+                return [g for g in df[col_name].cat.categories if g in present]
+            vals = list(pd.unique(df[col_name].dropna()))
+            return sorted(vals) if sort else vals
 
         plot_kwargs = dict(plot_kwargs)
         if "mosaic" in plot_kwargs:
@@ -724,6 +712,67 @@ class Plotter:
         plot_kwargs.pop("nrows", None)
         plot_kwargs.pop("on", None)
         suptitle = plot_kwargs.pop("suptitle", None) or plot_kwargs.pop("title", None)
+
+        facet_subsets: dict[str, pd.DataFrame] = {}
+        panel_titles: dict[str, str] = {}
+        row_labels: dict[str, str] = {}
+
+        if rows is not None or cols is not None:
+            if by is not None:
+                raise ValueError("facet: cannot combine 'by' with 'rows'/'cols'.")
+            row_vals = _ordered_levels(rows) if rows is not None else [None]
+            col_vals = _ordered_levels(cols) if cols is not None else [None]
+            if not row_vals or not col_vals:
+                raise ValueError("facet: no groups found in 'rows'/'cols'")
+            grid: list[list[str]] = []
+            for r_idx, r_val in enumerate(row_vals):
+                grid_row: list[str] = []
+                for c_idx, c_val in enumerate(col_vals):
+                    if rows is not None and cols is not None:
+                        key = f"{r_val} | {c_val}"
+                        mask = (df[rows] == r_val) & (df[cols] == c_val)
+                    elif rows is not None:
+                        key = str(r_val)
+                        mask = df[rows] == r_val
+                    else:
+                        key = str(c_val)
+                        mask = df[cols] == c_val
+                    grid_row.append(key)
+                    facet_subsets[key] = df[mask]
+                    if titles:
+                        if rows is not None and cols is not None:
+                            if r_idx == 0:
+                                panel_titles[key] = str(c_val)
+                            if c_idx == 0:
+                                row_labels[key] = str(r_val)
+                        else:
+                            panel_titles[key] = key
+                grid.append(grid_row)
+            nrows_eff, ncols_eff = len(row_vals), len(col_vals)
+        else:
+            if by is None:
+                raise ValueError("facet: provide 'by' (1D) or 'rows'/'cols' (2D)")
+            groups = _ordered_levels(by)
+            if not groups:
+                raise ValueError(f"facet: no groups found in column '{by}'")
+            keys = [str(g) for g in groups]
+            if len(set(keys)) != len(keys):
+                raise ValueError(
+                    f"facet: group values in '{by}' produce duplicate axis keys once stringified: {keys}"
+                )
+            if ncols is not None and ncols < 1:
+                raise ValueError(f"facet: ncols must be at least 1, got {ncols}")
+            ncols_eff = ncols or math.ceil(math.sqrt(len(groups)))
+            nrows_eff = math.ceil(len(groups) / ncols_eff)
+            cells = keys + ["."] * (nrows_eff * ncols_eff - len(keys))
+            grid = [cells[i : i + ncols_eff] for i in range(0, len(cells), ncols_eff)]
+            for group, key in zip(groups, keys):
+                facet_subsets[key] = df[df[by] == group]
+                if titles:
+                    panel_titles[key] = str(group)
+
+        if figsize is None:
+            figsize = (min(4.0 * ncols_eff, 20.0), min(3.2 * nrows_eff, 18.0))
 
         effective_style = style
         if suptitle is not None:
@@ -744,79 +793,221 @@ class Plotter:
             style=effective_style,
             _is_facet_grid=True,
         )
-        for group, key in zip(groups, keys):
-            plotter.data(df[df[by] == group]).plot(on=key, **plot_kwargs)
-            if titles:
-                plotter.axd[key].set_title(str(group))
+        plotter._facet_subsets = facet_subsets
+        plotter._facet_panel_titles = panel_titles
+        plotter._facet_row_labels = row_labels
+
+        has_immediate_plot = bool({"kind", "x", "y", "column"}.intersection(plot_kwargs.keys()))
+        if has_immediate_plot:
+            facet_kind = plot_kwargs.pop("kind", "line")
+            for key, sub_df in facet_subsets.items():
+                if not sub_df.empty:
+                    plotter.plot(sub_df, kind=facet_kind, on=key, **plot_kwargs)
+                if key in panel_titles:
+                    plotter.axd[key].set_title(panel_titles[key])
+                if key in row_labels:
+                    plotter.axd[key].set_ylabel(row_labels[key])
+        else:
+            for key, t in panel_titles.items():
+                plotter.axd[key].set_title(t)
+            for key, rl in row_labels.items():
+                plotter.axd[key].set_ylabel(rl)
+
         plotter.df = df
         plotter._initialized = True
         plotter._layout_dirty = True
         return plotter
 
-    def plot(self, **kwargs) -> Plotter:
-        self._update_kwargs(kwargs)
-        self._validate_required_kwargs()
+    # ------------------------------------------------------------------
+    # Grammar-of-Graphics layer methods (zero sibling carryover)
+    # ------------------------------------------------------------------
+
+    def _geom(self, kind: str, df: Any = None, **kwargs: Any) -> Plotter:
+        """Render a single stateless geom layer merging explicit `self._defaults` + `kwargs`."""
+        _check_no_aggregation(kwargs)
+        if kind not in _VALID_KINDS:
+            raise ValueError(
+                f"Plotter: unsupported kind '{kind}'. Supported kinds: {sorted(_VALID_KINDS)}"
+            )
+
+        # Multi-layer facet fan-out when `self._facet_subsets` is active and no explicit `on=` / `df=`
+        if self._facet_subsets is not None and "on" not in kwargs and df is None:
+            panel_titles = getattr(self, "_facet_panel_titles", {})
+            row_labels = getattr(self, "_facet_row_labels", {})
+            for key, sub_df in self._facet_subsets.items():
+                if not sub_df.empty:
+                    self._geom(kind, sub_df, on=key, **kwargs)
+                if key in panel_titles and not self.axd[key].get_title():
+                    self.axd[key].set_title(panel_titles[key])
+                if key in row_labels and not self.axd[key].get_ylabel():
+                    self.axd[key].set_ylabel(row_labels[key])
+            return self
+
+        layer_df = _to_pandas(df) if df is not None else self.df
+        if layer_df is None:
+            raise ValueError(
+                "Plotter.plot(): no DataFrame provided. Pass df to Plotter(df) or .plot(df, kind=..., ...)."
+            )
+
+        merged: dict[str, Any] = {**self._defaults, **kwargs, "kind": kind}
+
+        # Disambiguate `color="<col>"` for non-scatter/line geoms into `by="<col>"`
+        if (
+            kind not in ("scatter", "line")
+            and merged.get("by") is None
+            and isinstance(merged.get("color"), str)
+            and merged["color"] in layer_df.columns
+        ):
+            merged["by"] = merged.pop("color")
+
+        self._render_geom(kind, layer_df, merged)
+        return self
+
+    def plot(self, df: Any = None, *, kind: str = "line", **kwargs: Any) -> Plotter:
+        """Add a stateless plot layer of the given `kind` (`"bar"`, `"line"`, `"scatter"`, `"ribbon"`, etc.).
+
+        Inherits explicit base encodings from `Plotter(df, x=..., y=...)` without mutating `self.df`
+        or carrying kwargs over to sibling `.plot()` calls. Chainable.
+        """
+        if kind == "ribbon":
+            return self._plot_ribbon(df, **kwargs)
+        return self._geom(kind, df, **kwargs)
+
+    def _plot_ribbon(
+        self,
+        df: Any = None,
+        *,
+        x: Any = None,
+        ymin: Any = None,
+        ymax: Any = None,
+        on: str | None = None,
+        by: Any = None,
+        color: Any = None,
+        palette: str | None = None,
+        alpha: float = 0.2,
+        label: str | None = None,
+        secondary_y: bool = False,
+        **kwargs: Any,
+    ) -> Plotter:
+        """Render a shaded interval/confidence ribbon (`ax.fill_between`) layer."""
+        _check_no_aggregation(kwargs)
+        if self._facet_subsets is not None and on is None and df is None:
+            panel_titles = getattr(self, "_facet_panel_titles", {})
+            row_labels = getattr(self, "_facet_row_labels", {})
+            for key, sub_df in self._facet_subsets.items():
+                if not sub_df.empty:
+                    self._plot_ribbon(
+                        sub_df,
+                        x=x,
+                        ymin=ymin,
+                        ymax=ymax,
+                        on=key,
+                        by=by,
+                        color=color,
+                        palette=palette,
+                        alpha=alpha,
+                        label=label,
+                        secondary_y=secondary_y,
+                        **kwargs,
+                    )
+                if key in panel_titles and not self.axd[key].get_title():
+                    self.axd[key].set_title(panel_titles[key])
+                if key in row_labels and not self.axd[key].get_ylabel():
+                    self.axd[key].set_ylabel(row_labels[key])
+            return self
+
+        layer_df = _to_pandas(df) if df is not None else self.df
+        if layer_df is None:
+            raise ValueError("Plotter.plot(kind='ribbon'): no DataFrame provided.")
+
+        x_col = x if x is not None else self._defaults.get("x")
+        if x_col is None or ymin is None or ymax is None:
+            raise ValueError("Plotter.plot(kind='ribbon'): requires x=, ymin=, and ymax= column names.")
+
+        ax_key = on if on is not None else "A"
+        self._current_call_kwargs = {"on": ax_key, "secondary_y": secondary_y}
         ax = self._get_target_axis()
 
-        with self._style_context():
-            if self.kind == "scatter":
-                self._plot_scatter(ax)
-            elif self.kind == "hexbin":
-                self._plot_hexbin(ax)
-            elif self.kind == "line":
-                self._plot_line(ax)
-            elif self.kind in ("kde", "density"):
-                self._plot_density(ax)
-            elif self.kind == "pie":
-                self._plot_pie(ax)
-            elif self.kind == "hist":
-                self._plot_hist(ax)
-            elif self.kind == "box":
-                self._plot_box(ax)
-            elif self.kind == "heatmap":
-                self._plot_heatmap(ax)
-            else:
-                self._plot_other(ax)
+        group_col = by
+        explicit_color = color
+        if group_col is None and isinstance(color, str) and color in layer_df.columns:
+            group_col = color
+            explicit_color = None
 
+        with self._style_context():
+            if group_col is not None:
+                if group_col not in layer_df.columns:
+                    raise KeyError(f"Plotter: column '{group_col}' for 'by' not found in DataFrame")
+                groups = list(pd.unique(layer_df[group_col].dropna()))
+                color_map = self._get_palette_colors(groups, palette=palette, explicit_colors=explicit_color)
+                for grp in groups:
+                    sub = layer_df[layer_df[group_col] == grp]
+                    ax.fill_between(
+                        sub[x_col],
+                        sub[ymin],
+                        sub[ymax],
+                        color=color_map.get(grp),
+                        alpha=alpha,
+                        label=str(grp),
+                        **kwargs,
+                    )
+            else:
+                fb_kw: dict[str, Any] = {"alpha": alpha, **kwargs}
+                if explicit_color is not None:
+                    fb_kw["color"] = explicit_color
+                if label is not None:
+                    fb_kw["label"] = label
+                ax.fill_between(layer_df[x_col], layer_df[ymin], layer_df[ymax], **fb_kw)
+
+        self.ax = ax
         self._layout_dirty = True
         return self
 
-    def _update_kwargs(self, kwargs: dict[str, Any]) -> None:
-        _check_no_aggregation(kwargs)
-        self.print_data = kwargs.get("print_data", False)
-        self.clip_data = kwargs.get("clip_data", False)
-
-        new_kind = kwargs.get("kind", self.current_kind if hasattr(self, "current_kind") else "line")
-        if new_kind not in _VALID_KINDS:
-            raise ValueError(
-                f"Plotter: unsupported kind '{new_kind}'. Supported kinds: {sorted(_VALID_KINDS)}"
-            )
-
-        if hasattr(self, "current_kind") and self.current_kind != new_kind:
-            self.last_kwargs = {}
-        self.current_kind = new_kind
-
-        # Carry over data/encoding kwargs, but never per-axis controls like on/secondary_y/title/legend.
-        base_kwargs = {k: v for k, v in self.last_kwargs.items() if k not in _NO_CARRYOVER_KWARGS}
-        combined_kwargs = {**base_kwargs, **kwargs}
-        self._current_call_kwargs = dict(combined_kwargs)
-        self._current_call_kwargs["kind"] = new_kind
-
-        self.last_kwargs = {k: v for k, v in combined_kwargs.items() if k not in _NO_CARRYOVER_KWARGS}
-        self.last_kwargs["kind"] = new_kind
-
-        self.x = combined_kwargs.get("x", None)
-        self.y = combined_kwargs.get("y", None)
-        self.by = combined_kwargs.get("by", None)
-        col_arg = combined_kwargs.get("column", None)
+    def _render_geom(self, kind: str, layer_df: pd.DataFrame, call: dict[str, Any]) -> None:
+        """Internal stateless dispatcher for a single geom layer."""
+        self.print_data = call.get("print_data", False)
+        self.clip_data = call.get("clip_data", False)
+        self._current_call_kwargs = call
+        self.x = call.get("x", None)
+        self.y = call.get("y", None)
+        self.by = call.get("by", None)
+        col_arg = call.get("column", None)
         self.column = col_arg if col_arg is not None else self.x
-        self.kind = new_kind
-
-        if self.kind == "box":
+        self.kind = kind
+        if kind == "box":
             self.y = self.y if self.y is not None else self.column
             self.x = self.x if self.x is not None else self.by
+        self.dropna = call.get("dropna", False)
 
-        self.dropna = combined_kwargs.get("dropna", False)
+        self._validate_required_kwargs()
+        ax = self._get_target_axis()
+
+        saved_df = self.df
+        try:
+            self.df = layer_df
+            with self._style_context():
+                if kind == "scatter":
+                    self._plot_scatter(ax)
+                elif kind == "hexbin":
+                    self._plot_hexbin(ax)
+                elif kind == "line":
+                    self._plot_line(ax)
+                elif kind in ("kde", "density"):
+                    self._plot_density(ax)
+                elif kind == "pie":
+                    self._plot_pie(ax)
+                elif kind == "hist":
+                    self._plot_hist(ax)
+                elif kind == "box":
+                    self._plot_box(ax)
+                elif kind == "heatmap":
+                    self._plot_heatmap(ax)
+                else:
+                    self._plot_other(ax)
+        finally:
+            self.df = saved_df
+
+        self._layout_dirty = True
 
     def _get_target_axis(self):
         ax_key = self._current_call_kwargs.get("on", "A")
@@ -897,23 +1088,54 @@ class Plotter:
         return {cat: cmap(i / max(n - 1, 1)) for i, cat in enumerate(categories)}
 
     def _plot_scatter(self, ax) -> None:
-        """Plot a scatter chart with support for continuous 'c' or discrete 'by' categories."""
+        """Plot a scatter chart with support for continuous 'c' or multi-channel discrete aesthetics (`by`/`color`, `shape`, `size`)."""
         plot_dict = self._prepare_plot_kwargs("scatter")
         self._store_plot_kwargs(ax, plot_dict)
         k = self.df.copy()
 
-        if self.by is not None:
-            if self.by not in k.columns:
-                raise KeyError(f"Plotter: column '{self.by}' for 'by' not found in DataFrame")
-            if isinstance(k[self.by].dtype, pd.CategoricalDtype):
-                present = set(k[self.by].dropna().unique())
-                groups = [g for g in k[self.by].cat.categories if g in present]
-            else:
-                groups = list(pd.unique(k[self.by].dropna()))
+        color_arg = self._current_call_kwargs.get("color")
+        shape_arg = self._current_call_kwargs.get("shape")
+        size_arg = self._current_call_kwargs.get("size")
+
+        color_col: Any = self.by
+        explicit_color: Any = color_arg
+        if color_col is None and isinstance(color_arg, str) and color_arg in k.columns:
+            color_col = color_arg
+            explicit_color = None
+
+        shape_col: Any = None
+        literal_marker = plot_dict.get("marker", "o")
+        if isinstance(shape_arg, str) and shape_arg in k.columns:
+            shape_col = shape_arg
+        elif shape_arg is not None:
+            literal_marker = shape_arg
+
+        if color_col is not None or shape_col is not None:
+            if color_col is not None and color_col not in k.columns:
+                raise KeyError(f"Plotter: column '{color_col}' for 'by' not found in DataFrame")
+            if shape_col is not None and shape_col not in k.columns:
+                raise KeyError(f"Plotter: column '{shape_col}' for 'shape' not found in DataFrame")
+
+            def _ordered_unique(col: Any) -> list[Any]:
+                if isinstance(k[col].dtype, pd.CategoricalDtype):
+                    present = set(k[col].dropna().unique())
+                    return [g for g in k[col].cat.categories if g in present]
+                return list(pd.unique(k[col].dropna()))
+
+            color_groups = _ordered_unique(color_col) if color_col is not None else [None]
+            shape_groups = _ordered_unique(shape_col) if shape_col is not None else [None]
 
             palette_name = self._current_call_kwargs.get("palette") or self._current_call_kwargs.get("cmap")
-            color_arg = self._current_call_kwargs.get("color")
-            color_map = self._get_palette_colors(groups, palette=palette_name, explicit_colors=color_arg)
+            color_map = (
+                self._get_palette_colors(color_groups, palette=palette_name, explicit_colors=explicit_color)
+                if color_col is not None
+                else {}
+            )
+            shape_map = (
+                {g: _MARKER_CYCLE[i % len(_MARKER_CYCLE)] for i, g in enumerate(shape_groups)}
+                if shape_col is not None
+                else {}
+            )
 
             scatter_kwargs = dict(plot_dict)
             for non_scatter in [
@@ -938,31 +1160,60 @@ class Plotter:
             ]:
                 scatter_kwargs.pop(non_scatter, None)
 
-            s_arg = scatter_kwargs.pop("s", 20)
-            marker = scatter_kwargs.pop("marker", "o")
+            s_arg = size_arg if size_arg is not None else scatter_kwargs.pop("s", 20)
+            scatter_kwargs.pop("s", None)
+            scatter_kwargs.pop("marker", None)
             alpha = scatter_kwargs.pop("alpha", 0.8)
 
-            for group in groups:
-                grp_mask = k[self.by] == group
-                grp_df = k[grp_mask]
-                grp_color = color_map.get(group) if isinstance(color_map, dict) else None
-                if isinstance(s_arg, str) and s_arg in k.columns:
-                    grp_s = k.loc[grp_mask, s_arg].to_numpy()
-                elif hasattr(s_arg, "__len__") and not isinstance(s_arg, (str, bytes)):
-                    grp_s = np.asarray(s_arg)[grp_mask.to_numpy()]
+            # Scale numeric size column cleanly into readable point areas if size= was passed as column name
+            scaled_s: np.ndarray | None = None
+            if isinstance(s_arg, str) and s_arg in k.columns:
+                raw_s = k[s_arg].to_numpy(dtype=float)
+                if size_arg is not None:
+                    finite = raw_s[np.isfinite(raw_s)]
+                    if len(finite) > 0 and finite.max() > finite.min():
+                        scaled_s = 20.0 + 180.0 * (raw_s - finite.min()) / (finite.max() - finite.min())
+                    else:
+                        scaled_s = np.full_like(raw_s, 40.0)
                 else:
-                    grp_s = s_arg
+                    scaled_s = raw_s
 
-                ax.scatter(
-                    grp_df[self.x],
-                    grp_df[self.y],
-                    label=str(group),
-                    color=grp_color,
-                    s=grp_s,
-                    marker=marker,
-                    alpha=alpha,
-                    **scatter_kwargs,
-                )
+            for c_val in color_groups:
+                for s_val in shape_groups:
+                    mask = pd.Series(True, index=k.index)
+                    if color_col is not None:
+                        mask = mask & (k[color_col] == c_val)
+                    if shape_col is not None:
+                        mask = mask & (k[shape_col] == s_val)
+                    grp_df = k[mask]
+                    if grp_df.empty:
+                        continue
+                    grp_color = color_map.get(c_val) if color_col is not None else explicit_color
+                    grp_marker = shape_map.get(s_val, literal_marker) if shape_col is not None else literal_marker
+                    if scaled_s is not None:
+                        grp_s: Any = scaled_s[mask.to_numpy()]
+                    elif hasattr(s_arg, "__len__") and not isinstance(s_arg, (str, bytes)):
+                        grp_s = np.asarray(s_arg)[mask.to_numpy()]
+                    else:
+                        grp_s = s_arg
+
+                    if color_col is not None and shape_col is not None:
+                        lbl = f"{c_val} / {s_val}"
+                    elif color_col is not None:
+                        lbl = str(c_val)
+                    else:
+                        lbl = str(s_val)
+
+                    ax.scatter(
+                        grp_df[self.x],
+                        grp_df[self.y],
+                        label=lbl,
+                        color=grp_color,
+                        s=grp_s,
+                        marker=grp_marker,
+                        alpha=alpha,
+                        **scatter_kwargs,
+                    )
             if plot_dict.get("grid"):
                 ax.grid(True)
             if plot_dict.get("logx"):
@@ -991,6 +1242,11 @@ class Plotter:
             self._apply_axis_labels(ax)
             self._handle_data_output(k, ax)
             return
+
+        if size_arg is not None and "s" not in plot_dict:
+            plot_dict["s"] = size_arg
+        if shape_arg is not None and "marker" not in plot_dict:
+            plot_dict["marker"] = literal_marker
 
         c = plot_dict.get("c", None)
         if c is not None:
@@ -1052,22 +1308,111 @@ class Plotter:
         self._handle_data_output(self.df, ax)
 
     def _plot_line(self, ax) -> None:
-        """Plot a line chart."""
+        """Plot a line chart (supports `by`/`color` and `linetype` multi-channel aesthetics)."""
         plot_dict = self._prepare_plot_kwargs("line")
         self._store_plot_kwargs(ax, plot_dict)
         style = plot_dict.pop("style", None)
         width = plot_dict.pop("width", None)
         color_map = plot_dict.pop("color", None)
         palette = self._current_call_kwargs.get("palette")
+        linetype_arg = self._current_call_kwargs.get("linetype")
 
         plot_data = self.df.copy()
-        if self.by is not None:
-            if self.by not in plot_data.columns:
-                raise KeyError(f"Plotter: column '{self.by}' for 'by' not found in DataFrame")
+
+        # Disambiguate `color="<col>"` and `linetype="<col>"`
+        color_col = self.by
+        if color_col is None and isinstance(color_map, str) and color_map in plot_data.columns:
+            color_col = color_map
+            color_map = None
+
+        lt_col: Any = None
+        if isinstance(linetype_arg, str) and linetype_arg in plot_data.columns:
+            lt_col = linetype_arg
+        elif linetype_arg is not None and "linestyle" not in plot_dict:
+            plot_dict["linestyle"] = linetype_arg
+
+        # Multi-channel line plotting when `linetype=` maps to a column
+        if lt_col is not None:
             if self.y is None:
-                raise ValueError(f"Plotter: kind='line' with by='{self.by}' needs y=")
+                raise ValueError(f"Plotter: kind='line' with linetype='{lt_col}' needs y=")
+            if color_col is not None and color_col not in plot_data.columns:
+                raise KeyError(f"Plotter: column '{color_col}' for 'by'/'color' not found in DataFrame")
+
+            def _ordered_unique(col: Any) -> list[Any]:
+                if isinstance(plot_data[col].dtype, pd.CategoricalDtype):
+                    present = set(plot_data[col].dropna().unique())
+                    return [g for g in plot_data[col].cat.categories if g in present]
+                return list(pd.unique(plot_data[col].dropna()))
+
+            c_groups = _ordered_unique(color_col) if color_col is not None else [None]
+            lt_groups = _ordered_unique(lt_col)
+            c_map = (
+                self._get_palette_colors(c_groups, palette=palette, explicit_colors=color_map)
+                if color_col is not None
+                else {}
+            )
+            lt_map = {g: _LINESTYLE_CYCLE[i % len(_LINESTYLE_CYCLE)] for i, g in enumerate(lt_groups)}
+
+            line_kw = {
+                k: v
+                for k, v in plot_dict.items()
+                if k
+                not in (
+                    "x",
+                    "y",
+                    "by",
+                    "kind",
+                    "title",
+                    "legend",
+                    "grid",
+                    "logx",
+                    "logy",
+                    "rot",
+                    "fontsize",
+                    "xlim",
+                    "ylim",
+                    "linestyle",
+                )
+            }
+            if width is not None and not isinstance(width, dict):
+                line_kw["linewidth"] = width
+
+            for c_val in c_groups:
+                for lt_val in lt_groups:
+                    mask = plot_data[lt_col] == lt_val
+                    if color_col is not None:
+                        mask = mask & (plot_data[color_col] == c_val)
+                    grp = plot_data[mask]
+                    if grp.empty:
+                        continue
+                    lbl = f"{c_val} / {lt_val}" if color_col is not None else str(lt_val)
+                    kw = dict(line_kw)
+                    if color_col is not None:
+                        kw["color"] = c_map.get(c_val)
+                    elif color_map is not None and not isinstance(color_map, dict):
+                        kw["color"] = color_map
+                    ax.plot(grp[self.x], grp[self.y], label=lbl, linestyle=lt_map[lt_val], **kw)
+
+            if self._current_call_kwargs.get("title"):
+                ax.set_title(self._current_call_kwargs["title"])
+            if self._current_call_kwargs.get("xlabel") is None and self.x is not None:
+                ax.set_xlabel(str(self.x))
+            if self._current_call_kwargs.get("ylabel") is None and self.y is not None:
+                ax.set_ylabel(str(self.y))
+            if plot_dict.get("legend", True):
+                ax.legend(frameon=self._style_opts["legend_frameon"])
+            self.ax = ax
+            self._apply_axis_labels(ax)
+            self._handle_data_output(plot_data, ax)
+            return
+
+        if color_col is not None:
+            if color_col not in plot_data.columns:
+                raise KeyError(f"Plotter: column '{color_col}' for 'by' not found in DataFrame")
+            if self.y is None:
+                raise ValueError(f"Plotter: kind='line' with by='{color_col}' needs y=")
             if self.x is not None:
-                plot_data = _reshape_by_to_wide(plot_data, self.x, self.by, self.y, "line", dropna=self.dropna)
+                plot_data = _reshape_by_to_wide(plot_data, self.x, color_col, self.y, "line", dropna=self.dropna)
         elif self.x is not None and self.y is not None:
             y_cols = list(self.y) if isinstance(self.y, (list, tuple)) else [self.y]
             cols = [self.x] + [c for c in y_cols if c != self.x and c in plot_data.columns]
@@ -1785,16 +2130,23 @@ class Plotter:
                     for lbl in ax.get_xticklabels():
                         lbl.set_ha(ha_val)
 
-        consolidate = opts.get("consolidate_legends", False)
+        consolidate = opts.get("consolidate_legends", "auto")
+        has_secondary = any("^" in k for k in self.axd)
         if consolidate is True:
             consolidate_mode = "figure"
-        elif consolidate in (False, None):
+        elif consolidate is False:
             consolidate_mode = "none"
+        elif consolidate in (None, "auto"):
+            consolidate_mode = (
+                "panel"
+                if has_secondary and opts.get("legend_primary", True) and opts.get("legend_secondary", True)
+                else "none"
+            )
         elif consolidate in ("figure", "panel"):
             consolidate_mode = consolidate
         else:
             raise ValueError(
-                f"Plotter: consolidate_legends must be False, True, 'figure', or 'panel', got {consolidate!r}"
+                f"Plotter: consolidate_legends must be 'auto', False, True, 'figure', or 'panel', got {consolidate!r}"
             )
 
         self._manage_legend(
@@ -1961,17 +2313,20 @@ class Plotter:
             for ax_key, ax in self.axd.items():
                 if "<colorbar>" in ax_key or "^" in ax_key:
                     continue
-                sec_ax = self.axd.get(f"{ax_key}^")
+                sec_key = f"{ax_key}^"
+                sec_ax = self.axd.get(sec_key)
                 if sec_ax is not None and sec_ax.get_legend():
                     sec_ax.get_legend().remove()
 
-                if not legend:
+                if not legend or self.plot_kwargs_store.get(ax_key, {}).get("kind") == "pie":
                     if ax.get_legend():
                         ax.get_legend().remove()
                     continue
 
-                h1, l1 = ax.get_legend_handles_labels()
-                h2, l2 = sec_ax.get_legend_handles_labels() if sec_ax is not None else ([], [])
+                show_prim = self.plot_kwargs_store.get(ax_key, {}).get("legend", True)
+                show_sec = self.plot_kwargs_store.get(sec_key, {}).get("legend", True)
+                h1, l1 = ax.get_legend_handles_labels() if show_prim else ([], [])
+                h2, l2 = sec_ax.get_legend_handles_labels() if (sec_ax is not None and show_sec) else ([], [])
                 handles = list(h1) + list(h2)
                 labels = [lbl.replace(" (right)", "") for lbl in list(l1) + list(l2)]
                 if handles:
@@ -2022,9 +2377,9 @@ class Plotter:
 
 
 def create_plot(df: Any, *args: Any, **kwargs: Any) -> Plotter:
-    """Unified entry point for `df.pt.plot(...)`, `pt.plot(...)`, and CLI `-plot`.
+    """Unified entry point for `df.plot(...)`, `df.pt.plot(...)`, `pt.plot(...)`, and CLI `-plot`.
 
-    Handles Polars/pytae conversion, auto-faceting, `save=`, and figure-level `style=` routing.
+    Handles Polars/pytae conversion, 1D & 2D auto-faceting, `save=`, and figure-level `style=` routing.
     """
     pdf = _to_pandas(df)
     if not isinstance(pdf, pd.DataFrame):
@@ -2046,55 +2401,43 @@ def create_plot(df: Any, *args: Any, **kwargs: Any) -> Plotter:
             kwargs["style"] = flat_style
 
     by_col = kwargs.get("by") if kwargs.get("by") is not None else kwargs.get("col")
+    rows_col = kwargs.get("rows")
+    cols_col = kwargs.get("cols")
+    has_2d_facet = rows_col is not None or cols_col is not None
     has_facet_trigger = kwargs.get("ncols") is not None or kwargs.get("facet") is True or "col" in kwargs
-    is_plot_call = bool({"kind", "x", "y", "column"}.intersection(kwargs.keys()))
+    is_plot_call = bool({"kind", "x", "y", "column", "ymin", "ymax"}.intersection(kwargs.keys()))
 
-    if by_col is not None and by_col in pdf.columns and has_facet_trigger and is_plot_call:
+    if has_2d_facet or (by_col is not None and by_col in pdf.columns and has_facet_trigger and is_plot_call):
         if "mosaic" in kwargs or (len(args) > 0 and args[0] is not None):
-            raise ValueError("Cannot combine 'mosaic' with faceting ('by' with 'ncols'/'facet'/'col').")
+            raise ValueError("Cannot combine 'mosaic' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet').")
         if "nrows" in kwargs:
             raise ValueError(
-                "Cannot combine 'nrows' with faceting ('by' with 'ncols'/'facet'/'col'). Use 'ncols' to control grid columns."
+                "Cannot combine 'nrows' with faceting ('by'/'rows'/'cols' with 'ncols'/'facet'). Use 'ncols' to control grid columns."
             )
 
         facet_kwargs = dict(kwargs)
         facet_kwargs.pop("by", None)
         facet_kwargs.pop("col", None)
+        facet_kwargs.pop("rows", None)
+        facet_kwargs.pop("cols", None)
         facet_kwargs.pop("facet", None)
         ncols = facet_kwargs.pop("ncols", None)
-        plotter = Plotter.facet(pdf, by=by_col, ncols=ncols, **facet_kwargs)
+        plotter = Plotter.facet(pdf, by=by_col, rows=rows_col, cols=cols_col, ncols=ncols, **facet_kwargs)
     else:
         plotter_keys = {"mosaic", "figsize", "aggregate", "sharex", "sharey", "nrows", "ncols", "style"}
         init_kwargs = {k: v for k, v in kwargs.items() if k in plotter_keys}
         plot_kwargs = {k: v for k, v in kwargs.items() if k not in plotter_keys}
 
-        plotter = Plotter(*args, **init_kwargs)
-        plotter.data(pdf)
+        plotter = Plotter(pdf, *args, **init_kwargs)
         if plot_kwargs:
-            plotter.plot(**plot_kwargs)
+            kind = plot_kwargs.pop("kind", "line")
+            plotter.plot(kind=kind, **plot_kwargs)
 
     if save_path:
         plotter.save(save_path)
     return plotter
 
 
-def plot(df: pd.DataFrame, *args, **kwargs) -> Plotter:
-    """Create a pytae Plotter pre-loaded with `df`, optionally executing a plot.
-
-    Parameters:
-    -----------
-    df : pd.DataFrame
-        The DataFrame to plot.
-    *args :
-        Positional arguments passed to Plotter constructor (e.g. mosaic).
-    **kwargs :
-        Plotter constructor arguments (mosaic, figsize, sharex, sharey, style)
-        or .plot() parameters (kind, x, y, by, palette, save, etc.).
-
-    Examples:
-    ---------
-    >>> import pytae as pt
-    >>> tips = pt.sample("tips")
-    >>> tips.pt.agg("day", total_bill="mean").pt.plot(kind="bar", x="day", y="total_bill")
-    """
-    return df.pt.plot(*args, **kwargs)
+def plot(df: Any, *args: Any, **kwargs: Any) -> Plotter:
+    """Create a pytae Plotter pre-loaded with `df`, optionally executing a `.plot(kind=...)` layer."""
+    return create_plot(df, *args, **kwargs)

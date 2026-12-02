@@ -1151,6 +1151,48 @@ def _process_path(
             clip_action = lambda d=df: _copy_df_to_clipboard(d, index=False)
 
     _BY_CONSUMING_OR_PASSTHROUGH_OPS = frozenset({"mutate", "agg", "count", "head", "tail", "sample", "arrange", "by", "outliers"})
+    current_plotter: Any = None
+    current_plotter_save_path: str | None = None
+
+    def _flush_plotter(idx: int) -> None:
+        nonlocal current_plotter, current_plotter_save_path
+        if current_plotter is None:
+            return
+        import matplotlib
+
+        p = current_plotter
+        save_kw = current_plotter_save_path
+        current_plotter = None
+        current_plotter_save_path = None
+
+        if save_kw:
+            p.save(save_kw)
+            print(f"Saved plot to {save_kw}")
+        elif is_image_out:
+            assert out_target is not None
+            dest_path = Path(out_target)
+            if args.out_dir is not None:
+                args.out_dir.mkdir(parents=True, exist_ok=True)
+                dest_path = args.out_dir / dest_path.name
+            p.save(dest_path)
+            print(f"Saved plot to {dest_path}")
+        elif should_print(idx):
+            in_repl = bool(getattr(args, "in_repl", False))
+            if in_repl:
+                args._result_fig = p.fig
+            bk = matplotlib.get_backend().lower()
+            if bk in ("agg", "template"):
+                if not in_repl:
+                    print(
+                        "Note: Matplotlib is using the headless 'Agg' backend, so no interactive GUI window can be shown.\n"
+                        "To display interactive plot windows on Linux:\n"
+                        "  - Install Tkinter: sudo apt install python3-tk (or sudo dnf install python3-tkinter)\n"
+                        "  - Or install PyQt: pip install PyQt6\n"
+                        "  - Or save the plot directly to an image: -o plot.png",
+                        file=sys.stderr,
+                    )
+            else:
+                p.show()
 
     for idx, op in enumerate(op_order):
         if current_by is not None and op not in _BY_CONSUMING_OR_PASSTHROUGH_OPS:
@@ -1761,47 +1803,46 @@ def _process_path(
                 return _fail(parser, batch, str(exc))
             emit_frame(idx)
         elif op == "plot":
-            plot_spec = _next_op_val("plot", getattr(args, "plot", None))
+            plot_spec = _next_op_val("plot", None)
             plot_kwargs = parse_kv_spec(plot_spec, flag="-plot")
+            save_kw = plot_kwargs.pop("save", None)
+            if save_kw is not None:
+                current_plotter_save_path = str(save_kw)
 
             source_df = pipeline.dataframe()
             import matplotlib
 
-            if is_image_out or not should_print(idx):
+            next_op = op_order[idx + 1] if idx + 1 < len(op_order) else None
+            will_continue_plot = next_op in ("plot", "set")
+            if is_image_out or current_plotter_save_path or (not will_continue_plot and not should_print(idx)):
                 matplotlib.use("Agg")
 
             from pytae.plotting import create_plot
 
             try:
-                p = create_plot(source_df, **plot_kwargs)
+                if current_plotter is None:
+                    current_plotter = create_plot(source_df, **plot_kwargs)
+                else:
+                    kind = plot_kwargs.pop("kind", "line")
+                    current_plotter.plot(source_df, kind=kind, **plot_kwargs)
             except Exception as exc:
                 return _fail(parser, batch, str(exc))
 
-            if is_image_out:
-                assert out_target is not None
-                dest_path = Path(out_target)
-                if args.out_dir is not None:
-                    args.out_dir.mkdir(parents=True, exist_ok=True)
-                    dest_path = args.out_dir / dest_path.name
-                p.save(dest_path)
-                print(f"Saved plot to {dest_path}")
-            elif should_print(idx):
-                in_repl = bool(getattr(args, "in_repl", False))
-                if in_repl:
-                    args._result_fig = p.fig
-                bk = matplotlib.get_backend().lower()
-                if bk in ("agg", "template"):
-                    if not in_repl:
-                        print(
-                            "Note: Matplotlib is using the headless 'Agg' backend, so no interactive GUI window can be shown.\n"
-                            "To display interactive plot windows on Linux:\n"
-                            "  - Install Tkinter: sudo apt install python3-tk (or sudo dnf install python3-tkinter)\n"
-                            "  - Or install PyQt: pip install PyQt6\n"
-                            "  - Or save the plot directly to an image: -o plot.png",
-                            file=sys.stderr,
-                        )
-                else:
-                    p.show()
+            if not will_continue_plot:
+                _flush_plotter(idx)
+        elif op == "set":
+            set_spec = _next_op_val("set", None)
+            if current_plotter is None:
+                return _fail(parser, batch, "-set requires a preceding -plot")
+            set_kwargs = parse_kv_spec(set_spec, flag="-set")
+            try:
+                current_plotter.set(**set_kwargs)
+            except Exception as exc:
+                return _fail(parser, batch, str(exc))
+
+            next_op = op_order[idx + 1] if idx + 1 < len(op_order) else None
+            if next_op not in ("plot", "set"):
+                _flush_plotter(idx)
 
     if current_by is not None:
         return _fail(parser, batch, "-by requires -agg, -mutate, -head, -tail, -count, or -sample to follow it")

@@ -1567,8 +1567,8 @@ k = (
         figsize=(10, 8),
         style={"title": "Executive Dashboard", "consolidate_legends": True},
     )
-    .data(penguins).plot(on="A", kind="scatter", x="bill_length_mm", y="bill_depth_mm", by="species")
-    .data(tips.by("day").agg(total_bill="mean(total_bill)")).plot(on="B", kind="bar", x="day", y="total_bill")
+    .plot(penguins, kind="scatter", on="A", x="bill_length_mm", y="bill_depth_mm", color="species")
+    .plot(tips.by("day").agg(total_bill="mean(total_bill)"), kind="bar", on="B", x="day", y="total_bill")
     .set(on="B", yfmt="$,.0f", data_labels="$.1f", xrot=0)
 )
 k.save("dashboard.png", dpi=300)
