@@ -186,6 +186,7 @@ _CLI_FLAGS = {
     "-bar",
     "-scatter",
     "-corr",
+    "-facet",
     "-plot",
     "-set",
     "-browse",
@@ -875,6 +876,14 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         "(or 'data' for current result); defaults to all positional input tables in order, e.g. -concat or -concat 'Jan,Feb,Mar'",
     )
     parser.add_argument(
+        "-facet",
+        dest="facet",
+        action=_OrderedAppend,
+        default=None,
+        metavar="SPEC",
+        help='split -plot into a 1D (by=..., ncols=...) or 2D (rows=..., cols=...) small-multiples grid; must precede -plot; e.g. -facet "by=bank, ncols=2, sharex=true"',
+    )
+    parser.add_argument(
         "-plot",
         dest="plot",
         action=_OrderedAppend,
@@ -1266,6 +1275,7 @@ def main(argv: list[str] | None = None) -> int:
             args.concat,
             args.meta,
             args.diff is not None,
+            args.facet is not None,
             args.plot is not None,
             args.plot_set is not None,
         ]
@@ -1307,6 +1317,7 @@ def main(argv: list[str] | None = None) -> int:
             args.explode,
             args.join,
             args.concat,
+            args.facet is not None,
             args.plot is not None,
             args.plot_set is not None,
         ]

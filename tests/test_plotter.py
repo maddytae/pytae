@@ -1013,8 +1013,8 @@ def test_configure_chaining_selectors_and_formatters():
     p.plot(df_bar, kind="bar", on="B", x="q", y="val")
 
     (
-        p.hline(0, on="primary", color="black", linestyle="--", linewidth=0.5)
-        .vline(0, on="A", color="grey")
+        p.plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.5)
+        .plot(kind="vline", x=0, on="A", color="grey")
         .set(on="all", xlabel="", xrot=45, xha="right", fontsize=9)
         .set(on="primary", exclude="B", ylim=(-1_000_000, 2_000_000), yfmt="compact")
         .set(on="secondary", ylim=(0, 20), yfmt="%")
@@ -1090,6 +1090,10 @@ def test_plotter_stateless_no_data_or_named_geoms():
     assert not hasattr(Plotter, "line")
     assert not hasattr(Plotter, "scatter")
     assert not hasattr(Plotter, "ribbon")
+    assert not hasattr(Plotter, "hline")
+    assert not hasattr(Plotter, "vline")
+    assert not hasattr(Plotter, "hspan")
+    assert not hasattr(Plotter, "vspan")
 
 
 def test_heatmap_colorbar_toggle_and_flush_spines():
@@ -1133,7 +1137,7 @@ def test_configure_data_labels_bar_scatter_line():
         .plot(df_bar, kind="bar", on="A", x="cat", y="val")
         .plot(df_scat, kind="scatter", on="A^", x="cat", y="rate", color="black")
         .plot(df_line, kind="line", on="B", x="x", y="y")
-        .hline(15.0, on="B", color="grey")
+        .plot(kind="hline", y=15.0, on="B", color="grey")
         .set(on="A", data_labels=".1f", data_labels_kws={"fontsize": 8, "padding": 3})
         .set(on="A^", data_labels=".1f%", data_labels_kws={"xytext": (0, -12), "color": "black"})
         .set(on="B", data_labels="compact")
@@ -1226,8 +1230,8 @@ def test_hspan_and_vspan():
         pt.Plotter(df, mosaic="AB")
         .plot(kind="line", on="A", x="x", y="y")
         .plot(kind="line", on="B", x="x", y="y")
-        .hspan(15, 25, on="primary", color="green", alpha=0.1)
-        .vspan(2, 3, on="A", color="blue", alpha=0.15)
+        .plot(kind="hspan", ymin=15, ymax=25, on="primary", color="green", alpha=0.1)
+        .plot(kind="vspan", xmin=2, xmax=3, on="A", color="blue", alpha=0.15)
     )
     _ = p.fig
     # Panel A got both hspan and vspan patches; panel B got only hspan
@@ -1321,7 +1325,7 @@ def test_plot_line_width_does_not_clobber_hline():
     df = pd.DataFrame({"x": [1, 2], "y": [10, 20]})
     p = (
         pt.Plotter(df)
-        .hline(15.0, color="grey", linewidth=0.5)
+        .plot(kind="hline", y=15.0, color="grey", linewidth=0.5)
         .plot(kind="line", x="x", y="y", width=3.0)
     )
     _ = p.fig
@@ -1347,7 +1351,7 @@ def test_box_palette_with_hspan_patch():
     df = pd.DataFrame({"g": ["A", "A", "B", "B"], "v": [1.0, 2.0, 3.0, 4.0]})
     p = (
         pt.Plotter(df)
-        .hspan(1.5, 3.5, color="yellow", alpha=0.2)
+        .plot(kind="hspan", ymin=1.5, ymax=3.5, color="yellow", alpha=0.2)
         .plot(kind="box", x="g", y="v", color={"A": "crimson", "B": "navy"})
     )
     _ = p.fig
@@ -1436,7 +1440,7 @@ def test_grammar_2d_facet_grid_deferred_multilayer():
         pt.Plotter(df).facet(rows="island", cols="sex", sharex=True, sharey=True)
         .plot(kind="ribbon", x="x", ymin="lo", ymax="hi", color="steelblue", alpha=0.2)
         .plot(kind="line", x="x", y="y", color="black")
-        .hline(12.0, color="grey", linestyle="--")
+        .plot(kind="hline", y=12.0, color="grey", linestyle="--")
     )
     _ = p.fig
     assert set(p.axd.keys()) == {"Biscoe | F", "Biscoe | M", "Dream | F", "Dream | M"}

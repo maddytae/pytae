@@ -1284,6 +1284,27 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-fillna", "-pivot", "-wide", "-long"],
     ),
+    "facet": KeywordHelp(
+        name="facet",
+        flag="-facet SPEC",
+        syntax='pytae <path> -facet "by=<col>, ncols=<n>[, order=[...], sharex=true]" -plot "kind=..." [-set "..."]',
+        summary="Split a -plot chart into a 1D (by=) or 2D (rows=, cols=) small-multiples grid.",
+        description=(
+            "Mirrors Plotter.facet() in the CLI. Must precede -plot, allowing by= inside -plot to remain "
+            "free for series hue/stacking and supporting multi-layer faceted charts."
+        ),
+        options=[
+            "by=<col>, ncols=<n> : 1D facet grid across unique values of <col>.",
+            "rows=<col>, cols=<col> : 2D facet grid.",
+            "order=[v1, v2, ...] : Custom panel ordering.",
+            "sharex=true, sharey=true, figsize=(w, h), style=<str> : Shared scales and figure styling.",
+        ],
+        examples=[
+            'pytae sample:penguins -facet "rows=island, cols=sex, sharex=true, sharey=true" -plot "kind=scatter, x=bill_length_mm, y=bill_depth_mm, color=species" -set "on=all, grid=both" -o grid.png',
+            'pytae ecl.csv -facet "by=bank, ncols=2" -plot "kind=bar, x=quarter, y=value, by=stage, stacked=true" -plot "kind=hline, y=0, linestyle=--" -set "on=primary, yfmt=compact" -o ecl.png',
+        ],
+        see_also=["-plot", "-set"],
+    ),
     "plot": KeywordHelp(
         name="plot",
         flag="-plot SPEC",

@@ -527,7 +527,7 @@ class Plotter:
     """
     Fluent, Grammar-of-Graphics Matplotlib wrapper for pytae DataFrames.
 
-    Chain `Plotter(df, x=...)` -> `.facet(by=...)` (optional) -> `.plot(kind=...)` -> `.hline()` / `.vspan()` -> `.set()` / `.apply()` -> `.save()` / `.show()`.
+    Chain `Plotter(df, x=...)` -> `.facet(by=...)` (optional) -> `.plot(kind=...)` -> `.set()` / `.apply()` -> `.save()` / `.show()`.
     Figure-level layout, legend consolidation, and scoped `rcParams` overrides live in `style={...}`
     and are applied automatically whenever the figure is displayed, saved, or accessed via `.fig`.
     """
@@ -908,14 +908,61 @@ class Plotter:
         return self
 
     def plot(self, df: Any = None, *, kind: str = "line", **kwargs: Any) -> Plotter:
-        """Add a stateless plot layer of the given `kind` (`"bar"`, `"line"`, `"scatter"`, `"ribbon"`, etc.).
+        """Add a stateless plot layer of the given `kind` (`"bar"`, `"line"`, `"scatter"`, `"ribbon"`, `"hline"`, `"vline"`, `"hspan"`, `"vspan"`, etc.).
 
         Inherits explicit base encodings from `Plotter(df, x=..., y=...)` without mutating `self.df`
         or carrying kwargs over to sibling `.plot()` calls. Chainable.
         """
+        if kind in ("hline", "vline", "hspan", "vspan"):
+            return self._plot_ref(kind, **kwargs)
         if kind == "ribbon":
             return self._plot_ribbon(df, **kwargs)
         return self._geom(kind, df, **kwargs)
+
+    def _plot_ref(
+        self,
+        kind: str,
+        *,
+        on: str | list[str] | tuple[str, ...] = "primary",
+        exclude: str | list[str] | tuple[str, ...] | None = None,
+        **kwargs: Any,
+    ) -> Plotter:
+        """Render reference line (`hline`/`vline`) or shaded band (`hspan`/`vspan`) across matched axes."""
+        targets = self._resolve_axes(on=on, exclude=exclude)
+        if kind == "hline":
+            y = kwargs.pop("y", None)
+            if y is None:
+                raise ValueError("Plotter.plot(kind='hline'): requires y=")
+            for _ax_key, ax in targets:
+                line = ax.axhline(y=y, **kwargs)
+                line._pytae_refline = True
+        elif kind == "vline":
+            x = kwargs.pop("x", None)
+            if x is None:
+                raise ValueError("Plotter.plot(kind='vline'): requires x=")
+            for _ax_key, ax in targets:
+                line = ax.axvline(x=x, **kwargs)
+                line._pytae_refline = True
+        elif kind == "hspan":
+            ymin = kwargs.pop("ymin", None)
+            ymax = kwargs.pop("ymax", None)
+            if ymin is None or ymax is None:
+                raise ValueError("Plotter.plot(kind='hspan'): requires ymin= and ymax=")
+            kwargs.setdefault("alpha", 0.15)
+            kwargs.setdefault("color", "grey")
+            for _ax_key, ax in targets:
+                ax.axhspan(ymin, ymax, **kwargs)
+        elif kind == "vspan":
+            xmin = kwargs.pop("xmin", None)
+            xmax = kwargs.pop("xmax", None)
+            if xmin is None or xmax is None:
+                raise ValueError("Plotter.plot(kind='vspan'): requires xmin= and xmax=")
+            kwargs.setdefault("alpha", 0.15)
+            kwargs.setdefault("color", "grey")
+            for _ax_key, ax in targets:
+                ax.axvspan(xmin, xmax, **kwargs)
+        self._layout_dirty = True
+        return self
 
     def _plot_ribbon(
         self,
@@ -2004,70 +2051,6 @@ class Plotter:
             else:
                 fn(ax)
 
-        self._layout_dirty = True
-        return self
-
-    def hline(
-        self,
-        y: float,
-        on: str | list[str] | tuple[str, ...] = "primary",
-        *,
-        exclude: str | list[str] | tuple[str, ...] | None = None,
-        **kwargs,
-    ) -> Plotter:
-        """Draw a horizontal reference line across matched axes. Chainable."""
-        for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
-            line = ax.axhline(y=y, **kwargs)
-            line._pytae_refline = True
-        self._layout_dirty = True
-        return self
-
-    def vline(
-        self,
-        x: Any,
-        on: str | list[str] | tuple[str, ...] = "primary",
-        *,
-        exclude: str | list[str] | tuple[str, ...] | None = None,
-        **kwargs,
-    ) -> Plotter:
-        """Draw a vertical reference line across matched axes. Chainable."""
-        for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
-            line = ax.axvline(x=x, **kwargs)
-            line._pytae_refline = True
-        self._layout_dirty = True
-        return self
-
-    def hspan(
-        self,
-        ymin: float,
-        ymax: float,
-        on: str | list[str] | tuple[str, ...] = "primary",
-        *,
-        exclude: str | list[str] | tuple[str, ...] | None = None,
-        alpha: float = 0.15,
-        color: str = "grey",
-        **kwargs,
-    ) -> Plotter:
-        """Shade a horizontal band `[ymin, ymax]` across matched axes. Chainable."""
-        for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
-            ax.axhspan(ymin, ymax, alpha=alpha, color=color, **kwargs)
-        self._layout_dirty = True
-        return self
-
-    def vspan(
-        self,
-        xmin: Any,
-        xmax: Any,
-        on: str | list[str] | tuple[str, ...] = "primary",
-        *,
-        exclude: str | list[str] | tuple[str, ...] | None = None,
-        alpha: float = 0.15,
-        color: str = "grey",
-        **kwargs,
-    ) -> Plotter:
-        """Shade a vertical band `[xmin, xmax]` across matched axes. Chainable."""
-        for _ax_key, ax in self._resolve_axes(on=on, exclude=exclude):
-            ax.axvspan(xmin, xmax, alpha=alpha, color=color, **kwargs)
         self._layout_dirty = True
         return self
 

@@ -270,3 +270,48 @@ def test_cli_set_without_plot_errors(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "-set requires a preceding -plot" in err
 
+
+def test_cli_facet_plot_hline_vspan_and_set(tmp_path):
+    df = pd.DataFrame(
+        {
+            "bank": ["RY", "RY", "RY", "RY", "TD", "TD", "TD", "TD"],
+            "q": ["Q1", "Q1", "Q2", "Q2", "Q1", "Q1", "Q2", "Q2"],
+            "stage": ["S1", "S2", "S1", "S2", "S1", "S2", "S1", "S2"],
+            "val": [100, 40, 110, 45, 80, 25, 85, 30],
+        }
+    )
+    path = _write_csv(tmp_path, df)
+    out_png = tmp_path / "facet_ref.png"
+
+    code = cli.main(
+        [
+            path,
+            "-facet",
+            "by=bank, ncols=2, order=['TD', 'RY'], sharex=true",
+            "-plot",
+            "kind=bar, x=q, y=val, by=stage, stacked=true",
+            "-plot",
+            "kind=hline, y=50, color=black, linestyle=--",
+            "-plot",
+            "kind=vspan, xmin=0.5, xmax=1.5, color=steelblue, alpha=0.12",
+            "-set",
+            "on=all, yfmt=compact, xrot=0",
+            "-o",
+            str(out_png),
+        ]
+    )
+    assert code == 0
+    assert out_png.exists()
+    assert out_png.stat().st_size > 0
+
+
+def test_cli_facet_without_plot_errors(tmp_path, capsys):
+    df = pd.DataFrame({"g": ["a", "b"], "x": [1, 2], "y": [3, 4]})
+    path = _write_csv(tmp_path, df)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main([path, "-facet", "by=g"])
+    assert exc_info.value.code == 2
+    err = capsys.readouterr().err
+    assert "-facet requires a following -plot" in err
+

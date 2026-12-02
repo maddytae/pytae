@@ -859,9 +859,10 @@ Key Concepts:
     pytae figure options (`title`, `title_kws`, `consolidate_legends` = `"auto"` | `False` | `True`/`"figure"` | `"panel"`,
     `bbox_to_anchor`, `legend_*`, `tight_layout`, `subplots_adjust`, `hide_secondary_y`)
     and any `matplotlib.rcParams` key (scoped via `plt.style.context`, never mutates global state).
-  - Multi-Channel Aesthetics & Ribbons:
-    `kind="scatter"` supports `color=`, `shape=`, `size=` column mappings; `kind="line"` supports `color=`, `linetype=`;
-    `kind="ribbon"` draws shaded intervals via `ymin=`, `ymax=`.
+  - Multi-Channel Aesthetics, Ribbons & Reference Layers (all under `.plot(kind=...)`):
+    `kind="scatter"` supports `color=`, `shape=`, `size=`; `kind="line"` supports `color=`, `linetype=`;
+    `kind="ribbon"` draws shaded intervals (`ymin=`, `ymax=`);
+    `kind="hline" | "vline" | "hspan" | "vspan"` draws reference lines (`y=`/`x=`) and shaded bands (`ymin=`/`ymax=`, `xmin=`/`xmax=`).
   - Multi-Panel Dashboards (Mosaic Layouts) & Twin Axes:
     k = pt.Plotter('''
     AB
@@ -872,8 +873,8 @@ Key Concepts:
     `.set(on="all"|"primary"|"secondary"|"A"|["B","C"], exclude=..., xlim=, ylim=(0, None)|"symmetric",
           xmargin=, ymargin=, xfmt=, yfmt="compact"|"compact_axis"|"$M"|".1f%"|"abs_compact"|...,
           xtick_every=, xtick_fn=, data_labels=, data_labels_kws=, grid=, xrot=, fontsize=, title=...)`
-    `.apply(fn, on=..., exclude=...)`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()`.
-    CLI mirrors this via repeatable `-plot ... -set "..." -o chart.png`.
+    `.apply(fn, on=..., exclude=...)`.
+    CLI mirrors this 3-verb grammar via `-facet "..." -plot "..." -set "..." -o chart.png`.
   - Small Multiples / 1D & 2D Multi-Layer Faceting (auto-scales `figsize`):
     pt.plot(penguins, by="species", ncols=3, kind="scatter", x="bill_length_mm", y="bill_depth_mm")
     pt.Plotter(penguins).facet(rows="island", cols="sex").plot(kind="scatter", x="bill_length_mm", y="bill_depth_mm", color="species")
@@ -2509,9 +2510,9 @@ pytae penguins.parquet \
   -o flipper_box.png
 ```
 
-### 4. Axis Formatting, Multi-Layer Charts & `-set`
+### 4. Faceting (`-facet`), Multi-Layer Charts (`-plot`), & Axis Formatting (`-set`)
 
-Chain `-set` after `-plot` (mirroring `Plotter.set()` in Python) to configure titles, labels, formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), rotation (`xrot`), grids, and `data_labels` — and repeat `-plot` for layered / dual-axis charts:
+The CLI mirrors `Plotter` with 3 composable flags: **`-facet`** (grid layout) → **`-plot`** (any data or reference layer: `bar`, `line`, `scatter`, `ribbon`, `hline`, `vline`, `hspan`, `vspan`) → **`-set`** (titles, labels, formatters, limits, rotation, grid, `data_labels`):
 
 ```bash
 # Single-layer chart with -set axis formatting & value labels
@@ -2520,6 +2521,15 @@ pytae tips.parquet \
   -plot "kind=bar, x=day, y=avg_bill, style=seaborn-v0_8-whitegrid" \
   -set "title='Average Bill by Day', xlabel='Day of Week', ylabel='Average Bill', yfmt='$,.0f', xrot=0, data_labels='$.1f'" \
   -o daily_bill.svg
+
+# Faceted stacked bar + reference line + shaded band + -set formatting
+pytae ecl.parquet \
+  -facet "by=bank, ncols=2, sharex=true" \
+  -plot "kind=bar, x=quarter, y=value, by=stage, stacked=true" \
+  -plot "kind=hline, y=0, color=black, linestyle=--" \
+  -plot "kind=vspan, xmin=11, xmax=15, color=steelblue, alpha=0.12" \
+  -set "on=primary, yfmt=compact, xrot=90" \
+  -o ecl_facets.png
 
 # Dual-axis layered chart (-plot ... -plot ... -set ... -set ...)
 pytae tips.parquet \
@@ -5832,7 +5842,7 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
   - `scatter`: `color="<col>"`, `shape="<col>"`, `size="<col>"`
   - `line`: `color="<col>"`, `linetype="<col>"`
   - String values matching a column in `df.columns` map to visual cycles automatically; other strings are treated as literal Matplotlib values (`color="black"`, `linetype=":"`).
-- **1D & 2D Multi-layer Facets**: `Plotter(df, ...).facet(rows="island", cols="sex")` (or 1D `.facet(by="bank", ncols=2, order=[...], titles={...})`) supports deferred multi-layer and multi-DataFrame chaining—`.plot(kind="ribbon", ...).plot(df_line, kind="line", secondary_y=True, ...).hline(0)` fans out automatically across every facet panel!
+- **1D & 2D Multi-layer Facets**: `Plotter(df, ...).facet(rows="island", cols="sex")` (or 1D `.facet(by="bank", ncols=2, order=[...], titles={...})`) supports deferred multi-layer and multi-DataFrame chaining—`.plot(kind="ribbon", ...).plot(df_line, kind="line", secondary_y=True, ...).plot(kind="hline", y=0)` fans out automatically across every facet panel!
 
 ```python
 # Layered dual-axis dashboard with shared x="Quarter"
@@ -5840,7 +5850,7 @@ Every `.plot(df=None, *, kind="line", ...)` call adds an independent layer that 
     pt.Plotter(x="Quarter", figsize=(10, 5), style={"consolidate_legends": "panel"})
     .plot(df_bars, kind="bar", y="Value", by="Metric", stacked=True, color=col_bar)
     .plot(df_ratio, kind="line", y="CET1%", on="A^", color="black", linestyle=":")
-    .hline(0, color="black", linestyle="--", linewidth=0.6)
+    .plot(kind="hline", y=0, color="black", linestyle="--", linewidth=0.6)
     .set(on="primary", yfmt="$abs_compact", xrot=90, xlabel="")
     .set(on="secondary", ymargin=0.15, ylim=(0, None), yfmt="%")
 )
@@ -5975,7 +5985,7 @@ penguins.plot(
 
 In Matplotlib, every subplot in a grid or mosaic (`"A"`, `"B"`, `"X"`, …) is an `Axes` object in `k.axd`, and every secondary y-axis (`"A^"`, `"B^"`, …) is a twin `Axes` object in `k.axd`.
 
-`.set()`, `.apply()`, `.hline()`, `.vline()`, `.hspan()`, and `.vspan()` **run the `for ax_key, ax in k.axd.items():` loop internally** across all subplots matching `on=` and `exclude=`, and can be chained multiple times in any order:
+`.set()`, `.apply()`, and reference layers (`.plot(kind="hline" | "vline" | "hspan" | "vspan", ...)`) **run the `for ax_key, ax in k.axd.items():` loop internally** across all subplots matching `on=` and `exclude=`, and can be chained multiple times in any order:
 
 | Manual Matplotlib `for` loop | Chainable `Plotter` equivalent |
 |---|---|
@@ -6023,18 +6033,20 @@ Declaratively sets properties across matched axes *(note: `.configure()` is a de
   | **Custom callable / Formatter** | `lambda v: f"${v / 1e6:.1f}MM"` or `mticker.Formatter` | `1_250_000` → `"$1.2MM"` (also accounting negatives, custom units, etc.) |
 
 - **Data value labels**:
-  - `data_labels=` (`True` | any format above | per-subplot `dict`) & `data_labels_kws=` (`dict`): automatically annotates bars (`ax.bar_label`), scatter points (`ax.annotate`, skipping `NaN`), and line points (skipping `.hline()`/`.vline()` reference lines).
+  - `data_labels=` (`True` | any format above | per-subplot `dict`) & `data_labels_kws=` (`dict`): automatically annotates bars (`ax.bar_label`), scatter points (`ax.annotate`, skipping `NaN`), and line points (skipping `hline`/`vline` reference lines).
 - **Grid & scales**: `grid` (`bool` | `"x"` | `"y"` | `"both"`), `xscale`, `yscale`.
 
 ### `.apply(fn, on="all", exclude=None)`
 Escape hatch for custom Matplotlib helpers. Automatically calls `fn(ax)` for 1-arg callables or `fn(ax_key, ax)` for 2-arg callables.
 
-### `.hline()`, `.vline()`, `.hspan()`, `.vspan()`
+### Reference Lines & Shaded Bands (`kind="hline" | "vline" | "hspan" | "vspan"`)
 Draw horizontal/vertical reference lines or shaded bands across matched axes (`on="primary"` by default):
 ```python
-k.hline(0, on="primary", color="black", linestyle="--", linewidth=0.6) \
- .vspan(4, 12, on="D", color="steelblue", alpha=0.12, label="Forecast Horizon") \
- .hspan(8.0, 12.0, on="secondary", color="green", alpha=0.1)
+(
+    k.plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.6)
+    .plot(kind="vspan", xmin=4, xmax=12, on="D", color="steelblue", alpha=0.12, label="Forecast Horizon")
+    .plot(kind="hspan", ymin=8.0, ymax=12.0, on="secondary", color="green", alpha=0.1)
+)
 ```
 
 ### Worked Dashboard Example
@@ -6054,7 +6066,7 @@ k.hline(0, on="primary", color="black", linestyle="--", linewidth=0.6) \
     )
     .plot(df_bars, kind="bar", on="A", x="quarter", y="amount", by="component", stacked=True)
     .plot(df_line, kind="line", on="A^", x="quarter", y="ratio", color="crimson")
-    .hline(0, on="primary", color="black", linestyle="--", linewidth=0.6)
+    .plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.6)
     .set(on="all", xlabel="", xrot=90, xha="right", fontsize=8)
     .set(on="primary", exclude="D", ylim=(-1e9, 1e9), yfmt="$compact")
     .set(on="secondary", ylim=(0, 20), yfmt="%")
@@ -13372,7 +13384,7 @@ shape: (6, 4)
 - **Stateless Layered Composition**: No `.data()` and no hidden sibling kwarg carryover—pass base defaults to `Plotter(df, x=...)` and optional per-layer `df` directly to `.plot(df, kind=...)`
 - **Automatic Layout & Styling (`style={...}`)**: Clean spines, legends, `tight_layout`, and scoped `rcParams` overrides applied automatically—no `.finalize()` needed
 - **Subplots Without Mosaic**: Use standard `nrows` and `ncols` (e.g. `pt.Plotter(df, nrows=1, ncols=2)`)
-- **Chainable Subplot Controls**: Bulk axis formatting via `.set()`, `.apply()`, `.hline()`, `.vline()`, `.hspan()`, `.vspan()` without `for ax` loops
+- **Chainable Subplot Controls**: Bulk axis formatting via `.set()`, `.apply()`, and reference layers (`.plot(kind="hline"|"vline"|"hspan"|"vspan")`) without `for ax` loops
 - **True Distribution Semantics**: Unaggregated `box` plots alongside `kde` and `hist`
 - **Secondary Y-Axis Overlays**: Effortless dual axes via `on="A^"` syntax
 - **Multi-Panel Mosaic Dashboards**: Arbitrary subplot grids using ASCII string diagrams
@@ -13421,7 +13433,7 @@ tips = pt.sample("tips")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11cef0ad0>
+<pytae.plotting.Plotter at 0x11f2ccad0>
 ```
 
 ```python
@@ -13440,7 +13452,7 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d111590>
+<pytae.plotting.Plotter at 0x11f52d550>
 ```
 
 ```python
@@ -13451,7 +13463,7 @@ pt.Plotter(tips.by("day").agg(total_bill="mean"), figsize=(8, 4.5)).plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d200050>
+<pytae.plotting.Plotter at 0x10d1bc2f0>
 ```
 
 ## 2. Plot Kinds & Distribution Semantics
@@ -13477,7 +13489,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d2056e0>
+<pytae.plotting.Plotter at 0x11f52d2b0>
 ```
 
 ```python
@@ -13498,7 +13510,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d204c30>
+<pytae.plotting.Plotter at 0x11f736f90>
 ```
 
 ```python
@@ -13519,7 +13531,7 @@ diamonds = pt.sample("diamonds").sample(1000, random_state=42)
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x110468290>
+<pytae.plotting.Plotter at 0x11f736a50>
 ```
 
 ```python
@@ -13536,7 +13548,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d274290>
+<pytae.plotting.Plotter at 0x11f736cf0>
 ```
 
 ```python
@@ -13558,7 +13570,7 @@ titanic = pt.sample("titanic")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d275b50>
+<pytae.plotting.Plotter at 0x11f9774d0>
 ```
 
 ```python
@@ -13576,7 +13588,7 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d275d90>
+<pytae.plotting.Plotter at 0x11fab8980>
 ```
 
 ## 3. Subplots & Multi-Panel Dashboards (With & Without Mosaic)
@@ -13597,7 +13609,7 @@ Additionally, append `^` to an axis identifier (e.g. `on="A^"`) to overlay an in
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d276690>
+<pytae.plotting.Plotter at 0x11fb66510>
 ```
 
 ```python
@@ -13614,7 +13626,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d276330>
+<pytae.plotting.Plotter at 0x11fcdda90>
 ```
 
 ```python
@@ -13639,7 +13651,7 @@ CD
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d2757f0>
+<pytae.plotting.Plotter at 0x11fde56a0>
 ```
 
 ```python
@@ -13665,7 +13677,7 @@ AAC
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x11d2768d0>
+<pytae.plotting.Plotter at 0x12d010440>
 ```
 
 ## 4. Grid Faceting / Small Multiples (`by` & `ncols`, or 2D `rows` & `cols`)
@@ -13691,7 +13703,7 @@ pt.plot(
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12a9d4cb0>
+<pytae.plotting.Plotter at 0x12d17ee40>
 ```
 
 ```python
@@ -13712,7 +13724,7 @@ Output:
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12a9d55b0>
+<pytae.plotting.Plotter at 0x12d3741a0>
 ```
 
 ## 5. End-to-End Pipelines: Mixing pandas, pytae, and Multi-Panel Mosaics
@@ -13747,7 +13759,7 @@ wrangle_penguins = (
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12a9d6450>
+<pytae.plotting.Plotter at 0x12d691400>
 ```
 
 ```python
@@ -13777,7 +13789,7 @@ cleaned_diamonds = (
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12a9d6b10>
+<pytae.plotting.Plotter at 0x12d8cb620>
 ```
 
 ## 6. Advanced Controls & Customization (`_CONTROL_KWARGS`)
@@ -13840,7 +13852,7 @@ Retrieved via p.get_data('A'):
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12a9d7bf0>
+<pytae.plotting.Plotter at 0x12db1f770>
 ```
 
 ```python
@@ -13862,7 +13874,7 @@ daily = tips.by("day").agg(total_bill="mean", tip="mean")
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b708050>
+<pytae.plotting.Plotter at 0x12dbb6f90>
 ```
 
 ```python
@@ -13876,11 +13888,11 @@ pre_aggregated.plot(kind="bar", x="quarter", y="revenue", color="#457b9d", title
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b708950>
+<pytae.plotting.Plotter at 0x12df82f90>
 ```
 
 ```python
-# 6.4 Scoped style={...} with rcParams overrides + .hline() + .set()
+# 6.4 Scoped style={...} with rcParams overrides + kind='hline' + .set()
 (
     pt.Plotter(
         tips,
@@ -13888,17 +13900,17 @@ Output:
         style={"axes.grid": True, "grid.alpha": 0.4, "title": "Tips vs Bill with Reference Line"},
     )
     .plot(kind="scatter", x="total_bill", y="tip", c="total_bill", cmap="viridis")
-    .hline(3.0, color="red", linestyle="--", linewidth=1.5, label=r"Target Tip (\$3)")
+    .plot(kind="hline", y=3.0, color="red", linestyle="--", linewidth=1.5, label=r"Target Tip (\$3)")
     .set(yfmt="$.2f", xfmt="$,.0f")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b708830>
+<pytae.plotting.Plotter at 0x12df82e40>
 ```
 
 ```python
-# 6.5 Bulk Subplot Control with .set(), .apply(), and .hline() (No for-ax loops needed!)
+# 6.5 Bulk Subplot Control with .set(), .apply(), and kind='hline' (No for-ax loops needed!)
 (
     pt.Plotter(
         nrows=1,
@@ -13910,16 +13922,16 @@ Output:
     .plot(tips, kind="scatter", on="B", x="total_bill", y="tip", c="day", cmap="viridis")
     .set(on="all", grid=True, fontsize=9, title={"A": "[A] Mean Bill by Day", "B": "[B] Bill vs Tip"})
     .set(on="A", xrot=0, yfmt="$,.0f")
-    .hline(3.0, on="B", color="crimson", linestyle="--", linewidth=1.2, label=r"Tip Ref (\$3)")
+    .plot(kind="hline", y=3.0, on="B", color="crimson", linestyle="--", linewidth=1.2, label=r"Tip Ref (\$3)")
     .apply(lambda ax: ax.spines["left"].set_linewidth(1.2), on="all")
 )
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b708cb0>
+<pytae.plotting.Plotter at 0x12df830e0>
 ```
 
-## 7. Pointed Subplot Control with `.set()`, `.hspan()` / `.vspan()`, & Per-Bar Colors
+## 7. Pointed Subplot Control with `.set()`, `kind="hspan"` / `"vspan"`, & Per-Bar Colors
 
 Instead of writing manual `for ax_key, ax in k.axd.items():` loops, chain `.set()` across matching subplots using `on=` (`"all"`, `"primary"`, `"secondary"`/`"^"`, `"A"`, `["B", "C"]`) and `exclude=`:
 - **`data_labels=` / `data_labels_kws=`**: Annotate bars, scatter points (skipping `NaN`), and lines automatically
@@ -13927,7 +13939,7 @@ Instead of writing manual `for ax_key, ax in k.axd.items():` loops, chain `.set(
 - **`xtick_every=` / `xtick_fn=`**: Thin or transform x-tick labels in place
 - **`yfmt="abs_compact"` / `"$abs_compact"` / `"%"` / `"compact"`**: Built-in axis formatters
 - **Per-bar `color={category: color}`**: Color individual bars in single-series bar charts
-- **`.hline()` / `.vline()` / `.hspan()` / `.vspan()`**: Reference lines and shaded bands
+- **`.hline()` / `.vline()` / `kind="hspan"` / `"vspan"`**: Reference lines and shaded bands
 
 ```python
 # 7.1 Per-bar category coloring + data_labels on dual-axis bar & scatter + ymargin/partial ylim
@@ -13973,7 +13985,7 @@ day_colors = {"Thur": "#6c757d", "Fri": "#457b9d", "Sat": "#2a9d8f", "Sun": "#e7
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b709010>
+<pytae.plotting.Plotter at 0x12e27d940>
 ```
 
 ```python
@@ -13998,7 +14010,7 @@ cf = pt.DataFrame({
           color={"Inflow": "#2a9d8f", "Outflow": "#457b9d"}, title="Region A (Symmetric)")
     .plot(kind="bar", on="B", y="region_b", stacked=True,
           color={"Inflow": "#2a9d8f", "Outflow": "#457b9d"}, title="Region B (Excluded from A Limit)")
-    .hline(0, on="primary", color="black", linestyle="--", linewidth=0.8)
+    .plot(kind="hline", y=0, on="primary", color="black", linestyle="--", linewidth=0.8)
     .set(on="all", xlabel="", xrot=0, yfmt="$abs_compact", grid="y")
     .set(on="primary", exclude="B", ylim="symmetric")
     .set(on="B", ylim=(-7_000_000, 7_000_000))
@@ -14006,7 +14018,7 @@ cf = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b709c70>
+<pytae.plotting.Plotter at 0x12e391160>
 ```
 
 ```python
@@ -14025,8 +14037,8 @@ ts = pt.DataFrame({
         style={"title": "Quarterly Capital Ratio with Target Band & Forecast Horizon"},
     )
     .plot(kind="line", y="ratio", marker="o", color="#1d3557", linewidth=2)
-    .hspan(11.0, 12.5, color="green", alpha=0.10, label="Target Band (11%–12.5%)")
-    .vspan(11, 15, color="steelblue", alpha=0.12, label="Forecast Horizon")
+    .plot(kind="hspan", ymin=11.0, ymax=12.5, color="green", alpha=0.10, label="Target Band (11%–12.5%)")
+    .plot(kind="vspan", xmin=11, xmax=15, color="steelblue", alpha=0.12, label="Forecast Horizon")
     .set(
         xlabel="",
         ylabel="CET1 Ratio",
@@ -14040,7 +14052,7 @@ ts = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b70a330>
+<pytae.plotting.Plotter at 0x12e391400>
 ```
 
 ```python
@@ -14082,7 +14094,7 @@ band_df = pt.DataFrame({
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b70a8d0>
+<pytae.plotting.Plotter at 0x12e53e900>
 ```
 
 ```python
@@ -14099,7 +14111,7 @@ clean_penguins = penguins.dropna(subset=["bill_length_mm", "bill_depth_mm", "bod
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b70a7b0>
+<pytae.plotting.Plotter at 0x12e53ea50>
 ```
 
 ## 9. Full 10-Panel Mosaic Kitchen-Sink Showcase
@@ -14179,7 +14191,7 @@ JJJ
 ```
 Output:
 ```text
-<pytae.plotting.Plotter at 0x12b70b530>
+<pytae.plotting.Plotter at 0x12d17f4d0>
 ```
 
 ================================================================================
