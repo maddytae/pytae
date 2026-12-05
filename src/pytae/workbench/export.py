@@ -51,6 +51,7 @@ def _has_output_flag(cmd: str) -> bool:
 
 _PURE_INSPECTION_METHODS = frozenset(
     {
+        # Interactive display / summary / ASCII previews
         "head",
         "tail",
         "glimpse",
@@ -66,8 +67,146 @@ _PURE_INSPECTION_METHODS = frozenset(
         "info",
         "sample",
         "explain",
+        "summary",
+        "value_counts",
+        "unique",
+        "n_unique",
+        "nunique",
+        "null_count",
+        "is_empty",
+        "memory_usage",
+        "estimated_size",
+        # Immutable DataFrame query / transformation methods (no-op when unassigned)
+        "filter",
+        "select",
+        "mutate",
+        "rename",
+        "arrange",
+        "sort",
+        "sort_values",
+        "by",
+        "group_by",
+        "groupby",
+        "agg",
+        "distinct",
+        "dups",
+        "outliers",
+        "count",
+        "dropna",
+        "fillna",
+        "round",
+        "complete",
+        "explode",
+        "pivot",
+        "wide",
+        "long",
+        "join",
+        "concat",
+        "collect",
+        "lazy",
+        "to_pandas",
+        "to_polars",
+        "copy",
+        "clone",
+        "read",
+        "scan",
+        "query",
+        "slice",
+        "limit",
+        "top_k",
+        "bottom_k",
+        "drop",
+        "drop_nulls",
+        "fill_null",
+        "with_columns",
+        "cast",
+        "alias",
+        "mean",
+        "sum",
+        "min",
+        "max",
+        "std",
+        "median",
+        "quantile",
     }
 )
+
+_PURE_BUILTIN_INSPECTION_FUNCS = frozenset(
+    {
+        "len",
+        "type",
+        "repr",
+        "id",
+        "dir",
+        "help",
+        "isinstance",
+        "issubclass",
+        "hasattr",
+        "getattr",
+        "bool",
+        "int",
+        "float",
+        "str",
+        "list",
+        "tuple",
+        "set",
+        "dict",
+        "sorted",
+        "sum",
+        "min",
+        "max",
+        "abs",
+        "round",
+    }
+)
+
+
+def _is_pure_expr(node: ast.AST) -> bool:
+    """Return True if an AST expression is provably a side-effect-free interactive preview."""
+    if isinstance(node, (ast.Name, ast.Constant)):
+        return True
+    if isinstance(node, (ast.Attribute, ast.Starred)):
+        return _is_pure_expr(node.value)
+    if isinstance(node, ast.Subscript):
+        return _is_pure_expr(node.value) and _is_pure_expr(node.slice)
+    if isinstance(node, ast.Slice):
+        return all(_is_pure_expr(x) for x in (node.lower, node.upper, node.step) if x is not None)
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return all(_is_pure_expr(elt) for elt in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(_is_pure_expr(k) for k in node.keys if k is not None) and all(
+            _is_pure_expr(v) for v in node.values
+        )
+    if isinstance(node, ast.UnaryOp):
+        return _is_pure_expr(node.operand)
+    if isinstance(node, ast.BinOp):
+        return _is_pure_expr(node.left) and _is_pure_expr(node.right)
+    if isinstance(node, ast.BoolOp):
+        return all(_is_pure_expr(v) for v in node.values)
+    if isinstance(node, ast.Compare):
+        return _is_pure_expr(node.left) and all(_is_pure_expr(c) for c in node.comparators)
+    if isinstance(node, ast.IfExp):
+        return _is_pure_expr(node.test) and _is_pure_expr(node.body) and _is_pure_expr(node.orelse)
+    if isinstance(node, ast.JoinedStr):
+        return all(_is_pure_expr(v) for v in node.values)
+    if isinstance(node, ast.FormattedValue):
+        return _is_pure_expr(node.value)
+    if isinstance(node, ast.Call):
+        # Reject any call with inplace=True
+        for kw in node.keywords:
+            if kw.arg == "inplace" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                return False
+        args_pure = all(_is_pure_expr(a) for a in node.args) and all(
+            _is_pure_expr(kw.value) for kw in node.keywords
+        )
+        if not args_pure:
+            return False
+        if isinstance(node.func, ast.Attribute):
+            return node.func.attr in _PURE_INSPECTION_METHODS and _is_pure_expr(node.func.value)
+        if isinstance(node.func, ast.Name):
+            return node.func.id in _PURE_BUILTIN_INSPECTION_FUNCS
+        return False
+    return False
 
 
 def _is_pure_python_inspection(code: str) -> bool:
@@ -81,13 +220,8 @@ def _is_pure_python_inspection(code: str) -> bool:
     for stmt in tree.body:
         if not isinstance(stmt, ast.Expr):
             return False
-        val = stmt.value
-        if isinstance(val, (ast.Name, ast.Attribute, ast.Subscript, ast.Constant)):
-            continue
-        if isinstance(val, ast.Call) and isinstance(val.func, ast.Attribute):
-            if val.func.attr in _PURE_INSPECTION_METHODS:
-                continue
-        return False
+        if not _is_pure_expr(stmt.value):
+            return False
     return True
 
 
@@ -493,7 +627,321 @@ def _build_notebook_json(cells: list[str]) -> dict[str, Any]:
 # AST dead-assignment & duplicate pruning + CLI post-hoc export from SQLite
 # ---------------------------------------------------------------------------
 
-_SIDE_EFFECT_CALLS = frozenset({"to", "write", "write_parquet", "write_csv", "write_ipc", "print", "save", "show"})
+_SIDE_EFFECT_CALLS = frozenset(
+    {
+        "to",
+        "write",
+        "write_parquet",
+        "write_csv",
+        "write_ipc",
+        "to_csv",
+        "to_parquet",
+        "to_excel",
+        "to_json",
+        "print",
+        "save",
+        "show",
+    }
+)
+
+_MUTATING_METHODS = frozenset(
+    {
+        "append",
+        "extend",
+        "insert",
+        "pop",
+        "remove",
+        "clear",
+        "reverse",
+        "update",
+        "setdefault",
+        "add",
+        "discard",
+    }
+)
+
+_NON_DETERMINISTIC_CALLS = frozenset(
+    {
+        "random",
+        "randint",
+        "randrange",
+        "choice",
+        "choices",
+        "shuffle",
+        "rand",
+        "randn",
+        "normal",
+        "uniform",
+        "uuid1",
+        "uuid4",
+        "time",
+        "now",
+        "today",
+        "monotonic",
+        "perf_counter",
+        "input",
+        "open",
+        "next",
+    }
+)
+
+_SQL_KEYWORDS = frozenset(
+    {
+        "select",
+        "from",
+        "where",
+        "join",
+        "inner",
+        "left",
+        "right",
+        "outer",
+        "full",
+        "cross",
+        "on",
+        "group",
+        "by",
+        "order",
+        "having",
+        "limit",
+        "offset",
+        "as",
+        "and",
+        "or",
+        "not",
+        "distinct",
+        "union",
+        "all",
+        "case",
+        "when",
+        "then",
+        "else",
+        "end",
+        "is",
+        "null",
+        "in",
+        "like",
+        "ilike",
+        "between",
+        "sql",
+        "insert",
+        "into",
+        "update",
+        "delete",
+        "create",
+        "table",
+        "drop",
+        "view",
+        "with",
+        "true",
+        "false",
+        "asc",
+        "desc",
+        "count",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "cast",
+    }
+)
+
+
+def _extract_eval_cli_uses(cmd_str: str) -> set[str]:
+    """Extract Python variable names genuinely referenced by a `pt.eval_cli(cmd_str, locals())` call."""
+    used: set[str] = set()
+    # 1. Explicit `@var` variable references anywhere in the CLI string
+    for m in re.finditer(r"(?<![A-Za-z0-9_])@([A-Za-z_][A-Za-z0-9_]*)", cmd_str):
+        used.add(m.group(1))
+
+    try:
+        raw_tokens = shlex.split(cmd_str, posix=False)
+    except ValueError:
+        return used
+    if not raw_tokens:
+        return used
+
+    tokens = [_unquote_token(t) for t in raw_tokens]
+    first = tokens[0]
+    # 2. Leading source table name (pure identifier, not a filename like `sales.csv` or `clip`)
+    if first.isidentifier() and first.lower() not in ("clip", "clipboard"):
+        used.add(first)
+
+    # 3. Secondary table references in `-join`, `-concat`, `-diff`, and `-sql`
+    i = 1
+    while i < len(tokens):
+        flag = tokens[i].lower()
+        val: str | None = None
+        if "=" in flag:
+            flag, _, _ = flag.partition("=")
+            val = tokens[i].partition("=")[2]
+            i += 1
+        elif flag in ("-join", "--join", "-concat", "--concat", "-diff", "--diff", "-sql", "--sql"):
+            if i + 1 < len(tokens):
+                val = tokens[i + 1]
+                i += 2
+            else:
+                i += 1
+        else:
+            i += 1
+            continue
+
+        if val is None:
+            continue
+        if flag in ("-sql", "--sql"):
+            for word in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", val):
+                if word.lower() not in _SQL_KEYWORDS:
+                    used.add(word)
+        else:
+            for cand in val.split(","):
+                c = cand.strip()
+                if c.isidentifier() and c.lower() not in ("clip", "clipboard"):
+                    used.add(c)
+    return used
+
+
+def _root_name(node: ast.AST) -> str | None:
+    """Return the root `ast.Name.id` of an attribute/subscript target chain, or None."""
+    cur = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+class _StmtInfo:
+    __slots__ = (
+        "single_def",
+        "all_defs",
+        "used",
+        "has_side_effect",
+        "is_non_deterministic",
+        "ast_sig",
+        "is_import",
+        "lineno",
+        "end_lineno",
+    )
+
+    def __init__(
+        self,
+        *,
+        single_def: str | None,
+        all_defs: set[str],
+        used: set[str],
+        has_side_effect: bool,
+        is_non_deterministic: bool,
+        ast_sig: str,
+        is_import: bool,
+        lineno: int,
+        end_lineno: int,
+    ) -> None:
+        self.single_def = single_def
+        self.all_defs = all_defs
+        self.used = used
+        self.has_side_effect = has_side_effect
+        self.is_non_deterministic = is_non_deterministic
+        self.ast_sig = ast_sig
+        self.is_import = is_import
+        self.lineno = lineno
+        self.end_lineno = end_lineno
+
+
+def _analyze_python_stmt(stmt: ast.stmt) -> _StmtInfo:
+    """Analyze a single top-level Python AST statement for liveness and redundancy pruning."""
+    used: set[str] = set()
+    all_defs: set[str] = set()
+    has_side_effect = False
+    is_non_deterministic = False
+
+    is_import = isinstance(stmt, (ast.Import, ast.ImportFrom))
+    if isinstance(stmt, ast.Import):
+        for alias in stmt.names:
+            all_defs.add(alias.asname or alias.name.split(".")[0])
+    elif isinstance(stmt, ast.ImportFrom):
+        for alias in stmt.names:
+            if alias.name != "*":
+                all_defs.add(alias.asname or alias.name)
+    elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        all_defs.add(stmt.name)
+
+    for node in ast.walk(stmt):
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load):
+                used.add(node.id)
+            elif isinstance(node.ctx, ast.Store):
+                all_defs.add(node.id)
+            elif isinstance(node.ctx, ast.Del):
+                # Treat `del x` as reading and modifying `x` so we never prune `x = ...` into a NameError
+                used.add(node.id)
+                all_defs.add(node.id)
+                has_side_effect = True
+        elif isinstance(node, (ast.Subscript, ast.Attribute)) and isinstance(
+            node.ctx, (ast.Store, ast.Del)
+        ):
+            root = _root_name(node)
+            if root is not None:
+                all_defs.add(root)
+                used.add(root)
+            has_side_effect = True
+        elif isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "inplace" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                    has_side_effect = True
+                    if isinstance(node.func, ast.Attribute):
+                        root = _root_name(node.func.value)
+                        if root is not None:
+                            all_defs.add(root)
+            if isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                if attr in _SIDE_EFFECT_CALLS:
+                    has_side_effect = True
+                if attr in _MUTATING_METHODS:
+                    has_side_effect = True
+                    root = _root_name(node.func.value)
+                    if root is not None:
+                        all_defs.add(root)
+                if attr in _NON_DETERMINISTIC_CALLS:
+                    is_non_deterministic = True
+                elif attr == "sample":
+                    # `pt.sample('penguins')` is deterministic; `df.sample(n)` without seed is not
+                    recv = node.func.value
+                    is_pt_sample = isinstance(recv, ast.Name) and recv.id in ("pt", "pytae")
+                    has_seed = any(kw.arg == "seed" for kw in node.keywords)
+                    if not is_pt_sample and not has_seed:
+                        is_non_deterministic = True
+                if attr == "eval_cli" and node.args and isinstance(node.args[0], ast.Constant):
+                    cmd_str = str(node.args[0].value)
+                    if _has_output_flag(cmd_str):
+                        has_side_effect = True
+                    if re.search(r"(?:^|\s)-sample(?:\s|$)", cmd_str) and not re.search(
+                        r"(?:^|\s)-seed(?:\s|=)", cmd_str
+                    ):
+                        is_non_deterministic = True
+                    used.update(_extract_eval_cli_uses(cmd_str))
+            elif isinstance(node.func, ast.Name):
+                fn = node.func.id
+                if fn in _SIDE_EFFECT_CALLS:
+                    has_side_effect = True
+                if fn in _NON_DETERMINISTIC_CALLS:
+                    is_non_deterministic = True
+
+    single_def: str | None = None
+    if isinstance(stmt, ast.Assign):
+        if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            single_def = stmt.targets[0].id
+    elif isinstance(stmt, ast.AnnAssign):
+        if isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            single_def = stmt.target.id
+
+    return _StmtInfo(
+        single_def=single_def,
+        all_defs=all_defs,
+        used=used,
+        has_side_effect=has_side_effect,
+        is_non_deterministic=is_non_deterministic,
+        ast_sig=ast.dump(stmt, include_attributes=False),
+        is_import=is_import,
+        lineno=getattr(stmt, "lineno", 1),
+        end_lineno=getattr(stmt, "end_lineno", getattr(stmt, "lineno", 1)),
+    )
 
 
 def _analyze_python_cell(py_code: str) -> tuple[str | None, set[str], bool]:
@@ -502,73 +950,178 @@ def _analyze_python_cell(py_code: str) -> tuple[str | None, set[str], bool]:
         tree = ast.parse(py_code)
     except SyntaxError:
         return None, set(), True
-
+    if not tree.body:
+        return None, set(), False
+    infos = [_analyze_python_stmt(s) for s in tree.body]
     used: set[str] = set()
     has_side_effect = False
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            used.add(node.id)
-        elif isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Attribute):
-                if node.func.attr in _SIDE_EFFECT_CALLS:
-                    has_side_effect = True
-                if node.func.attr == "eval_cli" and node.args and isinstance(node.args[0], ast.Constant):
-                    cmd_str = str(node.args[0].value)
-                    if _has_output_flag(cmd_str):
-                        has_side_effect = True
-                    # Tokens inside eval_cli('df -filter "x > @k"', locals()) may reference variables
-                    for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", cmd_str):
-                        used.add(tok)
-            elif isinstance(node.func, ast.Name) and node.func.id in _SIDE_EFFECT_CALLS:
-                has_side_effect = True
-
-    single_def: str | None = None
-    if len(tree.body) == 1 and isinstance(tree.body[0], ast.Assign):
-        assign = tree.body[0]
-        if len(assign.targets) == 1 and isinstance(assign.targets[0], ast.Name):
-            single_def = assign.targets[0].id
-
+    for info in infos:
+        used.update(info.used)
+        if info.has_side_effect:
+            has_side_effect = True
+    single_def = infos[0].single_def if len(infos) == 1 else None
     return single_def, used, has_side_effect
 
 
+def _drop_line_ranges(source: str, ranges: list[tuple[int, int]]) -> str:
+    """Remove 1-based inclusive `(start, end)` line ranges from `source`."""
+    lines = source.splitlines()
+    drop: set[int] = set()
+    for s, e in ranges:
+        for ln_no in range(s, e + 1):
+            drop.add(ln_no)
+    kept = [ln for idx, ln in enumerate(lines, start=1) if idx not in drop]
+    # Trim leading/trailing blank lines left behind by removed statements
+    while kept and not kept[0].strip():
+        kept.pop(0)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    return "\n".join(kept)
+
+
 def _prune_dead_and_duplicate_cells(pairs: list[tuple[str, str]]) -> tuple[list[tuple[str, str]], int]:
-    """Drop duplicate consecutive cells, duplicate `import pytae` lines, and dead overwritten assignments."""
-    # 1. Deduplicate consecutive identical cells & repeated `import pytae as pt`
-    deduped: list[tuple[str, str]] = []
-    seen_pt_import = False
-    pruned = 0
-    for orig, py_code in pairs:
-        norm = py_code.strip()
-        if deduped and deduped[-1][1].strip() == norm:
-            pruned += 1
-            continue
-        if re.fullmatch(r"import\s+pytae(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?", norm):
-            if seen_pt_import:
-                pruned += 1
+    """Iteratively prune duplicate imports/statements, dead overwritten assignments, and redundant re-reads."""
+    current = list(pairs)
+    total_pruned = 0
+
+    while True:
+        # Build flat statement list across all cells
+        cell_trees: list[ast.Module | None] = []
+        flat: list[tuple[int, int, _StmtInfo]] = []  # (cell_idx, stmt_idx, info)
+        cell_stmt_counts: list[int] = []
+        cell_can_partial: list[bool] = []
+
+        for c_idx, (orig, py_code) in enumerate(current):
+            try:
+                tree = ast.parse(py_code)
+            except SyntaxError:
+                cell_trees.append(None)
+                cell_stmt_counts.append(0)
+                cell_can_partial.append(False)
                 continue
-            seen_pt_import = True
-        deduped.append((orig, py_code))
+            cell_trees.append(tree)
+            cell_stmt_counts.append(len(tree.body))
+            # Only partially prune multi-statement cells when orig is pure Python (no %pt / %%pt magics)
+            has_magic = any(ln.lstrip().startswith("%") or "= %pt " in ln or "=%pt " in ln for ln in orig.splitlines())
+            cell_can_partial.append(not has_magic)
+            for s_idx, stmt in enumerate(tree.body):
+                flat.append((c_idx, s_idx, _analyze_python_stmt(stmt)))
 
-    # 2. Prune dead overwritten single-variable assignments
-    analyzed = [_analyze_python_cell(py) for _orig, py in deduped]
-    dead_indices: set[int] = set()
-    n = len(deduped)
-    for i in range(n):
-        def_var, _used_i, has_side_effect = analyzed[i]
-        if def_var is None or has_side_effect:
-            continue
-        # Scan forward until `def_var` is either read or unconditionally overwritten
-        for j in range(i + 1, n):
-            next_def, next_used, _next_se = analyzed[j]
-            if def_var in next_used:
-                break
-            if next_def == def_var:
-                dead_indices.add(i)
-                break
+        n = len(flat)
+        dead_flat: set[int] = set()
 
-    final = [pair for idx, pair in enumerate(deduped) if idx not in dead_indices]
-    return final, pruned + len(dead_indices)
+        # Pass A: Duplicate imports & consecutive identical pure statements
+        seen_imports: dict[str, int] = {}
+        for i in range(n):
+            _ci, _si, info = flat[i]
+            if info.is_import:
+                prev_idx = seen_imports.get(info.ast_sig)
+                if prev_idx is not None:
+                    # Verify none of the imported aliases were overwritten between prev_idx and i
+                    clobbered = any(
+                        bool(flat[k][2].all_defs & info.all_defs)
+                        for k in range(prev_idx + 1, i)
+                        if k not in dead_flat
+                    )
+                    if not clobbered:
+                        dead_flat.add(i)
+                        continue
+                seen_imports[info.ast_sig] = i
+                continue
+
+            if (
+                i > 0
+                and not info.has_side_effect
+                and not info.is_non_deterministic
+                and (info.single_def is None or info.single_def not in info.used)
+                and not (info.all_defs & info.used)
+            ):
+                prev_i = i - 1
+                while prev_i >= 0 and prev_i in dead_flat:
+                    prev_i -= 1
+                if prev_i >= 0 and flat[prev_i][2].ast_sig == info.ast_sig:
+                    dead_flat.add(i)
+
+        # Pass B: Dead overwritten single-variable assignments
+        for i in range(n):
+            if i in dead_flat:
+                continue
+            _ci, _si, info_i = flat[i]
+            def_var = info_i.single_def
+            if def_var is None or info_i.has_side_effect:
+                continue
+            for j in range(i + 1, n):
+                if j in dead_flat:
+                    continue
+                _cj, _sj, info_j = flat[j]
+                if def_var in info_j.used:
+                    break
+                if info_j.single_def == def_var:
+                    dead_flat.add(i)
+                    break
+                if def_var in info_j.all_defs:
+                    break
+
+        # Pass C: Redundant idempotent re-assignments (e.g. `df = pt.read('a.csv')` after non-mutating reads)
+        for j in range(n):
+            if j in dead_flat:
+                continue
+            _cj, _sj, info_j = flat[j]
+            def_var = info_j.single_def
+            if (
+                def_var is None
+                or def_var in info_j.used
+                or info_j.has_side_effect
+                or info_j.is_non_deterministic
+            ):
+                continue
+            watched = info_j.used | {def_var}
+            for i in range(j - 1, -1, -1):
+                if i in dead_flat:
+                    continue
+                _ci, _si, info_i = flat[i]
+                if info_i.single_def == def_var and info_i.ast_sig == info_j.ast_sig:
+                    dead_flat.add(j)
+                    break
+                if info_i.all_defs & watched:
+                    break
+
+        if not dead_flat:
+            break
+
+        # Group dead statements by cell
+        dead_by_cell: dict[int, list[_StmtInfo]] = {}
+        for flat_idx in dead_flat:
+            c_idx, _s_idx, info = flat[flat_idx]
+            dead_by_cell.setdefault(c_idx, []).append(info)
+
+        next_pairs: list[tuple[str, str]] = []
+        pruned_this_round = 0
+        for c_idx, (orig, py_code) in enumerate(current):
+            dead_stmts = dead_by_cell.get(c_idx)
+            if not dead_stmts:
+                next_pairs.append((orig, py_code))
+                continue
+            stmt_count = cell_stmt_counts[c_idx]
+            if len(dead_stmts) >= stmt_count:
+                pruned_this_round += 1
+                continue
+            if cell_can_partial[c_idx]:
+                ranges = [(st.lineno, st.end_lineno) for st in dead_stmts]
+                new_py = _drop_line_ranges(py_code, ranges)
+                new_orig = _drop_line_ranges(orig, ranges) if orig.strip() == py_code.strip() else new_py
+                if new_py.strip():
+                    next_pairs.append((new_orig, new_py))
+                pruned_this_round += len(dead_stmts)
+            else:
+                next_pairs.append((orig, py_code))
+
+        if pruned_this_round == 0:
+            break
+        total_pruned += pruned_this_round
+        current = next_pairs
+
+    return current, total_pruned
 
 
 def _infer_restore_events(history_cells: list[tuple[int, str]]) -> list[tuple[int, int]]:

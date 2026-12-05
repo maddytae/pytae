@@ -525,3 +525,117 @@ def test_ipython_pt_magic_complete_facet_plot_set() -> None:
     )
     assert isinstance(fig, matplotlib.figure.Figure)
     assert len(fig.axes) == 2
+
+
+def test_export_smart_pruning_chained_and_redundant_rereads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    sales_csv = tmp_path / "sales.csv"
+    sales_csv.write_text("region,val\nUS,10\nEU,20\n", encoding="utf-8")
+
+    wb = Workbench(load_config=False)
+
+    # 1. Chained dead transforms before re-reading the same file -> recorded only once (both .py and .ipynb)
+    history_chained = [
+        (1, 'df = pt.read("sales.csv")'),
+        (2, 'df = df.filter("val > 5")'),
+        (3, 'df = df.mutate(double="val * 2")'),
+        (4, 'df = pt.read("sales.csv")'),
+        (5, 'out = df.filter("val > 10")'),
+    ]
+    out_py = tmp_path / "chained.py"
+    wb.export_session(out_py, history_chained)
+    text = out_py.read_text(encoding="utf-8")
+    assert text.count("pt.read(") == 1
+    assert "val > 5" not in text
+    assert "double=" not in text
+    assert "val > 10" in text
+
+    out_nb = tmp_path / "chained.ipynb"
+    wb.export_session(out_nb, history_chained)
+    nb = json.loads(out_nb.read_text(encoding="utf-8"))
+    nb_code = "\n".join("".join(c["source"]) for c in nb["cells"])
+    assert nb_code.count("pt.read(") == 1
+    assert "val > 5" not in nb_code
+
+    # 2. Unassigned exploratory previews between two reads of the same file -> previews stripped, 1 read kept
+    history_previews = [
+        (1, 'df = pt.read("sales.csv")'),
+        (2, 'df.filter("val > 5")'),
+        (3, "len(df)"),
+        (4, 'df.by("region").agg("total=sum(val)")'),
+        (5, 'df = pt.read("sales.csv")'),
+    ]
+    out_prev = tmp_path / "previews.py"
+    wb.export_session(out_prev, history_previews)
+    prev_text = out_prev.read_text(encoding="utf-8")
+    assert prev_text.count("pt.read(") == 1
+    assert "len(df)" not in prev_text
+    assert "val > 5" not in prev_text
+
+    # 3. Redundant re-read of the same file after non-mutating reads into another var -> recorded only once
+    history_redundant = [
+        (1, 'df = pt.read("sales.csv")'),
+        (2, 'us = df.filter("region == \'US\'")'),
+        (3, 'df = pt.read("sales.csv")'),
+        (4, 'eu = df.filter("region == \'EU\'")'),
+    ]
+    out_red = tmp_path / "redundant.py"
+    wb.export_session(out_red, history_redundant)
+    red_text = out_red.read_text(encoding="utf-8")
+    assert red_text.count("pt.read(") == 1
+    assert "us = df.filter(" in red_text
+    assert "eu = df.filter(" in red_text
+
+    # 4. Modified df used with side effect before re-reading -> BOTH reads must be preserved!
+    history_keep_both = [
+        (1, 'df = pt.read("sales.csv")'),
+        (2, 'df = df.filter("val > 10")'),
+        (3, 'df.to("filtered.parquet")'),
+        (4, 'df = pt.read("sales.csv")'),
+    ]
+    out_keep = tmp_path / "keep_both.py"
+    wb.export_session(out_keep, history_keep_both)
+    keep_text = out_keep.read_text(encoding="utf-8")
+    assert keep_text.count("pt.read(") == 2
+    assert 'df.to("filtered.parquet")' in keep_text
+
+    # 5. %pt eval_cli fallback where filename matches variable name (`sales = %pt sales.csv -clean_columns`)
+    history_eval_cli = [
+        (1, "sales = %pt sales.csv -clean_columns"),
+        (2, "sales = %pt sales.csv -clean_columns -dlim ';'"),
+    ]
+    out_cli = tmp_path / "eval_cli.py"
+    wb.export_session(out_cli, history_eval_cli)
+    cli_text = out_cli.read_text(encoding="utf-8")
+    assert cli_text.count("eval_cli(") == 1
+    assert "-dlim" in cli_text
+
+    # 6. Multi-statement cell (`import` + read) followed by re-read + duplicate non-consecutive import
+    history_multi = [
+        (1, 'import pytae as pt\nimport pandas as pd\ndf = pt.read("sales.csv")'),
+        (2, 'df = pt.read("sales.csv")'),
+        (3, "import pandas as pd"),
+    ]
+    out_multi = tmp_path / "multi.py"
+    wb.export_session(out_multi, history_multi)
+    multi_text = out_multi.read_text(encoding="utf-8")
+    assert multi_text.count("pt.read(") == 1
+    assert multi_text.count("import pandas as pd") == 1
+    assert multi_text.count("import pytae as pt") == 1
+
+    # 7. Self-referential increments & changed path variable must NOT be falsely pruned
+    history_sound = [
+        (1, "x = 0"),
+        (2, "x = x + 1"),
+        (3, "x = x + 1"),
+        (4, 'p = "sales.csv"'),
+        (5, "df = pt.read(p)"),
+        (6, 'df2 = df.filter("val > 1")'),
+        (7, 'p = "other.csv"'),
+        (8, "df = pt.read(p)"),
+    ]
+    out_sound = tmp_path / "sound.py"
+    wb.export_session(out_sound, history_sound)
+    sound_text = out_sound.read_text(encoding="utf-8")
+    assert sound_text.count("x = x + 1") == 2
+    assert sound_text.count("df = pt.read(p)") == 2
