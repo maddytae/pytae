@@ -432,7 +432,7 @@ def test_export_fluent_chain_with_round(tmp_path: Path) -> None:
     out_py = tmp_path / "fluent.py"
     wb.export_session(out_py, history)
     text = out_py.read_text(encoding="utf-8")
-    assert "df = pt.read('C:\\\\Users\\\\demo\\\\data.parquet')" in text
+    assert "df = pt.read('C:/Users/demo/data.parquet')" in text
     assert ".filter(\"reporting_date=='2026-09-30' and currency=='USD'\")" in text
     assert ".by('vertical')" in text
     assert ".agg('rwa=sum(post_crm_tranche_rwa)')" in text
@@ -474,7 +474,7 @@ def test_export_resolves_full_paths_by_default_and_supports_relative(
     assert ".to('out/filtered.parquet')" in abs_text
     assert '.to("out/copy.csv")' in abs_text
     assert f"pt.scan({str(data_dir.resolve() / '*.parquet')!r})" in abs_text
-    assert "pt.read('s3://my-bucket/file.parquet')" in abs_text
+    assert 'pt.read("s3://my-bucket/file.parquet")' in abs_text
     assert '.to("records")' in abs_text
 
     # With relative_paths=True (`-relative`): input paths relative to scripts/; outputs preserved as typed
@@ -484,7 +484,7 @@ def test_export_resolves_full_paths_by_default_and_supports_relative(
     assert "pt.read('../data/sales.parquet')" in rel_text or "pt.read('..\\\\data\\\\sales.parquet')" in rel_text
     assert ".to('out/filtered.parquet')" in rel_text
     assert '.to("out/copy.csv")' in rel_text
-    assert "pt.read('s3://my-bucket/file.parquet')" in rel_text
+    assert 'pt.read("s3://my-bucket/file.parquet")' in rel_text
     assert '.to("records")' in rel_text
 
 
@@ -639,3 +639,80 @@ def test_export_smart_pruning_chained_and_redundant_rereads(tmp_path: Path, monk
     sound_text = out_sound.read_text(encoding="utf-8")
     assert sound_text.count("x = x + 1") == 2
     assert sound_text.count("df = pt.read(p)") == 2
+
+
+def test_cross_platform_path_normalization_and_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pytae.cli_parsing import normalize_git_bash_path
+    from pytae.workbench.export import (
+        _resolve_eval_cli_paths,
+        _resolve_export_path,
+        _resolve_output_export_path,
+        _resolve_python_io_paths,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    f1 = data_dir / "a.csv"
+    f2 = data_dir / "b.csv"
+    f1.write_text("x\n1\n", encoding="utf-8")
+    f2.write_text("x\n2\n", encoding="utf-8")
+
+    # 1. Runtime normalize_git_bash_path: Windows (Git Bash, WSL, Cygwin, CMD, file://, UNC)
+    assert normalize_git_bash_path("/c/Users/maddy/a.csv", _force_nt=True) == "C:/Users/maddy/a.csv"
+    assert normalize_git_bash_path("//d/work/b.parquet", _force_nt=True) == "D:/work/b.parquet"
+    assert normalize_git_bash_path("/mnt/c/Users/maddy/a.csv", _force_nt=True) == "C:/Users/maddy/a.csv"
+    assert normalize_git_bash_path("/cygdrive/c/Users/maddy/a.csv", _force_nt=True) == "C:/Users/maddy/a.csv"
+    assert normalize_git_bash_path(r"C:\Users\maddy\a.csv", _force_nt=True) == r"C:\Users\maddy\a.csv"
+    assert normalize_git_bash_path("file:///C:/Users/maddy/a.csv", _force_nt=True) == "C:/Users/maddy/a.csv"
+    assert normalize_git_bash_path(r"\\server\share\a.csv", _force_nt=True) == r"\\server\share\a.csv"
+
+    # 2. Runtime normalize_git_bash_path: WSL Linux (Windows / Cygwin / Git Bash -> /mnt/<drive>/...)
+    assert normalize_git_bash_path(r"C:\Users\maddy\a.csv", _force_wsl=True) == "/mnt/c/Users/maddy/a.csv"
+    assert normalize_git_bash_path("C:/Users/maddy/a.csv", _force_wsl=True) == "/mnt/c/Users/maddy/a.csv"
+    assert normalize_git_bash_path("/cygdrive/d/work/a.csv", _force_wsl=True) == "/mnt/d/work/a.csv"
+    assert normalize_git_bash_path("/c/Users/maddy/a.csv", _force_wsl=True) == "/mnt/c/Users/maddy/a.csv"
+
+    # 3. Runtime normalize_git_bash_path: macOS / native Linux (file:// unwrapped, POSIX untouched)
+    assert normalize_git_bash_path("file:///Users/maddy/a.csv") == "/Users/maddy/a.csv"
+    assert normalize_git_bash_path("/Users/maddy/a.csv") == "/Users/maddy/a.csv"
+
+    # 4. Export input path resolution (always full forward-slash; preserves UNC & URIs)
+    assert _resolve_export_path("/c/Users/maddy/a.csv", _force_nt=True) == "C:/Users/maddy/a.csv"
+    assert _resolve_export_path(r"C:\Users\maddy\a.csv", _force_nt=True) == "C:/Users/maddy/a.csv"
+    assert _resolve_export_path(r"\\server\share\a.csv", _force_nt=True) == r"\\server\share\a.csv"
+    assert _resolve_export_path("s3://bucket/a.parquet", _force_nt=True) == "s3://bucket/a.parquet"
+    assert _resolve_export_path("sample:penguins") == "sample:penguins"
+    assert _resolve_export_path("clip") == "clip"
+
+    # 5. Export output path resolution: relative stays relative; explicit full path normalized
+    assert _resolve_output_export_path("out/result.parquet") == "out/result.parquet"
+    assert _resolve_output_export_path(r"out\result.parquet", _force_nt=True) == "out/result.parquet"
+    assert _resolve_output_export_path("/c/Users/maddy/out.parquet", _force_nt=True) == "C:/Users/maddy/out.parquet"
+    assert _resolve_output_export_path(r"C:\Users\maddy\out.parquet", _force_nt=True) == "C:/Users/maddy/out.parquet"
+    assert _resolve_output_export_path("records") == "records"
+
+    # 6. AST-based Python I/O path resolution (raw strings, lists, kwargs, multi-line, pd/pl, outputs)
+    code = (
+        'a = pt.read(r"C:\\Users\\demo\\file.csv")\n'
+        'b = pt.read(["data/a.csv", "data/b.csv"])\n'
+        'c = pt.scan(\n    path="data/a.csv"\n)\n'
+        'd = pd.read_csv("data/b.csv")\n'
+        'b.to("out/rel.parquet")\n'
+        'b.to(r"C:\\Users\\demo\\abs.parquet")\n'
+    )
+    rewritten = _resolve_python_io_paths(code)
+    assert "pt.read('C:/Users/demo/file.csv')" in rewritten
+    assert f"pt.read([{f1.resolve().as_posix()!r}, {f2.resolve().as_posix()!r}])" in rewritten
+    assert f"path={f1.resolve().as_posix()!r}" in rewritten
+    assert f"pd.read_csv({f2.resolve().as_posix()!r})" in rewritten
+    assert 'b.to("out/rel.parquet")' in rewritten  # relative output untouched!
+    assert "b.to('C:/Users/demo/abs.parquet')" in rewritten  # explicit full output normalized!
+
+    # 7. %pt eval_cli fallback resolves input files (-join too) while keeping relative -o untouched
+    cli_resolved = _resolve_eval_cli_paths("data/a.csv -clean_columns -join data/b.csv -o out/res.parquet")
+    assert f1.resolve().as_posix() in cli_resolved
+    assert f2.resolve().as_posix() in cli_resolved
+    assert "-o out/res.parquet" in cli_resolved

@@ -793,13 +793,58 @@ def parse_clean_columns_arg(raw: str) -> dict:
     return kwargs
 
 
-def normalize_git_bash_path(path: str, *, _force_nt: bool = False) -> str:
-    """Normalize Git Bash / MSYS POSIX-style drive mounts (e.g. '/c/Users/...', '//c/Users/...'), WSL mounts ('/mnt/c/...'), and Cygwin mounts ('/cygdrive/c/...') to Windows paths ('C:/Users/...').
+def _is_wsl_linux() -> bool:
+    """Return True when running inside Linux under Windows Subsystem for Linux (WSL)."""
+    import os
+    import sys
 
-    On Windows (os.name == 'nt' or running in Git Bash/MSYS2/Cygwin) or when _force_nt is True:
-    Translates Git Bash drive mounts (/c/..., //c/...), WSL (/mnt/c/...), and Cygwin (/cygdrive/c/...) to 'C:/...'.
-    Preserves surrounding quotes if present and normalizes backslashes to portable forward slashes.
-    On non-Windows platforms (Linux/macOS), the path is returned untouched unless forced for testing.
+    if not sys.platform.startswith("linux"):
+        return False
+    if "WSL_DISTRO_NAME" in os.environ or "WSL_INTEROP" in os.environ:
+        return True
+    try:
+        ver = Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+        return "microsoft" in ver or "wsl" in ver
+    except OSError:
+        return False
+
+
+def _strip_file_uri(unquoted: str, *, is_windows: bool, is_wsl: bool) -> str:
+    """Convert `file://` URLs to local paths while leaving other URIs untouched."""
+    low = unquoted.lower()
+    if not low.startswith("file://"):
+        return unquoted
+    from urllib.parse import unquote
+
+    rest = unquote(unquoted[7:])
+    # file:///C:/Users/... -> C:/Users/...
+    if re.match(r"^/[A-Za-z]:[/\\]", rest):
+        return rest[1:]
+    # file:///Users/maddy/... -> /Users/maddy/...
+    if rest.startswith("/"):
+        return rest
+    # file://server/share/... -> //server/share/... (UNC)
+    if is_windows or is_wsl:
+        return "//" + rest.lstrip("/")
+    return "/" + rest
+
+
+def normalize_git_bash_path(
+    path: str,
+    *,
+    _force_nt: bool = False,
+    _force_wsl: bool = False,
+) -> str:
+    """Normalize paths across Windows (CMD, PowerShell, Git Bash/MSYS, Cygwin), WSL, macOS, and Linux.
+
+    - Strips `file://` URIs cleanly.
+    - On Windows (`os.name == 'nt'`, Git Bash/MSYS2, Cygwin, or `_force_nt=True`):
+      translates `/c/...`, `//c/...`, `/mnt/c/...`, `/cygdrive/c/...` -> `C:/...` and
+      normalizes drive-letter backslashes `C:\\...` -> `C:/...` (preserving UNC `\\\\server\\share`).
+    - On WSL Linux (`_is_wsl_linux()` or `_force_wsl=True`):
+      translates `C:\\...` / `C:/...`, `/cygdrive/c/...`, and `/c/...` (when not an existing Linux path)
+      -> `/mnt/c/...`.
+    - On macOS / native Linux: leaves POSIX paths untouched (aside from `file://` unwrapping).
     """
     import os
     import sys
@@ -815,6 +860,9 @@ def normalize_git_bash_path(path: str, *, _force_nt: bool = False) -> str:
     else:
         unquoted = stripped
 
+    def _wrap(val: str) -> str:
+        return f"{quote_char}{val}{quote_char}" if quote_char else val
+
     is_windows = (
         os.name == "nt"
         or sys.platform in ("win32", "cygwin", "msys")
@@ -822,31 +870,63 @@ def normalize_git_bash_path(path: str, *, _force_nt: bool = False) -> str:
         or "CYGWIN" in os.environ
         or _force_nt
     )
+    is_wsl = (not is_windows) and (_force_wsl or _is_wsl_linux())
+
+    # Unwrap file:// URLs across all OSes
+    if unquoted.lower().startswith("file://"):
+        unquoted = _strip_file_uri(unquoted, is_windows=is_windows, is_wsl=is_wsl)
+        if not is_windows and not is_wsl:
+            return _wrap(unquoted)
 
     if is_windows:
+        # Preserve Windows UNC paths (\\server\share\...)
+        if unquoted.startswith("\\\\"):
+            return _wrap(unquoted)
+
         # WSL: /mnt/c/...
         m_wsl = re.match(r"^/mnt/([a-zA-Z])([/\\].*)$", unquoted)
         if m_wsl:
             drive = m_wsl.group(1).upper()
             rest_path = m_wsl.group(2).replace("\\", "/")
-            converted = f"{drive}:{rest_path}"
-            return f"{quote_char}{converted}{quote_char}" if quote_char else converted
+            return _wrap(f"{drive}:{rest_path}")
 
         # Cygwin: /cygdrive/c/...
         m_cyg = re.match(r"^/cygdrive/([a-zA-Z])([/\\].*)$", unquoted)
         if m_cyg:
             drive = m_cyg.group(1).upper()
             rest_path = m_cyg.group(2).replace("\\", "/")
-            converted = f"{drive}:{rest_path}"
-            return f"{quote_char}{converted}{quote_char}" if quote_char else converted
+            return _wrap(f"{drive}:{rest_path}")
 
         # Git Bash / MSYS: /c/... or //c/... with forward or backslashes
         m = re.match(r"^/{1,2}([a-zA-Z])([/\\].*)$", unquoted)
         if m:
             drive = m.group(1).upper()
             rest_path = m.group(2).replace("\\", "/")
-            converted = f"{drive}:{rest_path}"
-            return f"{quote_char}{converted}{quote_char}" if quote_char else converted
+            return _wrap(f"{drive}:{rest_path}")
+
+        return _wrap(unquoted) if unquoted != stripped.strip("'\"") else path
+
+    if is_wsl:
+        # Windows drive path: C:\Users\... or C:/Users/... -> /mnt/c/Users/...
+        m_drv = re.match(r"^([a-zA-Z]):([/\\].*)$", unquoted)
+        if m_drv:
+            drive = m_drv.group(1).lower()
+            rest_path = m_drv.group(2).replace("\\", "/")
+            return _wrap(f"/mnt/{drive}{rest_path}")
+
+        # Cygwin: /cygdrive/c/... -> /mnt/c/...
+        m_cyg = re.match(r"^/cygdrive/([a-zA-Z])([/\\].*)$", unquoted)
+        if m_cyg:
+            drive = m_cyg.group(1).lower()
+            rest_path = m_cyg.group(2).replace("\\", "/")
+            return _wrap(f"/mnt/{drive}{rest_path}")
+
+        # Git Bash / MSYS: /c/... or //c/... -> /mnt/c/... (only when not a real Linux path)
+        m_msys = re.match(r"^/{1,2}([a-zA-Z])([/\\].*)$", unquoted)
+        if m_msys and not Path(unquoted).exists():
+            drive = m_msys.group(1).lower()
+            rest_path = m_msys.group(2).replace("\\", "/")
+            return _wrap(f"/mnt/{drive}{rest_path}")
 
     return path
 

@@ -310,22 +310,84 @@ def _unquote_token(tok: str) -> str:
     return tok
 
 
-def _resolve_export_path(raw_path: str, *, relative_to: Path | None = None) -> str:
-    """Resolve a local input path to a full absolute path (or relative to `relative_to`).
+_NON_FILE_OUTPUT_TARGETS = frozenset(
+    {
+        "clip",
+        "clipboard",
+        "pandas",
+        "pd",
+        "polars",
+        "pl",
+        "pytae",
+        "pt",
+        "records",
+        "rows",
+        "dict",
+        "dicts",
+        "columns",
+        "arrow",
+        "pyarrow",
+        "table",
+        "numpy",
+        "np",
+    }
+)
 
-    Leaves URIs (s3://, https://, sqlite://, ...), `sample:*`, `clip`, and already-absolute
-    Windows drive/UNC paths intact.
+
+def _to_forward_slashes(p_str: str) -> str:
+    """Normalize local path separators to portable forward slashes while preserving UNC paths."""
+    if p_str.startswith("\\\\"):
+        return p_str
+    return p_str.replace("\\", "/")
+
+
+def _is_windows_abs_path(p_str: str) -> bool:
+    return bool(re.match(r"^[A-Za-z]:[\\/]", p_str)) or p_str.startswith("\\\\")
+
+
+def _is_explicit_full_path(p_str: str) -> bool:
+    """Return True if the user explicitly wrote an absolute / home / drive / mount path."""
+    if not p_str:
+        return False
+    if _is_windows_abs_path(p_str):
+        return True
+    if p_str.startswith(("~", "/", "file://", "FILE://")):
+        return True
+    return False
+
+
+def _resolve_export_path(
+    raw_path: str,
+    *,
+    relative_to: Path | None = None,
+    _force_nt: bool = False,
+    _force_wsl: bool = False,
+) -> str:
+    """Resolve a local input path to a canonical full forward-slash path (or relative to `relative_to`).
+
+    Normalizes Git Bash (`/c/...`, `//c/...`), WSL (`/mnt/c/...`), Cygwin (`/cygdrive/c/...`),
+    `file://` URLs, and Windows backslashes before resolving. Leaves non-file URIs (`s3://`,
+    `https://`, `sqlite://`, ...), `sample:*`, `clip`, and UNC paths intact.
     """
+    from pytae.cli_parsing import normalize_git_bash_path
+
     p_str = raw_path.strip()
     if not p_str:
         return raw_path
     low = p_str.lower()
-    if low == "clip" or low.startswith("sample:") or "://" in p_str:
+    if low in ("clip", "clipboard") or low.startswith("sample:"):
         return p_str
+    if "://" in p_str and not low.startswith("file://"):
+        return p_str
+
+    p_str = normalize_git_bash_path(p_str, _force_nt=_force_nt, _force_wsl=_force_wsl)
+
     # Preserve Windows drive / UNC paths cleanly when running on non-Windows hosts
-    if re.match(r"^[A-Za-z]:[\\/]", p_str) or p_str.startswith("\\\\"):
-        if sys.platform != "win32":
-            return p_str
+    if _is_windows_abs_path(p_str):
+        if sys.platform != "win32" and not _force_nt:
+            return _to_forward_slashes(p_str)
+        if _force_nt and sys.platform != "win32":
+            return _to_forward_slashes(p_str)
 
     has_glob = any(ch in p_str for ch in "*?[]")
     if has_glob:
@@ -348,27 +410,214 @@ def _resolve_export_path(raw_path: str, *, relative_to: Path | None = None) -> s
 
     if relative_to is not None:
         try:
-            return os.path.relpath(str(resolved), str(relative_to))
+            return _to_forward_slashes(os.path.relpath(str(resolved), str(relative_to)))
         except ValueError:
-            return str(resolved)
-    return str(resolved)
+            return _to_forward_slashes(str(resolved))
+    return _to_forward_slashes(str(resolved))
 
 
-def _resolve_python_io_paths(py_code: str, *, relative_to: Path | None = None) -> str:
-    """Resolve string path literals inside input calls (`pt.read(...)` / `pt.scan(...)`); leave outputs as typed."""
-    if "read(" not in py_code and "scan(" not in py_code:
+def _resolve_output_export_path(
+    raw_path: str,
+    *,
+    _force_nt: bool = False,
+    _force_wsl: bool = False,
+) -> str:
+    """Keep relative output paths as typed; normalize explicit full paths (e.g. Git Bash / Windows)."""
+    from pytae.cli_parsing import normalize_git_bash_path
+
+    p_str = raw_path.strip()
+    if not p_str:
+        return raw_path
+    low = p_str.lower()
+    if low in _NON_FILE_OUTPUT_TARGETS:
+        return p_str
+    if "://" in p_str and not low.startswith("file://"):
+        return p_str
+    if _is_explicit_full_path(p_str):
+        norm = normalize_git_bash_path(p_str, _force_nt=_force_nt, _force_wsl=_force_wsl)
+        return _to_forward_slashes(norm)
+    # Relative output path: stay relative as typed (normalize Windows backslashes if present)
+    if "\\" in p_str and (sys.platform == "win32" or _force_nt):
+        return _to_forward_slashes(p_str)
+    return p_str
+
+
+_PY_INPUT_CALL_PREFIXES = ("read", "scan")
+_PY_INPUT_MOD_NAMES = frozenset({"pt", "pytae", "pd", "pandas", "pl", "polars"})
+_PY_OUTPUT_METHODS = frozenset(
+    {"to", "write", "write_parquet", "write_csv", "write_ipc", "to_csv", "to_parquet", "to_excel", "to_json", "save"}
+)
+_PY_INPUT_PATH_KWARGS = frozenset({"path", "source", "filepath_or_buffer", "io"})
+_PY_OUTPUT_PATH_KWARGS = frozenset({"target", "path", "file", "path_or_buf"})
+
+
+def _line_col_to_offset(source: str, lineno: int, col: int) -> int:
+    """Convert 1-based AST `(lineno, col_offset)` (UTF-8 byte offset) to character index in `source`."""
+    lines = source.splitlines(keepends=True)
+    offset = sum(len(lines[i]) for i in range(lineno - 1))
+    line_bytes = lines[lineno - 1].encode("utf-8")
+    col_chars = len(line_bytes[:col].decode("utf-8", errors="ignore"))
+    return offset + col_chars
+
+
+def _resolve_python_io_paths(
+    py_code: str,
+    *,
+    relative_to: Path | None = None,
+    _force_nt: bool = False,
+    _force_wsl: bool = False,
+) -> str:
+    """Resolve input path literals (`pt.read`/`scan`, `pd.read_*`, `pl.read_*`/`scan_*`) via AST;
+    keep relative outputs (`.to()`, `.save()`, ...) relative unless an explicit full path was given.
+    """
+    try:
+        tree = ast.parse(py_code)
+    except SyntaxError:
         return py_code
 
-    def _repl_in(match: re.Match[str]) -> str:
-        prefix, _quote, inner = match.group(1), match.group(2), match.group(3)
-        resolved = _resolve_export_path(inner, relative_to=relative_to)
-        return f"{prefix}{resolved!r}"
+    replacements: list[tuple[int, int, str]] = []  # (start_char, end_char, new_literal)
 
-    return re.sub(
-        r"""(\b(?:pt|pytae)\.(?:read|scan)\(\s*)(['"])([^'"]+)\2""",
-        _repl_in,
-        py_code,
-    )
+    def _schedule_node(node: ast.AST, *, is_output: bool) -> None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            orig_val = node.value
+            new_val = (
+                _resolve_output_export_path(orig_val, _force_nt=_force_nt, _force_wsl=_force_wsl)
+                if is_output
+                else _resolve_export_path(
+                    orig_val, relative_to=relative_to, _force_nt=_force_nt, _force_wsl=_force_wsl
+                )
+            )
+            if new_val != orig_val and node.lineno is not None and node.end_lineno is not None and node.end_col_offset is not None:
+                start = _line_col_to_offset(py_code, node.lineno, node.col_offset)
+                end = _line_col_to_offset(py_code, node.end_lineno, node.end_col_offset)
+                replacements.append((start, end, repr(new_val)))
+        elif not is_output and isinstance(node, (ast.List, ast.Tuple)):
+            for elt in node.elts:
+                _schedule_node(elt, is_output=False)
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        attr = node.func.attr
+        recv = node.func.value
+        is_input_call = (
+            isinstance(recv, ast.Name)
+            and recv.id in _PY_INPUT_MOD_NAMES
+            and (
+                attr in _PY_INPUT_CALL_PREFIXES
+                or attr.startswith("read_")
+                or attr.startswith("scan_")
+            )
+        )
+        if is_input_call:
+            if node.args:
+                _schedule_node(node.args[0], is_output=False)
+            for kw in node.keywords:
+                if kw.arg in _PY_INPUT_PATH_KWARGS:
+                    _schedule_node(kw.value, is_output=False)
+        elif attr in _PY_OUTPUT_METHODS:
+            if node.args:
+                _schedule_node(node.args[0], is_output=True)
+            for kw in node.keywords:
+                if kw.arg in _PY_OUTPUT_PATH_KWARGS:
+                    _schedule_node(kw.value, is_output=True)
+
+    if not replacements:
+        return py_code
+
+    # Apply replacements from back to front so offsets remain valid
+    out = py_code
+    for start, end, new_lit in sorted(replacements, key=lambda r: r[0], reverse=True):
+        out = out[:start] + new_lit + out[end:]
+    return out
+
+
+def _resolve_eval_cli_paths(
+    cmd: str,
+    *,
+    relative_to: Path | None = None,
+    _force_nt: bool = False,
+    _force_wsl: bool = False,
+) -> str:
+    """Resolve local input file paths inside `%pt` commands that fall back to `pt.eval_cli(...)`.
+
+    Leaves in-memory table identifiers untouched and keeps relative `-o` outputs relative as typed.
+    """
+    try:
+        raw_tokens = shlex.split(cmd, posix=False)
+    except ValueError:
+        return cmd
+    if not raw_tokens:
+        return cmd
+
+    def _quote_cli_tok(orig_raw: str, new_val: str) -> str:
+        if (
+            len(orig_raw) >= 2
+            and orig_raw[0] in ('"', "'")
+            and orig_raw[-1] == orig_raw[0]
+        ):
+            q = orig_raw[0]
+            if q not in new_val:
+                return f"{q}{new_val}{q}"
+        if any(ch in new_val for ch in " \t'\""):
+            return shlex.quote(new_val)
+        return new_val
+
+    def _looks_like_file_token(tok: str) -> bool:
+        if not tok or tok.startswith("-"):
+            return False
+        low = tok.lower()
+        if low in ("clip", "clipboard") or low.startswith("sample:"):
+            return False
+        if "://" in tok and not low.startswith("file://"):
+            return False
+        return not tok.isidentifier()
+
+    out_tokens = list(raw_tokens)
+    first_unq = _unquote_token(raw_tokens[0])
+    if _looks_like_file_token(first_unq):
+        resolved = _resolve_export_path(
+            first_unq, relative_to=relative_to, _force_nt=_force_nt, _force_wsl=_force_wsl
+        )
+        out_tokens[0] = _quote_cli_tok(raw_tokens[0], resolved)
+
+    i = 1
+    while i < len(raw_tokens):
+        tok = _unquote_token(raw_tokens[i])
+        low = tok.lower()
+        if low in ("-join", "--join", "-concat", "--concat", "-diff", "--diff"):
+            if i + 1 < len(raw_tokens):
+                arg_unq = _unquote_token(raw_tokens[i + 1])
+                parts = [p.strip() for p in arg_unq.split(",")]
+                changed = False
+                new_parts: list[str] = []
+                for p in parts:
+                    if _looks_like_file_token(p):
+                        new_parts.append(
+                            _resolve_export_path(
+                                p, relative_to=relative_to, _force_nt=_force_nt, _force_wsl=_force_wsl
+                            )
+                        )
+                        changed = True
+                    else:
+                        new_parts.append(p)
+                if changed:
+                    out_tokens[i + 1] = _quote_cli_tok(raw_tokens[i + 1], ",".join(new_parts))
+                i += 2
+                continue
+        elif low in ("-o", "-output", "--output"):
+            if i + 1 < len(raw_tokens):
+                arg_unq = _unquote_token(raw_tokens[i + 1])
+                resolved_out = _resolve_output_export_path(
+                    arg_unq, _force_nt=_force_nt, _force_wsl=_force_wsl
+                )
+                if resolved_out != arg_unq:
+                    out_tokens[i + 1] = _quote_cli_tok(raw_tokens[i + 1], resolved_out)
+                i += 2
+                continue
+        i += 1
+
+    return " ".join(out_tokens)
 
 
 def _transpile_pt_to_fluent(cmd: str, *, relative_to: Path | None = None) -> str | None:
@@ -427,7 +676,8 @@ def _transpile_pt_to_fluent(cmd: str, *, relative_to: Path | None = None) -> str
 
         if flag in _FLUENT_REQ_ARG_FLAGS:
             assert val is not None
-            steps.append(f".{_FLUENT_REQ_ARG_FLAGS[flag]}({val!r})")
+            out_val = _resolve_output_export_path(val) if flag == "-o" else val
+            steps.append(f".{_FLUENT_REQ_ARG_FLAGS[flag]}({out_val!r})")
         elif flag in _FLUENT_INT_FLAGS:
             assert val is not None
             try:
@@ -461,7 +711,11 @@ def _rewrite_pt_cmd_to_python(
     """Convert a `%pt` / `%%pt` invocation into standalone valid Python."""
     stripped = cmd.strip()
     fluent = _transpile_pt_to_fluent(stripped, relative_to=relative_to)
-    expr = fluent if fluent is not None else f"pt.eval_cli({stripped!r}, locals())"
+    if fluent is not None:
+        expr = fluent
+    else:
+        resolved_cmd = _resolve_eval_cli_paths(stripped, relative_to=relative_to)
+        expr = f"pt.eval_cli({resolved_cmd!r}, locals())"
     if target_var:
         return f"{target_var} = {expr}"
     return expr
@@ -487,11 +741,27 @@ def _rewrite_cell_for_python(code: str, *, relative_to: Path | None = None) -> s
         )
         return _rewrite_pt_cmd_to_python(body, target_var=target_var, relative_to=relative_to)
 
+    has_any_magic = any(
+        ln.strip().startswith("%")
+        or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=\s*%pt\s+", ln.strip())
+        for ln in lines
+    )
+    if not has_any_magic:
+        return _resolve_python_io_paths(code, relative_to=relative_to)
+
     out_lines: list[str] = []
+    py_buf: list[str] = []
+
+    def _flush_py_buf() -> None:
+        if py_buf:
+            out_lines.append(_resolve_python_io_paths("\n".join(py_buf), relative_to=relative_to))
+            py_buf.clear()
+
     for raw_ln in lines:
         ln = raw_ln.strip()
         m_assign = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*%pt\s+(.+)$", ln)
         if m_assign:
+            _flush_py_buf()
             indent = raw_ln[: len(raw_ln) - len(raw_ln.lstrip())]
             out_lines.append(
                 indent
@@ -502,14 +772,17 @@ def _rewrite_cell_for_python(code: str, *, relative_to: Path | None = None) -> s
             continue
         m_bare = re.match(r"^%pt\s+(.+)$", ln)
         if m_bare:
+            _flush_py_buf()
             indent = raw_ln[: len(raw_ln) - len(raw_ln.lstrip())]
             out_lines.append(indent + _rewrite_pt_cmd_to_python(m_bare.group(1), relative_to=relative_to))
             continue
         if ln.startswith("%"):
+            _flush_py_buf()
             # Comment out any other IPython magic so exported .py is always valid Python
             out_lines.append(f"# {raw_ln}")
             continue
-        out_lines.append(_resolve_python_io_paths(raw_ln, relative_to=relative_to))
+        py_buf.append(raw_ln)
+    _flush_py_buf()
     return "\n".join(out_lines)
 
 
