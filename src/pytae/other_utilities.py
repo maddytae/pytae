@@ -5,13 +5,18 @@ from __future__ import annotations
 import re
 from collections.abc import Hashable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
 import polars as pl
 
+from pytae._pandas_compat import lazy_pd
 from pytae._text import unquote_name as _unquote_name
 from pytae.polars_engine import _df_columns, _df_schema, _ensure_eager
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_pd
 
 
 def safe_reset_index(df: pd.DataFrame) -> pd.DataFrame:

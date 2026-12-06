@@ -338,6 +338,9 @@ pytae baseline.parquet -diff current.parquet -tol 1e-4
 pytae baseline.parquet -diff "current.parquet,on=id,tol=1e-4"
 pytae baseline.parquet -diff "current.parquet,on=id:cust_id,tol=0.01"
 
+# Export row-level mismatches as a DataFrame (or chain -filter / -head)
+pytae baseline.parquet -diff "current.parquet,on=id,rows" -o mismatches.parquet
+
 # Compare with custom delimiter or encoding
 pytae left.csv -diff right.csv -dlim "," -tol 0.001
 ```

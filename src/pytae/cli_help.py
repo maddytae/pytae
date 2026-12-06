@@ -558,12 +558,15 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             '"PATH,on=k1:k2" : Composite key alignment on multiple columns separated by colons.',
             '"PATH,tol=N" or -tol N : Numeric absolute tolerance threshold (e.g. tol=0.001 or tol=1e-4).',
             '"PATH,rtol=N" : Relative numeric tolerance threshold for floating-point comparisons.',
+            '"PATH,schema" : Fast schema, row-count, and null-count diff without cell comparisons.',
+            '"PATH,rows" (or as_df=true) : Return a DataFrame of differing rows (_diff_status, keys/_row_idx, _diff_cols, <col>_left/<col>_right) that can be piped or exported with -o.',
         ],
         examples=[
             "pytae current.parquet -diff previous.parquet",
             "pytae current.parquet -diff previous.parquet -tol 0.001",
             'pytae current.parquet -diff "previous.parquet,on=customer_id"',
             'pytae current.parquet -diff "previous.parquet,on=store_id:product_id,tol=1e-4"',
+            'pytae current.parquet -diff "previous.parquet,on=id,rows" -o mismatches.parquet',
         ],
         see_also=["-tol", "-meta", "-cols", "-dtype"],
     ),
@@ -593,15 +596,24 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         description=(
             "Launches an interactive full-screen alternate-screen buffer data grid browser.\n"
             "- Sticky row index and column header pins while scrolling.\n"
-            "- Navigation with arrow keys, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, Ctrl-U/Ctrl-D).\n"
-            "- Live multi-column sorting: press 's' to cycle sort direction (ASC, DESC, None) on active column.\n"
-            "- Dynamic terminal window resizing (SIGWINCH).\n"
-            "- Press '?' for in-grid keybindings help, and 'q' or 'Esc' to exit back to terminal."
+            "- Navigation with arrow keys, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
+            "- Live sorting: press 's' to cycle (ASC, DESC, None) or 'S' to sort DESC on the focused column.\n"
+            "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+D runs) against the original table, with full cursor editing and Up/Down command history.\n"
+            "- Column stats popup: press 'i' to inspect nulls, unique count, numeric quantiles, or top values.\n"
+            "- Range selection: use Shift+Arrows (or 'v' + arrows) to highlight a rectangular block.\n"
+            "- Clipboard copy (lowercase = data only, uppercase = with headers): 'c'/'C' (cell/col or selection), 'r'/'R' (row), 'a'/'A' (entire active/filtered table, up to 1,048,576 rows incl. header).\n"
+            "- Press 'x' to reset active pipeline/sort/selection, and 'q' or 'Esc' to exit back to terminal."
         ),
         options=[
-            "Arrow keys / h,j,k,l : Scroll viewport through rows and columns.",
-            "s : Toggle sort on highlighted column (ASC -> DESC -> None).",
-            "? : Toggle keyboard shortcuts and help modal.",
+            "Arrow keys / h,j,k,l : Move focused row and column.",
+            "Shift+Arrows / v : Select a rectangular cell range (Esc clears selection).",
+            ": : Open live Pytae CLI command prompt (always runs on raw table; Up/Down for history, Esc to cancel).",
+            "s / S : Toggle sort (ASC -> DESC -> None) or sort DESC on focused column.",
+            "i : Toggle inline column statistics panel for focused column.",
+            "c / C : Copy cell/block without headers (c) or column/block with headers (C).",
+            "r / R : Copy focused row as TSV without headers (r) or with headers (R).",
+            "a / A : Copy entire active/filtered table as TSV without headers (a) or with headers (A).",
+            "x : Reset active pipeline, sort order, and selection.",
             "q / Esc : Exit data grid browser.",
         ],
         examples=[

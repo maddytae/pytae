@@ -118,6 +118,7 @@ CHEATSHEET_TEXT = """\
   pytae baseline.parquet -diff current.parquet                    # Schema + cell diff
   pytae baseline.parquet -diff current.parquet -tol 1e-4          # Numerical tolerance
   pytae baseline.parquet -diff "current.parquet,on=id,tol=1e-4"   # Key-aligned row diff
+  pytae baseline.parquet -diff "current.parquet,on=id,rows" -o diff.parquet # Export diff rows
   pytae left.csv -diff right.csv -dlim "," -tol 0.001
 
 11. 🚰 UNIX SHELL PIPING

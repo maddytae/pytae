@@ -54,9 +54,11 @@ import pytae.cli
 
 assert "pytae.plotting" not in sys.modules
 assert "pytae.shape" not in sys.modules
+assert "pandas" not in sys.modules
 assert callable(__import__("pytae", fromlist=["filter"]).filter)
 assert callable(__import__("pytae", fromlist=["select"]).select)
-DF = sys.modules["pandas"].DataFrame
+import pandas
+DF = pandas.DataFrame
 assert hasattr(DF, "pt")
 assert not hasattr(DF.pt, "qry")
 if hasattr(DF, "select"):

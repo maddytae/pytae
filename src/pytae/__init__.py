@@ -37,7 +37,7 @@ from pytae.validation import (
     validate_pipeline,
 )
 
-__version__ = "3.15.4"
+__version__ = "3.15.5"
 
 DATA_PATH = Path(__file__).resolve().parent / "datasets"
 _DATASET_NAMES = tuple(sorted(p.stem for p in DATA_PATH.glob("*.parquet")))
@@ -456,15 +456,20 @@ def diff(
     *,
     on: str | Sequence[str] | None = None,
     schema: bool = False,
-) -> str:
-    """Compare schema and contents between two datasets with optional key alignment and numeric tolerance."""
+    as_df: bool = False,
+) -> Any:
+    """Compare schema and contents between two datasets with optional key alignment, tolerance, and row-level DataFrame output."""
     from pathlib import Path
 
-    from pytae.cli_run import _compute_diff, _parse_diff_spec
+    from pytae.cli_run import _compute_diff, _diff_spec_wants_rows, _parse_diff_spec
 
     is_schema = schema
-    if not is_schema and isinstance(right, str) and "," in right:
-        _, _, _, _, is_schema = _parse_diff_spec(right, default_tol=tol)
+    is_rows = as_df
+    if isinstance(right, str) and "," in right:
+        if not is_schema:
+            _, _, _, _, is_schema = _parse_diff_spec(right, default_tol=tol)
+        if not is_rows:
+            is_rows = _diff_spec_wants_rows(right)
 
     left_name = "<left>"
     if isinstance(left, (str, Path)):
@@ -472,22 +477,28 @@ def diff(
 
         left_path = Path(left)
         left_name = left_path.name
-        if is_schema:
+        if is_schema and not is_rows:
             reader = get_reader(left_path)
             left_source: Any = (
                 reader.to_polars_lazy() if hasattr(reader, "to_polars_lazy") else read(left_path)._df
             )
-            return _compute_diff(left_source, right, left_name, on=on, tol=tol, rtol=rtol, schema=True)
+            return _compute_diff(left_source, right, left_name, on=on, tol=tol, rtol=rtol, schema=True, as_df=False)
         left_df = read(left_path)
     elif isinstance(left, DataFrame):
         left_df = left
     else:
         left_df = DataFrame(left)
 
-    if is_schema:
-        return _compute_diff(left_df._df, right, left_name, on=on, tol=tol, rtol=rtol, schema=True)
-
-    return _compute_diff(left_df._to_pandas_internal(), right, left_name, on=on, tol=tol, rtol=rtol, schema=False)
+    return _compute_diff(
+        left_df._df,
+        right,
+        left_name,
+        on=on,
+        tol=tol,
+        rtol=rtol,
+        schema=is_schema,
+        as_df=is_rows,
+    )
 
 
 def concat(

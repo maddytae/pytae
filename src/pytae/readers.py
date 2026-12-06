@@ -14,13 +14,18 @@ import os
 import re
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pa_parquet
 
+from pytae._pandas_compat import is_pandas_df, lazy_pd
 from pytae.other_utilities import safe_reset_index
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_pd
 
 DEFAULT_CHUNK_SIZE = 200_000
 CHUNK_SIZE = DEFAULT_CHUNK_SIZE
@@ -1584,7 +1589,7 @@ def write_dataframe(
                         pddf = frame._to_pandas_internal()
                     elif hasattr(frame, "to_pandas"):
                         pddf = frame.to_pandas()
-                    elif isinstance(frame, pd.DataFrame):
+                    elif is_pandas_df(frame):
                         pddf = frame
                     else:
                         pddf = pd.DataFrame(frame)
@@ -1853,7 +1858,6 @@ def read(source: Any, *args: Any, **kwargs: Any) -> Any:
         df = pt.read("lake_dir/")
         df = pt.read("logs/*.parquet")
     """
-    import pandas as pd
     import polars as pl
 
     from pytae.dataframe import DataFrame
@@ -1861,7 +1865,7 @@ def read(source: Any, *args: Any, **kwargs: Any) -> Any:
     if isinstance(source, DataFrame):
         return source
 
-    if isinstance(source, (pl.DataFrame, pl.LazyFrame, pd.DataFrame)):
+    if isinstance(source, (pl.DataFrame, pl.LazyFrame)) or is_pandas_df(source):
         return DataFrame(source)
 
     # Check for explicit format override

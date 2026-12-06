@@ -1174,8 +1174,13 @@ def main(argv: list[str] | None = None) -> int:
 
     op_order = getattr(args, "op_order", [])
     last_idx = len(op_order) - 1
+    diff_produces_df = False
+    if "diff" in op_order:
+        from pytae.cli_run import _diff_spec_wants_rows
+
+        diff_produces_df = _diff_spec_wants_rows(str(args.diff or ""))
     for idx, op in enumerate(op_order):
-        if op in NON_DF_TERMINAL_OPS and idx != last_idx:
+        if op in NON_DF_TERMINAL_OPS and not (op == "diff" and diff_produces_df) and idx != last_idx:
             parser.error(
                 f"-{op} does not return a DataFrame/Series, so no flag may follow it "
                 f"(except '-o clip'; matches pandas: you can't chain another call off "
@@ -1199,11 +1204,19 @@ def main(argv: list[str] | None = None) -> int:
         args.out_dir.mkdir(parents=True, exist_ok=True)
 
     if is_file and any(op in NON_DF_TERMINAL_OPS for op in op_order):
-        bad_op = next(op for op in op_order if op in NON_DF_TERMINAL_OPS)
-        parser.error(
-            f"-{bad_op} does not produce a tabular DataFrame, so it cannot be exported to a file; "
-            f"use '-o clip' or view in terminal"
-        )
+        from pytae.cli_run import _diff_spec_wants_rows
+
+        non_df_ops = [
+            op
+            for op in op_order
+            if op in NON_DF_TERMINAL_OPS and not (op == "diff" and _diff_spec_wants_rows(str(args.diff or "")))
+        ]
+        if non_df_ops:
+            bad_op = non_df_ops[0]
+            parser.error(
+                f"-{bad_op} does not produce a tabular DataFrame, so it cannot be exported to a file; "
+                f"use '-o clip' or view in terminal"
+            )
 
     raw_paths = args.path if isinstance(args.path, list) else ([args.path] if args.path else [])
 

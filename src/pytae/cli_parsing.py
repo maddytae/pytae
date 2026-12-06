@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import difflib
 import glob
 import os
 import re
@@ -475,11 +474,13 @@ def _select_unknown_names(tokens: list[str], available: list[str]) -> list[str]:
 
 def unknown_columns_message(flag: str, requested: list[str], available: list[str]) -> str:
     """Build an 'unknown column(s)' error message, suggesting a close match for likely typos."""
+    from pytae._text import suggest_column
+
     unknown = [c for c in requested if c not in available]
     parts = []
     for c in unknown:
-        close = difflib.get_close_matches(c, available, n=1)
-        parts.append(f"'{c}'" + (f" (did you mean '{close[0]}'?)" if close else ""))
+        suggestion = suggest_column(c, available)
+        parts.append(f"'{c}'" + (f" (did you mean '{suggestion}'?)" if suggestion else ""))
     return f"{flag}: unknown column(s): {', '.join(parts)}"
 
 

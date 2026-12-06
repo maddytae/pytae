@@ -7,10 +7,9 @@ import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
-
+from pytae._pandas_compat import is_pandas_df, is_pandas_obj, is_pandas_series, lazy_pd
 from pytae.cli_parsing import (
     normalize_git_bash_path,
     parse_agg,
@@ -23,6 +22,11 @@ from pytae.cli_parsing import (
     parse_wide_arg,
     unknown_columns_message,
 )
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_pd
 from pytae.cli_pipeline import _Pipeline
 from pytae.polars_engine import _ensure_eager
 from pytae.readers import (
@@ -42,7 +46,7 @@ def _apply_round(df: Any, ndigits: int | None) -> Any:
     df = _ensure_eager(df)
     if ndigits is None:
         return df
-    if isinstance(df, pd.DataFrame):
+    if is_pandas_df(df):
         return df.round(ndigits)
     try:
         import polars.selectors as cs
@@ -78,7 +82,7 @@ def _format_table(
     if is_tty:
         if isinstance(df, pl.DataFrame):
             pldf = df
-        elif isinstance(df, pd.DataFrame):
+        elif is_pandas_df(df):
             if index is None:
                 index = not (isinstance(df.index, pd.RangeIndex) and df.index.name is None)
             try:
@@ -95,7 +99,7 @@ def _format_table(
             return str(pldf)
 
     # Non-TTY / Piped / Redirected: Bare output
-    if isinstance(df, pd.DataFrame):
+    if is_pandas_df(df):
         if index is None:
             index = not (isinstance(df.index, pd.RangeIndex) and df.index.name is None)
         return df.to_string(index=index)
@@ -230,13 +234,13 @@ def _copy_df_to_clipboard(df: Any, index: bool = False, header: bool = True) -> 
         pdf = df
     if hasattr(pdf, "to_clipboard"):
         try:
-            if isinstance(pdf, pd.Series):
+            if is_pandas_series(pdf):
                 pdf.to_clipboard(index=index, header=header)
             else:
                 pdf.to_clipboard(index=index)
         except Exception:
             pass
-    if isinstance(pdf, (pd.DataFrame, pd.Series)):
+    if is_pandas_obj(pdf):
         tsv = pdf.to_csv(sep="\t", index=index, header=header)
     else:
         import polars as pl
@@ -373,11 +377,29 @@ def _parse_diff_spec(
                     pass
             elif k_clean == "schema":
                 schema_only = v_clean.lower() not in ("false", "0", "no", "off")
+            elif k_clean in ("rows", "as_df"):
+                pass
         else:
             t_lower = tok.strip().strip("\"'").lower()
             if t_lower in ("schema", "schema_only", "schema-only"):
                 schema_only = True
     return target_str, on_cols, tol, rtol, schema_only
+
+
+def _diff_spec_wants_rows(raw_diff: str) -> bool:
+    """Return True if a `-diff` spec requests a row-level diff DataFrame (e.g. `,rows` or `,as_df=true`)."""
+    from pytae._text import tokenize as _tok
+
+    parts = [p.strip() for p in _tok(raw_diff, ",", keep_quotes=False, track_brackets=True) if p.strip()]
+    for tok in parts[1:]:
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            if k.strip().lower() in ("rows", "as_df"):
+                return v.strip().strip("\"'").lower() not in ("false", "0", "no", "off")
+        else:
+            if tok.strip().strip("\"'").lower() in ("rows", "as_df"):
+                return True
+    return False
 
 
 def _parse_diff_arg(
@@ -429,7 +451,7 @@ def _extract_polars_schema_and_nulls(
             null_counts = {c: int(n) for c, n in zip(cols, nc_row)}
         return name, row_count, cols, dtypes, null_counts
 
-    if isinstance(obj, pd.DataFrame):
+    if is_pandas_df(obj):
         try:
             pldf = pl.from_pandas(obj)
             return _extract_polars_schema_and_nulls(pldf, name)
@@ -459,6 +481,94 @@ def _extract_polars_schema_and_nulls(
     return _extract_polars_schema_and_nulls(df, right_path.name)
 
 
+def _to_polars_for_diff(
+    obj: Any,
+    default_name: str,
+    *,
+    sep: str | None = None,
+    encoding: str | None = None,
+) -> tuple[Any, str]:
+    """Load or unwrap *obj* into a Polars DataFrame and display name without touching Pandas when avoidable."""
+    import polars as pl
+
+    from pytae.dataframe import DataFrame as PytaeDataFrame
+
+    if isinstance(obj, PytaeDataFrame):
+        inner = obj._df.collect() if isinstance(obj._df, pl.LazyFrame) else obj._df
+        return inner, getattr(obj, "_name", default_name)
+    if isinstance(obj, pl.DataFrame):
+        return obj, getattr(obj, "_name", default_name)
+    if isinstance(obj, pl.LazyFrame):
+        return obj.collect(), getattr(obj, "_name", default_name)
+    if is_pandas_df(obj):
+        return pl.from_pandas(obj), getattr(obj, "_name", default_name)
+    if hasattr(obj, "to_polars") and callable(obj.to_polars):
+        return obj.to_polars(), getattr(obj, "_name", default_name)
+
+    target_path = Path(str(obj))
+    if not target_path.exists() and not any(ch in str(target_path) for ch in "*?["):
+        raise FileNotFoundError(f"Diff target not found: {target_path}")
+    reader = get_reader(target_path, sep=sep, encoding=encoding)
+    if hasattr(reader, "to_polars_lazy"):
+        try:
+            return reader.to_polars_lazy().collect(), target_path.name
+        except Exception:
+            pass
+    if hasattr(reader, "to_polars"):
+        try:
+            return reader.to_polars(), target_path.name
+        except Exception:
+            pass
+    return pl.from_pandas(reader.to_dataframe()), target_path.name
+
+
+def _polars_na_expr(col_name: str, dtype: Any) -> Any:
+    """Return a Polars expression matching null (and NaN for float columns)."""
+    import polars as pl
+
+    expr = pl.col(col_name).is_null()
+    if dtype.is_float():
+        expr = expr | pl.col(col_name).is_nan()
+    return expr
+
+
+def _polars_col_diff_exprs(
+    l_name: str,
+    r_name: str,
+    l_dtype: Any,
+    r_dtype: Any,
+    *,
+    tol: float,
+    rtol: float,
+) -> tuple[Any, Any | None]:
+    """Return (is_diff_bool_expr, abs_diff_float_expr_or_None) for two aligned Polars columns."""
+    import polars as pl
+
+    is_num1 = l_dtype.is_numeric()
+    is_num2 = r_dtype.is_numeric()
+    both_na = _polars_na_expr(l_name, l_dtype) & _polars_na_expr(r_name, r_dtype)
+
+    if is_num1 and is_num2:
+        v1 = pl.col(l_name).cast(pl.Float64)
+        v2 = pl.col(r_name).cast(pl.Float64)
+        abs_diff = (v1 - v2).abs()
+        if tol > 0 or rtol > 0:
+            within_tol = (abs_diff <= (tol + rtol * v2.abs())).fill_null(False)
+            match = both_na | within_tol
+        else:
+            eq = (v1 == v2).fill_null(False)
+            match = both_na | eq
+        return (~match), abs_diff
+
+    # Non-numeric (or mixed numeric/non-numeric): compare directly if same dtype, else stringified
+    if l_dtype == r_dtype:
+        eq = (pl.col(l_name) == pl.col(r_name)).fill_null(False)
+    else:
+        eq = (pl.col(l_name).cast(pl.String) == pl.col(r_name).cast(pl.String)).fill_null(False)
+    match = both_na | eq
+    return (~match), None
+
+
 def _compute_diff(
     left_df: Any,
     right_target: Any,
@@ -470,9 +580,17 @@ def _compute_diff(
     sep: str | None = None,
     encoding: str | None = None,
     schema: bool = False,
-) -> str:
-    """Compare the current pipeline result against another tabular file or DataFrame."""
+    as_df: bool = False,
+) -> Any:
+    """Compare the current pipeline result against another tabular file or DataFrame (Polars-native)."""
+    import polars as pl
+
+    from pytae._text import format_column_hint as _format_column_hint
+    from pytae.dataframe import DataFrame as PytaeDataFrame
+
     if isinstance(right_target, str) and "," in right_target and not Path(right_target).exists():
+        if _diff_spec_wants_rows(right_target):
+            as_df = True
         parsed_target, parsed_on, parsed_tol, parsed_rtol, parsed_schema = _parse_diff_spec(
             right_target, default_tol=tol
         )
@@ -485,7 +603,7 @@ def _compute_diff(
         if parsed_schema:
             schema = True
 
-    if schema:
+    if schema and not as_df:
         try:
             _, r1, cols1, dtypes1, nulls1 = _extract_polars_schema_and_nulls(
                 left_df, left_name, sep=sep, encoding=encoding
@@ -561,46 +679,32 @@ def _compute_diff(
         schema_lines.append("  Skipped (schema-only diff)")
         return "\n".join(schema_lines)
 
-    if not isinstance(left_df, pd.DataFrame):
-        if hasattr(left_df, "_to_pandas_internal"):
-            left_df = left_df._to_pandas_internal()
-        elif hasattr(left_df, "to_pandas"):
-            left_df = left_df.to_pandas()
-        elif hasattr(left_df, "collect"):
-            left_df = left_df.collect().to_pandas()
+    try:
+        left_pl, _ = _to_polars_for_diff(left_df, left_name, sep=sep, encoding=encoding)
+    except Exception as exc:
+        if as_df:
+            raise
+        return f"Cannot read left diff dataset '{left_name}': {exc}"
 
-    if isinstance(right_target, pd.DataFrame):
-        right_df = right_target
-        right_name = getattr(right_target, "_name", "<right>")
-    elif hasattr(right_target, "_to_pandas_internal"):
-        right_df = right_target._to_pandas_internal()
-        right_name = getattr(right_target, "_name", "<right>")
-    elif hasattr(right_target, "to") and callable(right_target.to):
-        right_df = right_target.to("pandas")
-        right_name = getattr(right_target, "_name", "<right>")
-    elif hasattr(right_target, "to_pandas"):
-        right_df = right_target.to_pandas()
-        right_name = getattr(right_target, "_name", "<right>")
-    elif hasattr(right_target, "collect"):
-        right_df = right_target.collect().to_pandas()
-        right_name = getattr(right_target, "_name", "<right>")
-    else:
-        right_path = Path(right_target)
-        if not right_path.exists() and not any(ch in str(right_path) for ch in "*?["):
-            return f"Diff target not found: {right_path}"
-        try:
-            reader = get_reader(right_path, sep=sep, encoding=encoding)
-            right_df = reader.to_dataframe()
-            right_name = right_path.name
-        except UnicodeError as exc:
-            return _encoding_error_message(right_path, encoding, exc)
-        except Exception as exc:
-            return f"Cannot read diff target '{right_path}': {exc}"
+    try:
+        right_pl, right_name = _to_polars_for_diff(right_target, "<right>", sep=sep, encoding=encoding)
+    except FileNotFoundError as exc:
+        if as_df:
+            raise
+        return str(exc)
+    except UnicodeError as exc:
+        if as_df:
+            raise
+        return _encoding_error_message(Path(str(right_target)), encoding, exc)
+    except Exception as exc:
+        if as_df:
+            raise
+        return f"Cannot read diff target '{right_target}': {exc}"
 
-    r1, c1 = left_df.shape
-    r2, c2 = right_df.shape
-    cols1 = list(left_df.columns)
-    cols2 = list(right_df.columns)
+    r1, c1 = left_pl.shape
+    r2, c2 = right_pl.shape
+    cols1 = list(left_pl.columns)
+    cols2 = list(right_pl.columns)
 
     key_cols: list[str] = []
     if on is not None:
@@ -611,10 +715,132 @@ def _compute_diff(
         missing_left = [k for k in key_cols if k not in cols1]
         missing_right = [k for k in key_cols if k not in cols2]
         if missing_left:
-            return f"Diff key column(s) {missing_left} not found in left dataset (available: {', '.join(cols1)})"
+            msg = (
+                f"Diff key column(s) {missing_left} not found in left dataset"
+                f"{_format_column_hint(missing_left, cols1)} (available: {', '.join(cols1)})"
+            )
+            if as_df:
+                raise KeyError(msg)
+            return msg
         if missing_right:
-            return f"Diff key column(s) {missing_right} not found in right dataset (available: {', '.join(cols2)})"
+            msg = (
+                f"Diff key column(s) {missing_right} not found in right dataset"
+                f"{_format_column_hint(missing_right, cols2)} (available: {', '.join(cols2)})"
+            )
+            if as_df:
+                raise KeyError(msg)
+            return msg
 
+    added_cols = [c for c in cols1 if c not in cols2]
+    removed_cols = [c for c in cols2 if c not in cols1]
+    common_cols = [c for c in cols1 if c in cols2]
+
+    # Row-level diff DataFrame mode (`as_df=True` / `-diff "...,rows"`)
+    if as_df:
+        compare_cols = [c for c in common_cols if c not in key_cols]
+        parts: list[pl.DataFrame] = []
+        if key_cols:
+            l_dedup = left_pl.unique(subset=key_cols, keep="first", maintain_order=True)
+            r_dedup = right_pl.unique(subset=key_cols, keep="first", maintain_order=True)
+
+            only_left_rows = l_dedup.join(r_dedup.select(key_cols), on=key_cols, how="anti")
+            only_right_rows = r_dedup.join(l_dedup.select(key_cols), on=key_cols, how="anti")
+            matched = l_dedup.join(r_dedup, on=key_cols, how="inner", suffix="__pytae_r__")
+
+            if only_left_rows.height > 0:
+                exprs_l: list[pl.Expr] = [
+                    pl.lit("added_in_left").alias("_diff_status"),
+                    *[pl.col(k) for k in key_cols],
+                    pl.lit("").alias("_diff_cols"),
+                ]
+                for c in compare_cols:
+                    exprs_l.append(pl.col(c).alias(f"{c}_left"))
+                    exprs_l.append(pl.lit(None, dtype=right_pl.schema[c]).alias(f"{c}_right"))
+                parts.append(only_left_rows.select(exprs_l))
+
+            if only_right_rows.height > 0:
+                exprs_r: list[pl.Expr] = [
+                    pl.lit("removed_in_left").alias("_diff_status"),
+                    *[pl.col(k) for k in key_cols],
+                    pl.lit("").alias("_diff_cols"),
+                ]
+                for c in compare_cols:
+                    exprs_r.append(pl.lit(None, dtype=left_pl.schema[c]).alias(f"{c}_left"))
+                    exprs_r.append(pl.col(c).alias(f"{c}_right"))
+                parts.append(only_right_rows.select(exprs_r))
+
+            if matched.height > 0 and compare_cols:
+                diff_flags: list[pl.Expr] = []
+                diff_names: list[pl.Expr] = []
+                for c in compare_cols:
+                    r_col = f"{c}__pytae_r__"
+                    is_diff, _ = _polars_col_diff_exprs(
+                        c, r_col, left_pl.schema[c], right_pl.schema[c], tol=tol, rtol=rtol
+                    )
+                    diff_flags.append(is_diff)
+                    diff_names.append(pl.when(is_diff).then(pl.lit(c)).otherwise(pl.lit(None)))
+                any_diff = pl.any_horizontal(diff_flags)
+                diff_cols_str = pl.concat_list(diff_names).list.drop_nulls().list.join(", ").alias("_diff_cols")
+                changed = matched.filter(any_diff)
+                if changed.height > 0:
+                    exprs_c: list[pl.Expr] = [
+                        pl.lit("changed").alias("_diff_status"),
+                        *[pl.col(k) for k in key_cols],
+                        diff_cols_str,
+                    ]
+                    for c in compare_cols:
+                        exprs_c.append(pl.col(c).alias(f"{c}_left"))
+                        exprs_c.append(pl.col(f"{c}__pytae_r__").alias(f"{c}_right"))
+                    parts.append(changed.select(exprs_c))
+
+            if parts:
+                return PytaeDataFrame(pl.concat(parts, how="diagonal_relaxed"))
+            # Empty schema-preserving diff DataFrame
+            empty_schema: dict[str, Any] = {"_diff_status": pl.String}
+            for k in key_cols:
+                empty_schema[k] = left_pl.schema[k]
+            empty_schema["_diff_cols"] = pl.String
+            for c in compare_cols:
+                empty_schema[f"{c}_left"] = left_pl.schema[c]
+                empty_schema[f"{c}_right"] = right_pl.schema[c]
+            return PytaeDataFrame(pl.DataFrame(schema=empty_schema))
+
+        # Positional row-level diff (no key_cols)
+        if r1 != r2:
+            raise ValueError(
+                f"diff(as_df=True): row counts differ ({r1:,} vs {r2:,}); pass on='<key>' to align rows by key."
+            )
+        if not compare_cols or r1 == 0:
+            return PytaeDataFrame(pl.DataFrame(schema={"_diff_status": pl.String, "_row_idx": pl.Int64, "_diff_cols": pl.String}))
+
+        left_aliased = left_pl.select(compare_cols).with_row_index("_row_idx")
+        right_aliased = right_pl.select([pl.col(c).alias(f"{c}__pytae_r__") for c in compare_cols])
+        combined = pl.concat([left_aliased, right_aliased], how="horizontal")
+
+        diff_flags = []
+        diff_names = []
+        for c in compare_cols:
+            r_col = f"{c}__pytae_r__"
+            is_diff, _ = _polars_col_diff_exprs(
+                c, r_col, left_pl.schema[c], right_pl.schema[c], tol=tol, rtol=rtol
+            )
+            diff_flags.append(is_diff)
+            diff_names.append(pl.when(is_diff).then(pl.lit(c)).otherwise(pl.lit(None)))
+
+        any_diff = pl.any_horizontal(diff_flags)
+        diff_cols_str = pl.concat_list(diff_names).list.drop_nulls().list.join(", ").alias("_diff_cols")
+        changed = combined.filter(any_diff)
+        select_exprs: list[pl.Expr] = [
+            pl.lit("changed").alias("_diff_status"),
+            pl.col("_row_idx").cast(pl.Int64),
+            diff_cols_str,
+        ]
+        for c in compare_cols:
+            select_exprs.append(pl.col(c).alias(f"{c}_left"))
+            select_exprs.append(pl.col(f"{c}__pytae_r__").alias(f"{c}_right"))
+        return PytaeDataFrame(changed.select(select_exprs))
+
+    # Text summary report mode (default)
     lines: list[str] = [
         "Comparing:",
         f"  Left (source):  {left_name} ({r1:,} rows, {c1} cols)",
@@ -624,10 +850,6 @@ def _compute_diff(
         f"  Rows: {r1:,} vs {r2:,} ({'+' if r1 >= r2 else ''}{r1 - r2:,})",
         f"  Cols: {c1} vs {c2} ({'+' if c1 >= c2 else ''}{c1 - c2})",
     ]
-
-    added_cols = [c for c in cols1 if c not in cols2]
-    removed_cols = [c for c in cols2 if c not in cols1]
-    common_cols = [c for c in cols1 if c in cols2]
 
     lines.append("")
     lines.append("Columns:")
@@ -639,8 +861,8 @@ def _compute_diff(
 
     dtype_diffs: list[str] = []
     for c in common_cols:
-        d1 = str(left_df[c].dtype)
-        d2 = str(right_df[c].dtype)
+        d1 = str(left_pl.schema[c])
+        d2 = str(right_pl.schema[c])
         if d1 != d2:
             dtype_diffs.append(f"  * {c}: {d2} (right) -> {d1} (left)")
 
@@ -651,93 +873,93 @@ def _compute_diff(
     else:
         lines.append("  None (all common columns have matching dtypes)")
 
+    # Vectorized single-pass null counts in Polars
     null_diffs: list[str] = []
-    for c in common_cols:
-        n1 = int(left_df[c].isna().sum())
-        n2 = int(right_df[c].isna().sum())
-        if n1 != n2:
-            null_diffs.append(f"  * {c}: {n1:,} vs {n2:,} nulls ({'+' if n1 >= n2 else ''}{n1 - n2:,})")
+    if common_cols:
+        l_null_row = left_pl.select([_polars_na_expr(c, left_pl.schema[c]).sum().alias(c) for c in common_cols]).row(0)
+        r_null_row = right_pl.select([_polars_na_expr(c, right_pl.schema[c]).sum().alias(c) for c in common_cols]).row(0)
+        for idx_c, c in enumerate(common_cols):
+            n1 = int(l_null_row[idx_c] or 0)
+            n2 = int(r_null_row[idx_c] or 0)
+            if n1 != n2:
+                null_diffs.append(f"  * {c}: {n1:,} vs {n2:,} nulls ({'+' if n1 >= n2 else ''}{n1 - n2:,})")
 
     if null_diffs:
         lines.append("")
         lines.append("Null Counts:")
         lines.extend(null_diffs)
 
-    compare_left = left_df
-    compare_right = right_df
     compare_cols = common_cols
     can_compare_values = (r1 == r2) and bool(common_cols)
     key_diff_found = False
+    aligned_frame: pl.DataFrame | None = None
 
     if key_cols:
         lines.append("")
         lines.append(f"Key Alignment (on {', '.join(key_cols)}):")
-        left_keys = set(left_df[key_cols].itertuples(index=False, name=None))
-        right_keys = set(right_df[key_cols].itertuples(index=False, name=None))
-        matched_keys = left_keys & right_keys
-        only_left = left_keys - right_keys
-        only_right = right_keys - left_keys
+        l_dedup = left_pl.unique(subset=key_cols, keep="first", maintain_order=True)
+        r_dedup = right_pl.unique(subset=key_cols, keep="first", maintain_order=True)
 
-        lines.append(f"  Matched keys:    {len(matched_keys):,}")
-        if only_left:
+        only_left_df = l_dedup.select(key_cols).join(r_dedup.select(key_cols), on=key_cols, how="anti")
+        only_right_df = r_dedup.select(key_cols).join(l_dedup.select(key_cols), on=key_cols, how="anti")
+        matched_df = l_dedup.join(r_dedup, on=key_cols, how="inner", suffix="__pytae_r__")
+
+        lines.append(f"  Matched keys:    {matched_df.height:,}")
+        if only_left_df.height > 0:
             key_diff_found = True
-            sample_left = [k[0] if len(k) == 1 else k for k in sorted(only_left, key=str)[:5]]
-            suffix = ", ..." if len(only_left) > 5 else ""
-            lines.append(f"  + Added in left ({len(only_left):,}):   {sample_left}{suffix}")
-        if only_right:
+            sample_rows = only_left_df.sort(key_cols).head(5).rows()
+            sample_left = [k[0] if len(k) == 1 else k for k in sample_rows]
+            suffix = ", ..." if only_left_df.height > 5 else ""
+            lines.append(f"  + Added in left ({only_left_df.height:,}):   {sample_left}{suffix}")
+        if only_right_df.height > 0:
             key_diff_found = True
-            sample_right = [k[0] if len(k) == 1 else k for k in sorted(only_right, key=str)[:5]]
-            suffix = ", ..." if len(only_right) > 5 else ""
-            lines.append(f"  - Removed in left ({len(only_right):,}): {sample_right}{suffix}")
+            sample_rows = only_right_df.sort(key_cols).head(5).rows()
+            sample_right = [k[0] if len(k) == 1 else k for k in sample_rows]
+            suffix = ", ..." if only_right_df.height > 5 else ""
+            lines.append(f"  - Removed in left ({only_right_df.height:,}): {sample_right}{suffix}")
 
         compare_cols = [c for c in common_cols if c not in key_cols]
-        if matched_keys and compare_cols:
-            l_dedup = left_df.drop_duplicates(subset=key_cols, keep="first").set_index(key_cols)
-            r_dedup = right_df.drop_duplicates(subset=key_cols, keep="first").set_index(key_cols)
-            common_idx = l_dedup.index.intersection(r_dedup.index)
-            compare_left = l_dedup.loc[common_idx].reset_index(drop=True)
-            compare_right = r_dedup.loc[common_idx].reset_index(drop=True)
+        if matched_df.height > 0 and compare_cols:
+            aligned_frame = matched_df
             can_compare_values = True
         else:
             can_compare_values = False
+    elif can_compare_values:
+        aligned_frame = pl.concat(
+            [
+                left_pl.select(compare_cols),
+                right_pl.select([pl.col(c).alias(f"{c}__pytae_r__") for c in compare_cols]),
+            ],
+            how="horizontal",
+        )
 
-    if can_compare_values and compare_cols:
+    if can_compare_values and compare_cols and aligned_frame is not None:
         try:
             mismatches = 0
             col_mismatches: dict[str, tuple[int, float | None]] = {}
+            agg_exprs: list[pl.Expr] = []
+            max_cols: list[str] = []
             for c in compare_cols:
-                s1 = compare_left[c]
-                s2 = compare_right[c]
-                is_num1 = pd.api.types.is_numeric_dtype(s1)
-                is_num2 = pd.api.types.is_numeric_dtype(s2)
-                if (tol > 0 or rtol > 0) and is_num1 and is_num2:
-                    both_na = s1.isna() & s2.isna()
-                    v1 = pd.to_numeric(s1, errors="coerce")
-                    v2 = pd.to_numeric(s2, errors="coerce")
-                    abs_diff = (v1 - v2).abs()
-                    within_tol = abs_diff <= (tol + rtol * v2.abs())
-                    match = both_na | within_tol.fillna(False)
-                    diff = ~match
-                    cnt = int(diff.sum())
-                    if cnt > 0:
-                        max_d = float(abs_diff[diff].max()) if not abs_diff[diff].empty else None
-                        col_mismatches[c] = (cnt, max_d)
-                        mismatches += cnt
-                else:
-                    diff = ~((s1 == s2) | (s1.isna() & s2.isna()))
-                    cnt = int(diff.sum())
-                    if cnt > 0:
-                        max_d = None
-                        if is_num1 and is_num2:
-                            try:
-                                v1 = pd.to_numeric(s1, errors="coerce")
-                                v2 = pd.to_numeric(s2, errors="coerce")
-                                abs_diff = (v1 - v2).abs()
-                                max_d = float(abs_diff[diff].max()) if not abs_diff[diff].empty else None
-                            except Exception:
-                                pass
-                        col_mismatches[c] = (cnt, max_d)
-                        mismatches += cnt
+                r_col = f"{c}__pytae_r__"
+                is_diff, abs_diff = _polars_col_diff_exprs(
+                    c, r_col, left_pl.schema[c], right_pl.schema[c], tol=tol, rtol=rtol
+                )
+                agg_exprs.append(is_diff.sum().alias(f"__cnt__{c}"))
+                if abs_diff is not None:
+                    max_cols.append(c)
+                    agg_exprs.append(pl.when(is_diff).then(abs_diff).otherwise(None).max().alias(f"__max__{c}"))
+
+            stats = aligned_frame.select(agg_exprs)
+            for c in compare_cols:
+                cnt = int(stats[f"__cnt__{c}"][0] or 0)
+                if cnt > 0:
+                    max_d: float | None = None
+                    if c in max_cols:
+                        raw_max = stats[f"__max__{c}"][0]
+                        if raw_max is not None and not (isinstance(raw_max, float) and raw_max != raw_max):
+                            max_d = float(raw_max)
+                    col_mismatches[c] = (cnt, max_d)
+                    mismatches += cnt
 
             lines.append("")
             lines.append("Values:")
@@ -818,7 +1040,7 @@ def cmd_convert(
     output_fn: Callable[[str], None] | None = None,
 ) -> None:
     if rename:
-        if isinstance(df, pd.DataFrame):
+        if is_pandas_df(df):
             df = df.rename(columns=rename)
         elif hasattr(df, "rename"):
             df = df.rename(rename)
@@ -1474,6 +1696,7 @@ def _process_path(
             diff_tol = getattr(args, "tol", None) or 0.0
             raw_diff_str = str(args.diff)
             _, _, _, _, is_schema_diff = _parse_diff_spec(raw_diff_str, default_tol=diff_tol)
+            is_rows_diff = _diff_spec_wants_rows(raw_diff_str)
             left_source: Any
             if is_schema_diff:
                 if (
@@ -1489,8 +1712,8 @@ def _process_path(
                 else:
                     left_source = pipeline.current_frame()
             else:
-                left_source = pipeline.dataframe()
-            diff_str = _compute_diff(
+                left_source = pipeline.current_frame()
+            diff_res = _compute_diff(
                 left_source,
                 raw_diff_str,
                 Path(path).name if path is not None else "<pipeline>",
@@ -1498,11 +1721,24 @@ def _process_path(
                 sep=args.dlim,
                 encoding=args.encoding,
                 schema=is_schema_diff,
+                as_df=is_rows_diff,
             )
-            if should_print(idx):
-                _output_text(diff_str, args)
-            if is_clip:
-                clip_action = lambda s=diff_str: _copy_to_clipboard(s)
+            if is_rows_diff:
+                pipeline._pldf = diff_res._df if hasattr(diff_res, "_df") else diff_res
+                pipeline._df = None
+                if should_print(idx):
+                    _output_text(
+                        _format_table(_apply_round(diff_res, args.round_ndigits), pretty=args.pretty), args
+                    )
+                if is_clip:
+                    clip_action = lambda d=diff_res: _copy_df_to_clipboard(
+                        _apply_round(d, args.round_ndigits), index=False
+                    )
+            else:
+                if should_print(idx):
+                    _output_text(diff_res, args)
+                if is_clip:
+                    clip_action = lambda s=diff_res: _copy_to_clipboard(s)
         elif op == "freq":
             freq_col = _next_op_val("freq", getattr(args, "freq", None))
             source_df = pipeline.current_frame()

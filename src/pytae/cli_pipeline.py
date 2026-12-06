@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import argparse
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
-
+from pytae._pandas_compat import is_pandas_df, lazy_pd
 from pytae._text import unquote_name as _unquote_name
 from pytae.cli_parsing import _select_unknown_names, unknown_columns_message
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_pd
 
 
 def _mask_quoted(spec: str) -> str:
@@ -596,7 +600,7 @@ class _Pipeline:
                 self.dataframe()
             tables: dict[str, pl.DataFrame] = {}
             for alias, frame in self._frames.items():
-                tables[alias] = pl.from_pandas(frame) if isinstance(frame, pd.DataFrame) else frame
+                tables[alias] = pl.from_pandas(frame) if is_pandas_df(frame) else frame
             tables["data"] = self.polars_frame()
             ctx = pl.SQLContext(frames=tables)
             res_pl = ctx.execute(polars_query).collect()

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytae"
-version = "3.15.4"
+version = "3.15.5"
 description = "Fast, ergonomic pandas tools and zero-code CLI for tabular data manipulation and plotting"
 authors = [{ name = "Madhukar Kumar Jha", email = "madhukar.k.jha@gmail.com" }]
 readme = "readme.md"
@@ -81,6 +81,5 @@ exclude = ["src/pytae/plotting.py"]
 module = [
     "pytae.dataframe",
     "pytae.plotting",
-    "pytae.polars_engine",
 ]
 ignore_errors = true

@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [3.15.5] - 2026-12-06
+
+### Added
+- **Interactive TUI Data Browser (`-browse` in `src/pytae/tui_browser.py`)**:
+  - Added live multi-line Pytae CLI command prompt (`:`, IPython-style double-Enter / `Ctrl+D` execution running any Pytae pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-sql`, `-o` against the original raw table with full cursor editing and `↑`/`↓` command history).
+  - Added rectangular range selection (`Shift+Arrows` or `v` + arrows), symmetric clipboard copy (lowercase = data only, uppercase = with headers: `c`/`C` cell/col/selection, `r`/`R` row, `a`/`A` entire active/filtered table up to Excel's 1,048,576-row limit counting the header row), direct descending sort (`S`), inline column statistics popup (`i`), `x` view reset, and row/cell cursor highlighting.
+- **Polars-Native `-diff` / `pt.diff()` & Exportable Row-Level Diff (`as_df=True` / `,rows`)**:
+  - Rewrote `_compute_diff()` (`src/pytae/cli_run.py`) to run 100% natively in Polars (single-pass vectorized null counts, anti-join/inner-join key alignment, and vectorized tolerance comparisons), eliminating the Pandas conversion and memory spike on large datasets.
+  - Added row-level diff DataFrame output via `df.diff(other, ..., as_df=True)`, `pt.diff(..., as_df=True)`, and CLI `-diff "other.parquet,on=id,rows"` returning `_diff_status` (`added_in_left`, `removed_in_left`, `changed`), keys/`_row_idx`, `_diff_cols`, and side-by-side `<col>_left`/`<col>_right` columns — supporting `-o mismatches.parquet` export and downstream verb chaining (`-filter`, `-head`, `-arrange`).
+- **"Did You Mean?" Column Error Diagnostics (`src/pytae/_text.py`, `dataframe.py`, `engine/`, `plotting.py`, `cli_parsing.py`)**:
+  - Added unified case-insensitive + fuzzy column suggestion helper (`suggest_column` / `format_column_hint`) across `distinct`, `dups`, `outliers`, `dropna`, `fillna`, `rename`, `count`, `by`, `wide`, `complete`, `diff(on=...)`, `Plotter`, and CLI `unknown_columns_message`.
+- **Cross-Platform Path Resolution & Smart Export Pruning (`workbench/export.py`, `cli_parsing.py`)**:
+  - Added cross-platform runtime & export path resolution (Windows, Git Bash, WSL, Cygwin, macOS, Linux) and fixed-point smart export pruning with redundant re-read deduplication.
+
+### Changed & Improved
+- **Lazy `pandas` Import for Faster CLI Cold Start (`src/pytae/_pandas_compat.py`, `accessor.py`, `dataframe.py`, `readers.py`, `other_utilities.py`, `cli_pipeline.py`, `cli_run.py`)**:
+  - Removed eager top-level `import pandas` across core modules, cutting `import pytae` cold-start time by ~45% and keeping `pandas` unloaded for pure Polars Python and CLI pipelines.
+  - Added a self-removing `sys.meta_path` post-import hook in `src/pytae/accessor.py` so `df.pt` and Pandas testing interop (`assert_frame_equal`, `pd.melt`) still register automatically whether `pandas` is imported before or after `pytae`.
+- **Modular Polars Engine Package (`src/pytae/engine/`) & Expanded `mypy` Coverage (`pyproject.toml`)**:
+  - Split monolithic `src/pytae/polars_engine.py` (3,231 lines) into focused submodules (`engine/core.py`, `engine/filtering.py`, `engine/expr.py`, `engine/reshape.py`, `engine/relational.py`, `engine/__init__.py`) while keeping `src/pytae/polars_engine.py` as a 100% backward-compatible re-export facade.
+  - Resolved all type errors in the engine package and enabled strict `mypy` checking across `src/pytae/engine/` and `src/pytae/polars_engine.py`.
+
 ## [3.15.4] - 2026-12-01
 
 ### Added
