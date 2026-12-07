@@ -403,7 +403,7 @@ def _format_help_overlay() -> list[str]:
         " Select: v + Arrows (or Shift+Arrows) range select   Esc clear selection",
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc cancel)",
-        "         Tab complete flags/cols/tabs   Shift+Tab peek other tabs   Ctrl+y copy",
+        "         Tab complete flags/cols/tabs   Ctrl+n/p peek other tabs   Ctrl+y copy",
         "         Up/Down history   !ls / !pwd / !cd <dir>  (shell commands)",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         " Exit:   Q (Shift+q) or Ctrl+C",
@@ -622,7 +622,7 @@ def explore_dataframe(
                                 return "shift_right"
                             if seq in ("[1;2D", "[d"):
                                 return "shift_left"
-                            if seq == "[Z":
+                            if seq in ("[Z", "[9;2u"):
                                 return "shift_tab"
                             if seq in ("[5~", "[I"):
                                 return "page_up"
@@ -1268,8 +1268,8 @@ def explore_dataframe(
                 elif key == "delete":
                     if cmd_cursor < len(cmd_buf):
                         cmd_buf = cmd_buf[:cmd_cursor] + cmd_buf[cmd_cursor + 1 :]
-                elif key == "shift_tab" and multi_table:
-                    # Peek at other loaded tabs in the top 75% grid without changing the locked cmd_target_tab
+                elif key in ("shift_tab", "\x0e", "\x10") and multi_table:
+                    # Peek at other loaded tabs (Ctrl+n next, Ctrl+p prev, Shift+Tab next) without changing cmd_target_tab
                     if title in tab_frames:
                         tab_views[title] = {
                             "display_df": display_df,
@@ -1280,7 +1280,8 @@ def explore_dataframe(
                             "selected_col_idx": selected_col_idx,
                             "col_offset": col_offset,
                         }
-                    active_tab_idx = (active_tab_idx + 1) % len(tab_names)
+                    delta = -1 if key == "\x10" else 1
+                    active_tab_idx = (active_tab_idx + delta) % len(tab_names)
                     title = tab_names[active_tab_idx]
                     raw_df = tab_frames[title]
                     saved = tab_views.get(title)
