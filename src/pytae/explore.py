@@ -5,17 +5,69 @@ from __future__ import annotations
 import contextlib
 import gc
 import io
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import polars as pl
 
 _EXCEL_MAX_ROWS = 1_048_576
+_DEFAULT_HISTORY_LIMIT = 10_000
+
+
+def _history_disabled() -> bool:
+    return os.environ.get("PYTAE_NO_HISTORY", "").strip().lower() in ("1", "true", "yes")
+
+
+def _history_limit() -> int:
+    raw = os.environ.get("PYTAE_HISTORY_SIZE", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return _DEFAULT_HISTORY_LIMIT
+
+
+def _default_history_path() -> Path:
+    base = Path(os.environ.get("PYTAE_HOME", Path.home() / ".pytae"))
+    return base / "history.json"
+
+
+def _load_cmd_history(path: Path | None) -> list[str]:
+    """Load persisted `:` command history (capped at last `_history_limit()` entries)."""
+    limit = _history_limit()
+    if path is None or _history_disabled() or limit <= 0 or not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            return []
+        entries = [item for item in data if isinstance(item, str) and item.strip()]
+        return entries[-limit:]
+    except Exception:
+        return []
+
+
+def _save_cmd_history(history: list[str], path: Path | None) -> None:
+    """Persist `:` command history atomically, capped at the last `_history_limit()` entries."""
+    limit = _history_limit()
+    if path is None or _history_disabled() or limit <= 0:
+        return
+    try:
+        trimmed = [item for item in history if isinstance(item, str) and item.strip()][-limit:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        pass
 
 
 def _format_mem_size(n_bytes: int) -> str:
@@ -420,6 +472,7 @@ def explore_dataframe(
     max_copy_rows: int = _EXCEL_MAX_ROWS,
     tables: dict[str, Any] | None = None,
     allow_empty: bool = False,
+    history_path: Path | None = None,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -528,7 +581,9 @@ def explore_dataframe(
     cmd_target_tab: str = last_source_tab if tab_names else ""
     cmd_buf: str = ""
     cmd_cursor: int = 0
-    cmd_history: list[str] = []
+    resolved_hist_path = history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
+    cmd_history: list[str] = _load_cmd_history(resolved_hist_path)
+    initial_hist_len = len(cmd_history)
     cmd_hist_idx: int | None = None
     cmd_draft: str = ""
     find_mode: bool = False
@@ -1751,6 +1806,8 @@ def explore_dataframe(
                     notice_msg = f"Closed '{closed_name}' (freed {_format_mem_size(freed_bytes)})"
 
     finally:
+        if resolved_hist_path is not None and (len(cmd_history) != initial_hist_len or cmd_history):
+            _save_cmd_history(cmd_history, resolved_hist_path)
         # Disable SGR mouse reporting, restore main screen buffer, and show cursor
         sys.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()

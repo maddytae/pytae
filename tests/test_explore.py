@@ -648,6 +648,31 @@ def test_explore_shift_tab_peek_preserves_locked_target(capsys):
     assert copied == ["order_id\tamt\n2\t50"]
 
 
+def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
+    """Verify `:` history persists across sessions and respects the cap (default 10,000)."""
+    from pytae.explore import _DEFAULT_HISTORY_LIMIT, _load_cmd_history, _save_cmd_history
+
+    assert _DEFAULT_HISTORY_LIMIT == 10_000
+    hist_file = tmp_path / "history.json"
+    df = pl.DataFrame({"x": [1, 2, 3]})
+
+    # Session 1: run a filter command, exit
+    keys1 = iter([":", *'-filter "x >= 2"', "enter", "enter", "esc", "Q"])
+    explore_dataframe(df, title="h1", input_fn=lambda: next(keys1), history_path=hist_file)
+    assert _load_cmd_history(hist_file) == ['-filter "x >= 2"']
+
+    # Session 2: press ':' -> Up arrow recalls Session 1's command -> run via Ctrl+d
+    keys2 = iter([":", "up", "\x04", "esc", "Q"])
+    explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
+    out = capsys.readouterr().out
+    assert "▸2:out (2 rows x 1" in out
+
+    # Cap enforcement via PYTAE_HISTORY_SIZE
+    monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
+    _save_cmd_history(["cmd1", "cmd2", "cmd3", "cmd4", "cmd5"], hist_file)
+    assert _load_cmd_history(hist_file) == ["cmd3", "cmd4", "cmd5"]
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []
