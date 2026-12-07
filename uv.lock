@@ -1687,7 +1687,6 @@ name = "pytae"
 version = "3.15.5"
 source = { editable = "." }
 dependencies = [
-    { name = "ipython" },
     { name = "openpyxl" },
     { name = "pandas" },
     { name = "polars" },
@@ -1721,7 +1720,6 @@ plot = [
 requires-dist = [
     { name = "duckdb", marker = "extra == 'dev'" },
     { name = "ipykernel", marker = "extra == 'notebooks'" },
-    { name = "ipython", specifier = ">=8.0.0" },
     { name = "matplotlib", marker = "extra == 'dev'" },
     { name = "matplotlib", marker = "extra == 'plot'" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13" },

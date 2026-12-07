@@ -19,6 +19,7 @@ from typing import Any
 
 from pytae.accessor import PandasPtAccessor, PolarsPtAccessor
 from pytae.dataframe import DataFrame, GroupedDataFrame
+from pytae.options import get_option, reset_options, set_option
 from pytae.other_utilities import format_glimpse
 from pytae.readers import (
     read,
@@ -559,33 +560,10 @@ def __getattr__(name: str) -> Any:
 
 
 def eval_cli(cmd: str, ns: dict[str, Any] | None = None) -> Any:
-    """Evaluate a Pytae CLI pipeline string in-process (used by exported `.py` scripts)."""
-    from pytae.workbench import Workbench
+    """Evaluate a Pytae CLI pipeline string in-process."""
+    from pytae._cli_eval import eval_cli as _eval_cli
 
-    wb = Workbench(load_config=False)
-    try:
-        return wb.run_pt(cmd, ns if ns is not None else {})
-    finally:
-        wb.cleanup()
-
-
-def _auto_register_ipython() -> None:
-    """Auto-register Pytae magics & formatters when imported inside an active IPython/Jupyter shell."""
-    if "IPython" not in sys.modules or os.environ.get("PYTAE_NO_IPYTHON_EXT"):
-        return
-    try:
-        from IPython import get_ipython
-
-        ip = get_ipython()
-        if ip is not None and not hasattr(ip, "_pytae_workbench"):
-            from pytae.ipython_ext import register_ipython_workbench
-
-            register_ipython_workbench(ip)
-    except Exception:
-        pass
-
-
-_auto_register_ipython()
+    return _eval_cli(cmd, ns if ns is not None else {})
 
 
 def clear() -> None:
@@ -658,4 +636,7 @@ __all__ = [
     "PolarsPtAccessor",
     "PandasPtAccessor",
     "eval_cli",
+    "set_option",
+    "get_option",
+    "reset_options",
 ]

@@ -406,65 +406,33 @@ pytae customers.csv -mask "email=hash, ssn=encrypt, name=tokenize" -key "SecretK
 
 ---
 
-## 13. 💬 IPython & Jupyter Workbench (`import pytae as pt`)
+## 13. 🖥️ Interactive Terminal Data Browser (`-browse`) & Display Options
 
-Just `import pytae as pt` inside IPython or Jupyter — all workbench magics, display formatters, and Tab completions activate automatically:
+Explore any dataset interactively in your terminal with full-screen navigation, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
+
+```bash
+pytae data.parquet -browse
+pytae sample:penguins -browse
+```
+
+**Inside `-browse`:**
+- **`Arrows` / `h,j,k,l`**: Move focused row & column cursor
+- **`Shift+Arrows` / `v`**: Select rectangular cell range (`Esc` clears)
+- **`:`**: Live multi-line `pytae>` command prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-sql`, `-o` against the original table; double-`Enter` or `Ctrl+D` to execute; `↑`/`↓` for history)
+- **`s` / `S`**: Sort ascending/descending on focused column
+- **`i`**: Toggle column statistics popup
+- **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/block, row, or entire active table as TSV (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
+- **`x`**: Reset active pipeline, sort, and selection; **`q`**: Exit
+
+In Python / IPython / Jupyter, configure DataFrame display formatting with `pt.set_option(...)`:
 
 ```python
 import pytae as pt
 
-# 1. Load & transform immutably in-process (`%pt` / `%%pt`)
-df = pt.sample("penguins")                             # or: df = %pt sales.parquet
-heavy = %pt df -filter "body_mass_g > 4000" -arrange "body_mass_g desc"
-joined = %pt df1 -join "right=df2, on=id, how=left"    # In-memory join/concat
-top = %pt -sql "SELECT island, COUNT(*) AS n FROM df GROUP BY island"
-%pt -doc "diff on key"                                 # Instant in-process doc search
-%pt -cheatsheet                                        # Instant in-process cheat sheet
-%pt df -browse                                         # Interactive terminal TUI grid
-
-%%pt summary
-df
--dropna "body_mass_g"
--by "species, island"
--agg "avg_mass = mean(body_mass_g), n = count()"
-
-%%pt top_islands -sql
-SELECT island, COUNT(*) AS n FROM df GROUP BY island ORDER BY n DESC
-
-# 2. Checkpoints, Strict Restore & Memory Reclaim
-%checkpoint raw                  # Ephemeral Arrow IPC snapshot (0 MB RAM)
-%checkpoint list                 # List saved checkpoints & disk size
-%checkpoint diff df raw          # Compare current `df` vs checkpoint `raw`
-%checkpoint rm raw               # Delete a checkpoint (or `*` for all)
-%restore [raw]                   # Strict DataFrame rollback + Out/_ scrub + OS RSS trim
-%status [df | checkpoint] [-v]   # Tables, shapes, RAM, checkpoints, OS RSS, settings
-%free heavy                      # Delete `heavy`, scrub IPython Out/_ cache & trim RAM
-%free -df                        # Delete all DataFrames (keeps vars, imports, functions)
-%free -vars                      # Delete all user variables (keeps DataFrames, imports, functions)
-%free *                          # Delete all DataFrames AND user variables (keeps imports & functions)
-%free                            # Scrub stale Out/_ DataFrame refs & trim RAM
-
-# 3. Persistent Display Settings, Clean Export & Native %run
-%set max_rows=20 float_precision=2 comma=true
-%set save                        # Persist to ~/.pytae/config.json
-%export analysis.py              # Standalone runnable .py (prunes errors, rollbacks, previews)
-%export analysis.ipynb           # Jupyter notebook (nbformat v4)
-%exit -s analysis.py             # Export and exit IPython cleanly
-%run -i analysis.py              # Built-in IPython: load vars/DFs silently without %history
+pt.set_option(max_rows=20, float_precision=2, comma=True)
+pt.set_option(comma=True, save=True)   # Persists to ~/.pytae/config.json
+pt.reset_options()                     # Reset to defaults
 ```
-
-```bash
-# 4. Terminal CLI History & Session/Script Replay (`-history`, `-load`)
-pytae -history [-n 50]                  # List recent IPython sessions
-pytae -history 42 [-clean]              # View session #42 (raw or cleaned Python)
-pytae -history -search "penguins"       # Search across all sessions
-pytae -history 42 -o analysis.py        # Export session #42 to .py or .ipynb
-pytae -history 42 -load                 # Replay cleaned session #42 into IPython (%history populated)
-pytae analysis.ipynb -load              # Replay .py or .ipynb into IPython (%history populated)
-pytae -history -db <path> | -set-db <path|reset>  # One-off or persistent history.sqlite path
-```
-
-👉 Full guide: [**docs/ipython.md**](ipython.md)
 
 ---
 

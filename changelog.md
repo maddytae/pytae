@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Lightweight Display Configuration (`pt.set_option`, `pt.get_option`, `pt.reset_options` in `src/pytae/options.py`)**:
+  - Replaces `%set` with a zero-dependency Python API (`pt.set_option(max_rows=20, max_cols=12, float_precision=2, comma=True, save=False)`) that formats `pt.DataFrame` output in terminals, IPython, and Jupyter, with optional persistence to `~/.pytae/config.json`.
+- **Standalone In-Process CLI Runner (`src/pytae/_cli_eval.py`)**:
+  - Extracted a lightweight, zero-IPython `eval_cli()` runner powering `-browse` (`:` live multi-line Pytae CLI prompt) and `pt.eval_cli()`.
+
+### Removed (Breaking)
+- **Retired IPython Workbench Extension & `ipython` Core Dependency**:
+  - Removed `src/pytae/ipython_ext.py`, `src/pytae/workbench/` (`%pt`/`%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`), CLI `-history` and `-load`, `docs/ipython.md`, and the `ipython>=8.0.0` core dependency (~4,100 lines and ~15 transitive packages removed).
+  - `import pytae as pt` continues to work natively in Python, IPython, and Jupyter without custom magics, while `-browse` (`:`) provides full interactive CLI exploration in the terminal.
+
 ## [3.15.5] - 2026-12-06
 
 ### Added

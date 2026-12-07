@@ -7,13 +7,12 @@
 
 Fast, ergonomic tabular data manipulation, feature engineering, and visualization powered natively by **Polars** for multithreaded SIMD vector computation and backed by **Pandas & Matplotlib** for plotting across command-line, interactive shell, and Python library.
 
-`pytae` provides **one and only one obvious way** to work with tabular data across three unified modalities:
+`pytae` provides **one and only one obvious way** to work with tabular data across two unified modalities:
 
-1. **Python & Jupyter SDK (`pt.DataFrame` / `df.pt`)**: High-performance Polars-native DataFrame library with `.pt` accessor for pandas/polars DataFrames.
-2. **Unix Pipeline CLI (`pytae`)**: Fast one-shot command-line data processing, format conversion, and terminal visualizations.
-3. **IPython & Jupyter Workbench (`import pytae as pt`)**: Auto-activated magics (`%pt`/`%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`) with disk-backed checkpoints and OS RAM reclaiming.
+1. **Python & Jupyter SDK (`pt.DataFrame` / `df.pt`)**: High-performance Polars-native DataFrame library with `.pt` accessor for pandas/polars DataFrames and `pt.set_option(...)` display formatting — works natively in Python, IPython, Jupyter, and scripts with zero magic syntax.
+2. **Unix Pipeline CLI & Interactive Browser (`pytae` / `-browse`)**: Fast one-shot command-line data processing, format conversion, terminal visualizations, and a full-screen interactive data browser with a live multi-line `:` Pytae CLI prompt.
 
-👉 **Quick Links**: [**CLI Cheat Sheet & Cookbook**](https://github.com/maddytae/pytae/blob/master/docs/cli_cheatsheet.md) | [**IPython & Jupyter Workbench Guide**](https://github.com/maddytae/pytae/blob/master/docs/ipython.md) | [**Master Reference & Architecture Hub**](https://github.com/maddytae/pytae/blob/master/docs/pytae.md) | [**vs. Pandas**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_pandas.md) | [**vs. dplyr**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_dplyr.md) | [**vs. SAS**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_sas.md) | [**Benchmarks (5M Rows)**](https://github.com/maddytae/pytae/blob/master/docs/benchmarks/README.md)
+👉 **Quick Links**: [**CLI Cheat Sheet & Cookbook**](https://github.com/maddytae/pytae/blob/master/docs/cli_cheatsheet.md) | [**Master Reference & Architecture Hub**](https://github.com/maddytae/pytae/blob/master/docs/pytae.md) | [**vs. Pandas**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_pandas.md) | [**vs. dplyr**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_dplyr.md) | [**vs. SAS**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_sas.md) | [**Benchmarks (5M Rows)**](https://github.com/maddytae/pytae/blob/master/docs/benchmarks/README.md)
 
 ---
 
@@ -161,50 +160,29 @@ pytae --install-completion
 
 ---
 
-## 3. Quick Start: IPython & Jupyter Workbench (`import pytae as pt`)
+## 3. Quick Start: Interactive Terminal Browser (`-browse`) & Display Options
 
-Just `import pytae as pt` inside IPython or Jupyter — all workbench magics, display formatters, and context-aware Tab completions activate automatically (no `%load_ext` needed):
+Explore any file interactively in your terminal with full-screen navigation, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
+
+```bash
+pytae sales.parquet -browse
+```
+
+Inside `-browse`:
+- **`Arrows` / `h,j,k,l`**: Move cell cursor; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
+- **`:`**: Open live multi-line `pytae>` command prompt (run `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-sql`, `-o`, etc.; double-`Enter` or `Ctrl+D` to execute; `↑`/`↓` for history)
+- **`s` / `S`**: Sort ascending/descending on focused column; **`i`**: Column stats popup
+- **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/selection, row, or entire active table (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
+- **`x`**: Reset pipeline, sort, and selection; **`q`**: Exit
+
+In Python / IPython / Jupyter, configure display formatting with `pt.set_option(...)`:
 
 ```python
 import pytae as pt
 
-# Load data via Python or %pt (immutable by default)
-df = pt.sample("penguins")
-# or: df = %pt sales.parquet
-
-# Run full Pytae CLI pipelines in-process without mutating `df`
-heavy = %pt df -filter "body_mass_g > 4000" -arrange "body_mass_g desc"
-
-# Multi-line pipeline cell magic (`%%pt <target_var>`)
-%%pt summary
-df
--dropna "body_mass_g"
--by "species, island"
--agg "avg_mass = mean(body_mass_g), n = count()"
--arrange "avg_mass desc"
-
-# Ephemeral Arrow IPC checkpoints (0 MB RAM), strict rollback & OS RAM reclaim
-%checkpoint raw
-%status                         # Tracked tables, RAM, checkpoints, OS RSS, settings
-%checkpoint diff df raw         # Compare current `df` vs checkpoint `raw`
-%restore raw                    # Strict DataFrame rollback + OS RSS trim
-%free heavy                     # Delete `heavy`, scrub IPython Out/_ cache & trim RAM
-
-# Persistent display settings & clean script/notebook export
-%set max_rows=20 float_precision=2 comma=true
-%set save                       # Persists to ~/.pytae/config.json
-%export analysis.py             # Standalone runnable .py (or .ipynb); prunes errors & rollbacks
-%exit -s analysis.py            # Export and exit IPython cleanly
+pt.set_option(max_rows=20, float_precision=2, comma=True)
+pt.set_option(comma=True, save=True)  # persists to ~/.pytae/config.json
 ```
-
-```bash
-# Inspect, search, export, or replay past IPython sessions & notebooks from the terminal
-pytae -history                  # List recent IPython sessions
-pytae -history 42 -load         # Replay cleaned session #42 into IPython (populates %history)
-pytae analysis.ipynb -load      # Replay a .py or .ipynb file into IPython (populates %history)
-```
-
-👉 **Read the Full IPython Workbench Guide**: [**docs/ipython.md**](https://github.com/maddytae/pytae/blob/master/docs/ipython.md)
 
 ---
 
@@ -233,9 +211,8 @@ Detailed migration guides with line-by-line syntax comparisons:
 - **[Performance Benchmarks (5M Rows)](https://github.com/maddytae/pytae/blob/master/docs/benchmarks/README.md)**: Reproducible speed benchmarks vs. Pandas across realistic analytical workloads.
 
 ### Guides & Manuals
-- **[CLI Cheat Sheet & Cookbook](https://github.com/maddytae/pytae/blob/master/docs/cli_cheatsheet.md)**: 14 curated sections of one-liner recipes and Unix shell workflows.
+- **[CLI Cheat Sheet & Cookbook](https://github.com/maddytae/pytae/blob/master/docs/cli_cheatsheet.md)**: Curated one-liner recipes and Unix shell workflows.
 - **[Feature & CLI Guides](https://github.com/maddytae/pytae/tree/master/docs/guides/)**: In-depth feature guides for each verb and CLI flag (`filter`, `mutate`, `arrange`, `join`, `diff`, `mask`, `sql`, etc.).
-- **[IPython & Jupyter Workbench](https://github.com/maddytae/pytae/blob/master/docs/ipython.md)**: Auto-activated magics (`%pt`/`%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`), memory reclaiming, and themes.
 - **[Interactive Python Companion Notebooks](https://github.com/maddytae/pytae/tree/master/docs/notebooks/library/)**: Fully executed Jupyter notebooks for each Python API verb.
 
 ---

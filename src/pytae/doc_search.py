@@ -32,7 +32,7 @@ SYNONYMS: dict[str, list[str]] = {
     "unmask": ["decrypt", "de-tokenize", "revert masking", "reveal"],
     "join": ["merge", "lookup", "inner join", "left join", "anti join", "semi join", "relational"],
     "concat": ["stack", "union", "append", "vstack", "hstack", "vertical", "horizontal"],
-    "repl": ["interactive", "shell", "checkpoint", "session", "history", "reset"],
+    "repl": ["interactive", "browse", "tui", "grid"],
     "plot": ["chart", "graph", "visualization", "histogram", "scatter", "bar chart", "correlation", "heatmap"],
     "clean_columns": ["sanitize headers", "clean names", "snake case", "dedupe columns", "column names"],
 }
@@ -259,23 +259,16 @@ def _extract_doc_chunks() -> list[dict[str, str]]:
             ),
         },
         {
-            "topic": "ipython",
-            "title": "IPython / Jupyter Workbench: import pytae as pt",
-            "category": "ipython",
-            "syntax": "import pytae as pt  # inside IPython or Jupyter",
-            "keywords": "ipython jupyter repl interactive workbench magic checkpoint restore status free set export pt",
+            "topic": "options",
+            "title": "Display Options: pt.set_option / pt.get_option / pt.reset_options",
+            "category": "python",
+            "syntax": "pt.set_option(max_rows=20, float_precision=2, comma=True, save=False)",
+            "keywords": "options set_option get_option reset_options max_rows max_cols float_precision comma formatting display",
             "content": (
-                "Stateful in-memory exploratory data analysis directly inside IPython and Jupyter notebooks.\n"
-                "Magics and display formatters activate automatically on `import pytae as pt` (set `PYTAE_NO_IPYTHON_EXT=1` to opt out).\n\n"
-                "### Core Magics\n"
-                "- `%pt` / `%%pt`: Run full Pytae CLI pipelines in-process (immutable by default; `res = %pt ...` or `%%pt res`).\n"
-                "- `%checkpoint <name>`: Save atomic workbench snapshot (all DataFrames + user variables; 0 MB RAM).\n"
-                "- `%restore [name]`: Strictly roll back DataFrame state + scrub `Out`/`_` cache + trim OS RSS.\n"
-                "- `%status [table|checkpoint] [-v]`: Inspect tables, RAM, checkpoints, OS RSS, and display settings.\n"
-                "- `%free [df1 ... | *]`: Delete DataFrame(s), scrub IPython `Out`/`_` refs, and return RAM to OS.\n"
-                "- `%set [max_rows=20 ... | save | reset]`: Configure and persist display formatting (`~/.pytae/config.json`).\n"
-                "- `%export <path.py|path.ipynb>`: Export clean script/notebook with rolled-back cells pruned.\n"
-                "- `%exit [-s [path]]`: Exit IPython, optionally exporting session history first.\n"
+                "Configure DataFrame display formatting in Python, IPython, and Jupyter:\n"
+                "- `pt.set_option(max_rows=20, max_cols=12, float_precision=2, comma=True)`\n"
+                "- `pt.set_option(comma=True, save=True)` persists settings to `~/.pytae/config.json`.\n"
+                "- `pt.get_option()` / `pt.reset_options()` inspect or reset display options.\n"
             ),
         },
     ]
@@ -463,7 +456,7 @@ def format_search_results(results: list[DocResult], query: str = "") -> str:
     """Format documentation search results as clean Markdown."""
     if not results:
         msg = f"No documentation found matching '{query}'." if query else "No documentation found."
-        msg += "\nTry searching for core verbs (filter, mutate, by, agg, explode, diff, assert, pivot, long, wide, ipython)."
+        msg += "\nTry searching for core verbs (filter, mutate, by, agg, explode, diff, assert, pivot, long, wide, browse)."
         return msg
 
     out: list[str] = []

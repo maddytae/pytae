@@ -95,18 +95,13 @@ def test_help_unified_routing() -> None:
     assert "No dedicated help topic for keyword" in unknown_help
     assert "pytae -doc <phrase>" in unknown_help
 
-    # 7. Checkpoint, set, and session keyword help (IPython workbench)
-    cp_help = get_keyword_help("checkpoint")
-    assert "%checkpoint" in cp_help
-    assert "%restore" in cp_help
+    # 7. Interactive browser and plotting -set keyword help
+    browse_help = get_keyword_help("browse")
+    assert "PYTAE CLI KEYWORD HELP: -browse" in browse_help
+    assert "pytae" in browse_help.lower()
 
     set_help = get_keyword_help("set")
-    assert "%set" in set_help
-    assert "max_rows" in set_help
-
-    session_help = get_keyword_help("session")
-    assert "%status" in session_help
-    assert "%export" in session_help
+    assert "PYTAE CLI KEYWORD HELP: -set" in set_help
 
 
 def test_bare_subcommands_retired(capsys: pytest.CaptureFixture[str]) -> None:

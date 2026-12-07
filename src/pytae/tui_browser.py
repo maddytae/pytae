@@ -118,21 +118,18 @@ def _run_pipeline_cmd(raw_df: pl.DataFrame, cmd: str) -> tuple[pl.DataFrame | No
     if re.search(r"(?:^|\s)-browse(?:\s|$)", flat_cmd):
         raise ValueError("nested -browse is not supported inside ':' prompt")
 
+    from pytae._cli_eval import eval_cli
     from pytae.dataframe import DataFrame as PytaeDataFrame
-    from pytae.workbench import Workbench
 
     buf_out = io.StringIO()
     buf_err = io.StringIO()
-    wb = Workbench(load_config=False)
     try:
         with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
-            res = wb.run_pt(f"data {flat_cmd}", {"data": PytaeDataFrame(raw_df)})
+            res = eval_cli(f"data {flat_cmd}", {"data": PytaeDataFrame(raw_df)})
     except SystemExit as exc:
         err_text = (buf_err.getvalue() or buf_out.getvalue()).strip()
         first_line = err_text.splitlines()[-1] if err_text else f"exit code {exc.code}"
         raise ValueError(first_line) from None
-    finally:
-        wb.cleanup()
 
     if isinstance(res, pl.DataFrame):
         return res, None
