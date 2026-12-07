@@ -588,37 +588,41 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-diff"],
     ),
-    "browse": KeywordHelp(
-        name="browse",
-        flag="-browse",
-        syntax="pytae <path> -browse",
-        summary="Launch full-screen interactive terminal data grid browser.",
+    "explore": KeywordHelp(
+        name="explore",
+        flag="-explore",
+        syntax="pytae <path> [path2 ...] -explore",
+        summary="Launch full-screen interactive terminal data explorer.",
         description=(
-            "Launches an interactive full-screen alternate-screen buffer data grid browser.\n"
+            "Launches an interactive full-screen alternate-screen buffer data explorer.\n"
             "- Sticky row index and column header pins while scrolling.\n"
-            "- Navigation with arrow keys, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
+            "- Navigation with arrow keys, mouse/trackpad scroll & cell click, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
             "- Live sorting: press 's' to cycle (ASC, DESC, None) or 'S' to sort DESC on the focused column.\n"
-            "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+D runs) against the original table, with full cursor editing and Up/Down command history.\n"
+            "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -explore`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with '[' / ']' (all aliases available in ':').\n"
+            "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+D runs, Tab completes flags/columns/tabs) or `!shell` commands (`!pwd`, `!ls`, `!cd ...`) against the original table(s), with full cursor editing and Up/Down command history.\n"
+            "- Quick find & cell peek: press '/' to jump to a column by name or search values in the focused column ('n'/'N' for next/prev match), and press Enter on any cell to inspect its full untruncated value.\n"
             "- Column stats popup: press 'i' to inspect nulls, unique count, numeric quantiles, or top values.\n"
             "- Range selection: use Shift+Arrows (or 'v' + arrows) to highlight a rectangular block.\n"
             "- Clipboard copy (lowercase = data only, uppercase = with headers): 'c'/'C' (cell/col or selection), 'r'/'R' (row), 'a'/'A' (entire active/filtered table, up to 1,048,576 rows incl. header).\n"
-            "- Press 'x' to reset active pipeline/sort/selection, and 'q' or 'Esc' to exit back to terminal."
+            "- Press 'X' to close the active tab (e.g. `[out]` or any tab when multiple tabs are open), and 'Q' (Shift+q) or Ctrl+C to exit back to terminal."
         ),
         options=[
             "Arrow keys / h,j,k,l : Move focused row and column.",
+            "[ / ] : Switch between loaded table tabs (multi-file mode).",
             "Shift+Arrows / v : Select a rectangular cell range (Esc clears selection).",
-            ": : Open live Pytae CLI command prompt (always runs on raw table; Up/Down for history, Esc to cancel).",
+            ": : Open live multi-line Pytae CLI command prompt (always runs on raw table; 2xEnter/Ctrl+D to run, Up/Down for history, Esc to cancel).",
             "s / S : Toggle sort (ASC -> DESC -> None) or sort DESC on focused column.",
             "i : Toggle inline column statistics panel for focused column.",
             "c / C : Copy cell/block without headers (c) or column/block with headers (C).",
             "r / R : Copy focused row as TSV without headers (r) or with headers (R).",
             "a / A : Copy entire active/filtered table as TSV without headers (a) or with headers (A).",
-            "x : Reset active pipeline, sort order, and selection.",
-            "q / Esc : Exit data grid browser.",
+            "X : Close active tab (e.g. [out] or any tab when >1 tab is open).",
+            "Q / Ctrl+C : Exit interactive data explorer (Esc and lowercase 'q' never exit accidentally).",
         ],
         examples=[
-            "pytae data.parquet -browse",
-            'pytae data.parquet -filter "body_mass_g > 4000" -browse',
+            "pytae data.parquet -explore",
+            'pytae data.parquet -filter "body_mass_g > 4000" -explore',
+            "pytae ord=orders.parquet cust=customers.csv -explore",
         ],
         see_also=["-head", "-tail", "-glimpse", "-describe"],
     ),
@@ -1322,18 +1326,18 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         syntax="pytae -quick_start",
         summary="Interactive quick-start tutorial and essential cheat sheet recipes.",
         description=(
-            "Provides an instant cheat sheet of core Pytae CLI verbs, interactive `-browse` controls,\n"
+            "Provides an instant cheat sheet of core Pytae CLI verbs, interactive `-explore` controls,\n"
             "and built-in sample dataset commands."
         ),
         options=[
             "pytae -cheatsheet : Display full terminal quick-reference cheatsheet.",
-            "pytae sample:penguins -browse : Launch the interactive terminal data browser.",
+            "pytae sample:penguins -explore : Launch the interactive terminal data explorer.",
         ],
         examples=[
             "pytae -quick_start",
-            "pytae sample:penguins -browse",
+            "pytae sample:penguins -explore",
         ],
-        see_also=["-help", "-cheatsheet", "-browse"],
+        see_also=["-help", "-cheatsheet", "-explore"],
     ),
     "set": KeywordHelp(
         name="set",
@@ -1381,10 +1385,10 @@ KEYWORD_ALIASES: dict[str, str] = {
     "verbose": "output",
     "-verbose": "output",
     "--verbose": "output",
-    "i": "browse",
-    "-i": "browse",
-    "--interactive": "browse",
-    "interactive": "browse",
+    "i": "explore",
+    "-i": "explore",
+    "--interactive": "explore",
+    "interactive": "explore",
     "-repl": "repl",
     "--repl": "repl",
     "o": "output",

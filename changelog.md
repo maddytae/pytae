@@ -5,15 +5,18 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Interactive Multi-File Data Explorer (`-explore` in `src/pytae/explore.py`, `cli.py`, `cli_run.py`)**:
+  - Renamed `-browse` (`tui_browser.py` / `browse_dataframe`) to **`-explore`** (`explore.py` / `explore_dataframe`), retiring `-browse` with a clear redirect error.
+  - `pytae ord=orders.parquet cust=customers.csv -explore` opens all files as clean tabs switchable with `[` / `]` (with automatic tab windowing for 10+ tables and per-tab RAM display), routes unassigned `:` commands to a dedicated `[out]` tab (closed safely with `x`) while keeping raw tables untouched, supports `Tab` completion for flags/columns/tabs in `:`, `Enter` full cell peek, `/` jump-to-column & value search (`n`/`N`), `!shell` (`!pwd`, `!ls`, `!cd`), quick tab assignment (`df_temp = temp.parquet`, `heavy = -filter ...`), mouse/trackpad scrolling & cell click (SGR mouse mode, auto-paused in `:` / `/` / drawers for native text selection), `X` close active tab, and `Q` (`Shift+q`) / `Ctrl+C` exit.
 - **Lightweight Display Configuration (`pt.set_option`, `pt.get_option`, `pt.reset_options` in `src/pytae/options.py`)**:
   - Replaces `%set` with a zero-dependency Python API (`pt.set_option(max_rows=20, max_cols=12, float_precision=2, comma=True, save=False)`) that formats `pt.DataFrame` output in terminals, IPython, and Jupyter, with optional persistence to `~/.pytae/config.json`.
 - **Standalone In-Process CLI Runner (`src/pytae/_cli_eval.py`)**:
-  - Extracted a lightweight, zero-IPython `eval_cli()` runner powering `-browse` (`:` live multi-line Pytae CLI prompt) and `pt.eval_cli()`.
+  - Extracted a lightweight, zero-IPython `eval_cli()` runner powering `-explore` (`:` live multi-line Pytae CLI prompt) and `pt.eval_cli()`.
 
 ### Removed (Breaking)
 - **Retired IPython Workbench Extension & `ipython` Core Dependency**:
   - Removed `src/pytae/ipython_ext.py`, `src/pytae/workbench/` (`%pt`/`%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`), CLI `-history` and `-load`, `docs/ipython.md`, and the `ipython>=8.0.0` core dependency (~4,100 lines and ~15 transitive packages removed).
-  - `import pytae as pt` continues to work natively in Python, IPython, and Jupyter without custom magics, while `-browse` (`:`) provides full interactive CLI exploration in the terminal.
+  - `import pytae as pt` continues to work natively in Python, IPython, and Jupyter without custom magics, while `-explore` (`:`) provides full interactive CLI exploration in the terminal.
 
 ## [3.15.5] - 2026-12-06
 

@@ -139,17 +139,20 @@ CHEATSHEET_TEXT = """\
   pytae sales.parquet -alias "customer=company, rep=name" -seed 42 # Readable deterministic aliases
   pytae hashed.parquet -mutate "disp = cust" -alias "disp=company" -seed 42 # Keep hash + add readable alias
 
-13. 🖥️ INTERACTIVE TERMINAL DATA BROWSER (-browse)
+13. 🖥️ INTERACTIVE TERMINAL DATA EXPLORER (-explore)
 --------------------------------------------------------------------------------
-  pytae data.parquet -browse                                      # Launch TUI grid browser
-  # Inside -browse:
+  pytae data.parquet -explore                                     # Launch TUI explorer
+  pytae ord=orders.parquet cust=customers.csv -explore            # Multi-file tabbed explorer ([ / ] to switch)
+  # Inside -explore:
   #   Arrows / h,j,k,l        : Move cell cursor
+  #   [ / ]                   : Switch between loaded table tabs
   #   Shift+Arrows / v        : Select rectangular range (Esc clears)
   #   :                       : Live multi-line Pytae CLI prompt (2xEnter/Ctrl+D to run, ↑/↓ history)
   #   s / S                   : Sort asc/desc on focused column
   #   i                       : Column statistics popup
   #   c/C, r/R, a/A           : Copy cell/col/block, row, or all (lowercase=data, uppercase=+headers)
-  #   x                       : Reset pipeline, sort, and selection
+  #   X                       : Close active tab (e.g. [out] or any tab when >1 tab is open)
+  #   Q                       : Exit explorer (Shift+q; Esc and lowercase q never exit)
 
 14. 📖 DOCUMENTATION SEARCH & MCP SERVER (-doc, -mcp)
 --------------------------------------------------------------------------------

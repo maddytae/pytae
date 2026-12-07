@@ -12,8 +12,8 @@ Inspect Parquet, CSV, TSV, JSONL, and SAS7BDAT datasets with zero startup overhe
 # Print row and column dimensions (zero-cost on Parquet)
 pytae data.parquet -shape
 
-# Interactive full-screen terminal data grid browser (sticky headers, arrow/vi navigation, live column sort)
-pytae data.parquet -browse
+# Interactive full-screen terminal data explorer (tabs, live ':' CLI prompt, range copy, stats)
+pytae data.parquet -explore
 
 # Preview the first or last 5 rows (custom limit optional)
 pytae data.parquet -head
@@ -406,23 +406,24 @@ pytae customers.csv -mask "email=hash, ssn=encrypt, name=tokenize" -key "SecretK
 
 ---
 
-## 13. 🖥️ Interactive Terminal Data Browser (`-browse`) & Display Options
+## 13. 🖥️ Interactive Terminal Data Explorer (`-explore`) & Display Options
 
-Explore any dataset interactively in your terminal with full-screen navigation, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
+Explore one or more datasets interactively in your terminal with multi-file tabs, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
 
 ```bash
-pytae data.parquet -browse
-pytae sample:penguins -browse
+pytae data.parquet -explore
+pytae ord=orders.parquet cust=customers.csv -explore   # Multi-file tabs ([ / ] to switch)
 ```
 
-**Inside `-browse`:**
+**Inside `-explore`:**
 - **`Arrows` / `h,j,k,l`**: Move focused row & column cursor
+- **`[` / `]`**: Switch between loaded tables in multi-file mode (all aliases available in `:`)
 - **`Shift+Arrows` / `v`**: Select rectangular cell range (`Esc` clears)
-- **`:`**: Live multi-line `pytae>` command prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-sql`, `-o` against the original table; double-`Enter` or `Ctrl+D` to execute; `↑`/`↓` for history)
+- **`:`**: Live multi-line `pytae>` command prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, or `name = ...` tab assignment against the original tables; double-`Enter` or `Ctrl+D` to execute; `↑`/`↓` for history)
 - **`s` / `S`**: Sort ascending/descending on focused column
 - **`i`**: Toggle column statistics popup
 - **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/block, row, or entire active table as TSV (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
-- **`x`**: Reset active pipeline, sort, and selection; **`q`**: Exit
+- **`X`**: Close active tab (e.g. `[out]` or any tab when multiple tabs are open); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
 
 In Python / IPython / Jupyter, configure DataFrame display formatting with `pt.set_option(...)`:
 

@@ -32,7 +32,7 @@ SYNONYMS: dict[str, list[str]] = {
     "unmask": ["decrypt", "de-tokenize", "revert masking", "reveal"],
     "join": ["merge", "lookup", "inner join", "left join", "anti join", "semi join", "relational"],
     "concat": ["stack", "union", "append", "vstack", "hstack", "vertical", "horizontal"],
-    "repl": ["interactive", "browse", "tui", "grid"],
+    "repl": ["interactive", "explore", "tui", "grid"],
     "plot": ["chart", "graph", "visualization", "histogram", "scatter", "bar chart", "correlation", "heatmap"],
     "clean_columns": ["sanitize headers", "clean names", "snake case", "dedupe columns", "column names"],
 }
@@ -456,7 +456,7 @@ def format_search_results(results: list[DocResult], query: str = "") -> str:
     """Format documentation search results as clean Markdown."""
     if not results:
         msg = f"No documentation found matching '{query}'." if query else "No documentation found."
-        msg += "\nTry searching for core verbs (filter, mutate, by, agg, explode, diff, assert, pivot, long, wide, browse)."
+        msg += "\nTry searching for core verbs (filter, mutate, by, agg, explode, diff, assert, pivot, long, wide, explore)."
         return msg
 
     out: list[str] = []

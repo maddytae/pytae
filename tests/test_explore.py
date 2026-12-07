@@ -1,0 +1,545 @@
+"""Unit and integration tests for terminal-native interactive -explore."""
+
+from __future__ import annotations
+
+import polars as pl
+import pytest
+
+from pytae.explore import explore_dataframe
+
+
+def test_tui_browser_smoke_with_keys(capsys):
+    """Verify browse_dataframe renders, sorts columns, and exits cleanly via mock keys."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "val": [10.5, 20.0, 5.0, 30.0, 15.0],
+            "name": ["apple", "banana", "cherry", "date", "elderberry"],
+        }
+    )
+
+    # Sequence: down -> right -> sort asc -> sort desc -> sort off -> verify esc/q don't exit -> Q
+    keys = iter(["down", "right", "s", "s", "s", "esc", "q", "Q"])
+    explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
+    captured = capsys.readouterr()
+    assert "PYTAE EXPLORE :: test_table" in captured.out
+    assert "5 rows x 3 cols" in captured.out
+    assert "Press 'Q' (Shift+q) or Ctrl+C to exit" in captured.out
+
+
+def test_tui_browser_live_command_and_reset(capsys):
+    """Verify live `:` Pytae CLI pipeline prompt, error resilience, history (↑/↓), and reset (`x`)."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2, 3, 4, 5],
+            "val": [10.5, 20.0, 5.0, 30.0, 15.0],
+            "name": ["apple", "banana", "cherry", "date", "elderberry"],
+        }
+    )
+
+    keys = iter([
+        ":",
+        *'-filter "val > 12"',
+        "enter",
+        "enter",
+        # Multi-line pipeline on original raw_df (Enter = newline, 2nd Enter on blank line = run)
+        ":",
+        "\x15",  # Ctrl-U clears pre-filled command
+        *'-select "name"',
+        "enter",
+        *"-head 2",
+        "enter",
+        "enter",
+        # Recall previous command via Up arrow in history & run via Ctrl-D
+        ":",
+        "\x15",
+        "up",
+        "up",
+        "\x04",
+        # Invalid command should show notice without crashing
+        ":",
+        "\x15",
+        *'-filter "nonexistent_col > 1"',
+        "enter",
+        "enter",
+        # Direct descending sort on focused col
+        "S",
+        # Close [out] tab ('X') -> returns to raw cmd_test tab
+        "X",
+        "Q",
+    ])
+    explore_dataframe(df, title="cmd_test", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "[out] (3 rows x 3" in out
+    assert "[out] (2 rows x 1" in out
+    assert "unknown column(s): 'nonexistent_col'" in out
+    assert "cmd_test (5 rows x 3 cols," in out
+    assert "[Q:Exit]" in out
+
+
+def test_tui_browser_column_stats_overlay(capsys):
+    """Verify `i` toggles column stats for numeric and string columns."""
+    df = pl.DataFrame(
+        {
+            "val": [10.0, 20.0, 30.0, None],
+            "cat": ["a", "a", "b", "c"],
+        }
+    )
+
+    # Open stats on numeric col 'val', close with 'i', move right to 'cat', open stats, close with 'esc', quit
+    keys = iter(["i", "i", "right", "i", "esc", "Q"])
+    explore_dataframe(df, title="stats_test", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "Column Stats :: 'val'" in out
+    assert "Nulls: 1 (25.0%)" in out
+    assert "Median:" in out
+    assert "Column Stats :: 'cat'" in out
+    assert "Top values:" in out
+
+
+def test_tui_browser_copy_cell_col_and_row(capsys):
+    """Verify `c`/`C` copy cell/col and `r`/`R` copy row without/with headers."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2],
+            "val": [10.5, 20.0],
+            "name": ["apple", "banana"],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # Move right to 'val', copy cell ('c'), copy col ('C'), move down to row 2, copy row ('r') & row+header ('R'), quit
+    keys = iter(["right", "c", "C", "down", "r", "R", "Q"])
+    explore_dataframe(df, title="copy_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert copied == [
+        "10.5",
+        "val\n10.5\n20.0",
+        "2\t20.0\tbanana",
+        "id\tval\tname\n2\t20.0\tbanana",
+    ]
+    assert "Copied cell 'val'[1]" in out
+    assert "Copied column 'val' (2 rows + header)" in out
+    assert "Copied row #2 (3 cols, no headers)" in out
+    assert "Copied row #2 (3 cols, with headers)" in out
+
+
+def test_tui_browser_range_selection_shift_arrows_and_v(capsys):
+    """Verify Shift+Arrows and `v` rectangular selection copy with (`C`) and without (`c`) headers."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2, 3],
+            "val": [10.5, 20.0, 30.0],
+            "name": ["apple", "banana", "cherry"],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # 1. Shift+Arrows from (0,0) -> (1,1): copy with headers ('C')
+    # 2. Move to (1,1), press 'v', move down & right to (2,2): copy without headers ('c'), quit
+    keys = iter([
+        "shift_down",
+        "shift_right",
+        "C",
+        "v",
+        "down",
+        "right",
+        "c",
+        "Q",
+    ])
+    explore_dataframe(df, title="range_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert copied == [
+        "id\tval\n1\t10.5\n2\t20.0",
+        "20.0\tbanana\n30.0\tcherry",
+    ]
+    assert "Selected: 2x2" in out
+    assert "Copied selection (2 rows x 2 cols, with headers)" in out
+    assert "Copied selection (2 rows x 2 cols, no headers)" in out
+
+
+def test_tui_browser_command_cursor_editing(capsys):
+    """Verify Left/Right/Home/End/Backspace/Delete mid-string cursor editing in `:` prompt."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2, 3, 4],
+            "val": [5, 15, 25, 35],
+        }
+    )
+
+    # Type '-filter "val > 99"', move left 3 chars (before 99"), delete '99', insert '20' -> matches 2 rows
+    keys = iter([
+        ":",
+        *'-filter "val > 99"',
+        "left",
+        "left",
+        "left",
+        "delete",
+        "delete",
+        *"20",
+        "end",
+        "enter",
+        "enter",
+        "Q",
+    ])
+    explore_dataframe(df, title="cursor_test", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert '-filter "val > 20"' in out
+    assert "[out] (2 rows x 2" in out
+
+
+def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
+    """Verify `A`/`a` copy entire filtered table and enforce header-aware row cap."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2, 3],
+            "val": [10.0, 20.0, 30.0],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # With max_copy_rows=3:
+    # - `A` on 3 rows needs 4 lines (header + 3 rows) -> blocked!
+    # - `a` on 3 rows needs 3 lines (no header) -> allowed!
+    # - Filter to 2 rows via `:` (`-filter "val >= 20"`), then `A` needs 3 lines (header + 2 rows) -> allowed!
+    keys = iter([
+        "A",
+        "a",
+        ":",
+        *'-filter "val >= 20"',
+        "enter",
+        "enter",
+        "A",
+        "Q",
+    ])
+    explore_dataframe(
+        df,
+        title="copy_all_test",
+        input_fn=lambda: next(keys),
+        clipboard_fn=_mock_copy,
+        max_copy_rows=3,
+    )
+    out = capsys.readouterr().out
+    assert "Table too large for clipboard (3 rows > 2 limit)" in out
+    assert "Copied all (3 rows x 2 cols, no headers)" in out
+    assert "Copied all (2 rows x 2 cols, with headers)" in out
+    assert copied == [
+        "1\t10.0\n2\t20.0\n3\t30.0",
+        "id\tval\n2\t20.0\n3\t30.0",
+    ]
+
+
+def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
+    """Verify multi-table tabs (`[` / `]`) and cross-table `-join` / `-sql` inside `:`."""
+    ord_df = pl.DataFrame({"order_id": [101, 102], "cid": [1, 2], "amt": [50, 75]})
+    cust_df = pl.DataFrame({"cid": [1, 2], "name": ["Alice", "Bob"]})
+
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # Start on [ord], switch right to [cust] with ']', switch back with '[', run cross-table -join, copy all ('A'), quit
+    keys = iter([
+        "]",
+        "[",
+        ":",
+        *'-join "left=ord, right=cust, on=cid, how=left"',
+        "enter",
+        "enter",
+        "A",
+        "Q",
+    ])
+    explore_dataframe(
+        {"ord": ord_df, "cust": cust_df},
+        input_fn=lambda: next(keys),
+        clipboard_fn=_mock_copy,
+    )
+    out = capsys.readouterr().out
+    assert "[ord] cust" in out
+    assert "ord [cust]" in out
+    assert "[out] (2 rows x 4" in out
+    assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
+
+
+def test_tui_browser_many_tabs_windowing():
+    """Verify tab bar windows cleanly when >10 tables are loaded."""
+    from pytae.explore import _format_tab_bar
+
+    names = [f"table_{i}" for i in range(1, 16)]
+    bar = _format_tab_bar(names, active_idx=7, max_chars=36)
+    assert "[table_8]" in bar
+    assert "(8/15)" in bar
+    assert "…" in bar
+
+
+def test_cli_multi_file_explore_dispatch_and_retired_browse(capsys):
+    """Verify `pytae sample:penguins sample:tips -explore` works and retired `-browse` redirects."""
+    from pytae import cli
+
+    rc = cli.main(["sample:penguins", "sample:tips", "-explore"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "penguins (344 rows x 7 cols)" in out
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["sample:penguins", "-browse"])
+    assert exc.value.code == 2
+    assert "'-browse' has been retired; use '-explore' instead" in capsys.readouterr().err
+
+
+def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
+    """Verify `name = file.parquet` and `name = -select ...` create usable tabs inside `:`."""
+    extra_pq = tmp_path / "extra.parquet"
+    pl.DataFrame({"id": [1, 2], "tag": ["x", "y"]}).write_parquet(extra_pq)
+
+    base_df = pl.DataFrame({"id": [1, 2, 3], "val": [10, 20, 30]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        # 1. Create tab 'sub' from a pipeline
+        ":",
+        *'sub = -filter "val >= 20" -select "id, val"',
+        "enter",
+        "enter",
+        # 2. Load external file into tab 'ext'
+        ":",
+        *f"ext = {extra_pq}",
+        "enter",
+        "enter",
+        # 3. Join the two newly created tabs and copy result
+        ":",
+        *'-join "left=sub, right=ext, on=id, how=inner"',
+        "enter",
+        "enter",
+        "A",
+        "Q",
+    ])
+    explore_dataframe(base_df, title="base", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "[sub]" in out
+    assert "[ext]" in out
+    assert copied == ["id\tval\ttag\n2\t20\ty"]
+
+
+def test_explore_close_tab_with_X(capsys):
+    """Verify `X` closes active tab when >1 tab is open, and guards the last remaining tab."""
+    df1 = pl.DataFrame({"a": [1, 2]})
+    df2 = pl.DataFrame({"b": [3, 4]})
+
+    # Start on [t1], close t1 ('X') -> switches to t2; press 'X' on sole remaining tab -> guard message; exit via Q
+    keys = iter(["X", "X", "Q"])
+    explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "PYTAE EXPLORE :: t2 (2 rows x 1 cols," in out
+    assert "Cannot close the only open tab" in out
+
+
+def test_explore_hist_and_freq_render_in_grid(capsys):
+    """Verify `: -hist <col>` and `: -freq <col>` render directly as tables inside `-explore`."""
+    import pytae as pt
+
+    df = pt.sample("penguins")._df
+    keys = iter([
+        ":",
+        *"-hist body_mass_g",
+        "enter",
+        "enter",
+        ":",
+        "\x15",
+        *"-freq species",
+        "enter",
+        "enter",
+        "Q",
+    ])
+    explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "[out] (10 rows x 3" in out
+    assert "Distribution" in out
+    assert "[out] (3 rows x 3" in out
+
+
+def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
+    """Verify `!pwd`, `!cd`, and multi-line `!` shell commands work inside `:`."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "alpha.txt").write_text("a")
+    (tmp_path / "beta.txt").write_text("b")
+
+    df = pl.DataFrame({"x": [1, 2]})
+    keys = iter([
+        ":",
+        *"!pwd",
+        "enter",
+        "enter",
+        ":",
+        *"!ls -1",
+        "enter",
+        "enter",
+        "esc",  # dismiss multi-line shell output overlay
+        "Q",
+    ])
+    explore_dataframe(df, title="shell_test", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert str(tmp_path.resolve())[:40] in out
+    assert "alpha.txt" in out
+    assert "beta.txt" in out
+
+
+def test_explore_mouse_scroll_and_click(capsys):
+    """Verify mouse wheel scrolling and left-click cell selection work cleanly."""
+    df = pl.DataFrame(
+        {
+            "id": list(range(1, 21)),
+            "val": [i * 10 for i in range(1, 21)],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # mouse_down (+3 -> row 4, id=4), mouse_right (-> col 'val'), copy cell ('c' -> 40),
+    # mouse_click at row 6 (2nd visible row -> id=2), col x=6 (first col 'id'), copy cell ('c' -> 2), exit ('Q')
+    keys = iter(["mouse_down", "mouse_right", "c", "mouse_click:6:6", "c", "Q"])
+    explore_dataframe(df, title="mouse_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "\x1b[?1000h\x1b[?1006h" in out
+    assert "\x1b[?1006l\x1b[?1000l" in out
+    assert copied == ["40", "2"]
+
+
+def test_explore_scatter_renders_in_bottom_drawer(capsys):
+    """Verify `: -scatter` renders its multi-line ASCII plot cleanly in the bottom drawer."""
+    import pytae as pt
+
+    df = pt.sample("penguins")._df
+    keys = iter([
+        ":",
+        *"-scatter bill_length_mm:bill_depth_mm",
+        "enter",
+        "enter",
+        "esc",
+        "Q",
+    ])
+    explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "bill_depth_mm" in out
+    assert "Press Esc / Enter to close" in out
+
+
+def test_explore_retains_out_tab_across_tab_switches(capsys):
+    """Verify unassigned `:` goes to `[out]` tab while `[t1]` stays raw, and `X` closes `[out]`."""
+    df1 = pl.DataFrame({"id": [1, 2, 3], "val": [10, 20, 30]})
+    df2 = pl.DataFrame({"k": ["a", "b"]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # Filter t1 -> opens [out] (2 rows); switch to t1 ('[' -> t2, '[' -> t1), copy t1 ('A' -> 3 raw rows!);
+    # switch back to [out] (']' -> t2, ']' -> out), copy [out] ('A' -> 2 rows!);
+    # switch to t1 and press 'x' -> closes [out] safely without closing t1!
+    keys = iter([
+        ":",
+        *'-filter "val >= 20"',
+        "enter",
+        "enter",
+        "[",
+        "[",
+        "A",
+        "]",
+        "]",
+        "A",
+        "[",
+        "[",
+        "x",
+        "A",
+        "Q",
+    ])
+    explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    assert copied == [
+        "id\tval\n1\t10\n2\t20\n3\t30",
+        "id\tval\n2\t20\n3\t30",
+        "id\tval\n1\t10\n2\t20\n3\t30",
+    ]
+
+
+def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
+    """Verify Tab completion in `:`, Enter full cell peek, and `/` column-jump + value-find (`n`/`N`)."""
+    long_text = "prefix_" + ("X" * 60) + "_suffix"
+    df = pl.DataFrame(
+        {
+            "id": [1, 2, 3, 4],
+            "note": ["short", long_text, "target_alpha", "target_beta"],
+            "body_mass_g": [3000, 4000, 5000, 6000],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        # 1. Jump to column 'note' via `/`
+        "/",
+        *"note",
+        "enter",
+        # 2. Move down to row 2 (long_text), press Enter to peek full untruncated cell, then Esc to close
+        "down",
+        "enter",
+        "esc",
+        # 3. Search value 'target_' in 'note' via `/`, jump to next match with 'n', copy cell ('c' -> target_beta)
+        "/",
+        *"target_",
+        "enter",
+        "n",
+        "c",
+        # 4. Inside `:`, Tab-complete '-filt' -> '-filter' and 'body_m' -> 'body_mass_g' and run!
+        ":",
+        *"-filt",
+        "\t",
+        *' "body_m',
+        "\t",
+        *' >= 5000"',
+        "enter",
+        "enter",
+        "Q",
+    ])
+    explore_dataframe(df, title="ux_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "Cell 'note'[2]:" in out
+    assert "_suffix" in out
+    assert copied == ["target_beta"]
+    assert "[out] (2 rows x 3" in out
+
+
+def test_tui_browser_fallback_empty_table():
+    """Verify empty or None table exits with clear message."""
+    outputs: list[str] = []
+    explore_dataframe(None, output_fn=outputs.append)
+    assert any("no data to explore" in o for o in outputs)
+
+    outputs.clear()
+    empty_df = pl.DataFrame({"a": []})
+    explore_dataframe(empty_df, title="empty", output_fn=outputs.append)
+    assert any("empty table" in o for o in outputs)

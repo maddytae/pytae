@@ -189,7 +189,7 @@ _CLI_FLAGS = {
     "-facet",
     "-plot",
     "-set",
-    "-browse",
+    "-explore",
     "-doc",
     "-mcp",
     "-check",
@@ -441,10 +441,10 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         help="print pandas describe() summary (count/mean/std/min/quartiles/max)",
     )
     parser.add_argument(
-        "-browse",
-        dest="browse",
+        "-explore",
+        dest="explore",
         action=_OrderedFlag,
-        help="launch interactive terminal data grid browser with sticky headers and live sorting",
+        help="launch interactive terminal data explorer with multi-file tabs, live ':' CLI prompt, range copy, and stats",
     )
     parser.add_argument(
         "-glimpse",
@@ -1068,6 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
         (("-od",), "'-od' is not recognized; use '-out_dir <dir>' instead"),
         (("-out-dir",), "'-out-dir' is not recognized; use '-out_dir <dir>' instead"),
         (("-examples",), "'-examples' is not recognized; use '-cheatsheet' instead"),
+        (("-browse",), "'-browse' has been retired; use '-explore' instead"),
         (("-limit",), "'-limit' is not recognized; use '-nrows <N>' instead"),
         (("-tolerance",), "'-tolerance' is not recognized; use '-tol <threshold>' instead"),
         (("-i", "-repl", "-interactive"), "The standalone REPL has been retired; use IPython with 'import pytae as pt'"),
@@ -1204,7 +1205,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             parser.error("the following arguments are required: path")
 
-    is_relational = bool(args.join or args.concat or (args.sql and len(raw_paths) > 1))
+    is_relational = bool(args.join or args.concat or ((args.sql or args.explore) and len(raw_paths) > 1))
 
     if args.meta and (is_relational or len(raw_paths) > 1):
         parser.error("-meta cannot be used with multiple files")
@@ -1213,8 +1214,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.concat and len(raw_paths) < 2 and not any(ch in str(raw_paths[0]) for ch in "*?["):
         parser.error("-concat requires at least two input tables")
     if is_relational:
-        if not op_order or op_order[0] not in ("join", "sql", "concat"):
-            parser.error("multi-table mode requires -join, -concat, or -sql as its first operation")
+        if not op_order or op_order[0] not in ("join", "sql", "concat", "explore"):
+            parser.error("multi-table mode requires -join, -concat, -sql, or -explore as its first operation")
         if is_file and out_target is not None and out_target.lower() in _FORMAT_SHORTHANDS:
             parser.error(f"-o {out_target}: in multi-table mode, an explicit output file path is required")
 
@@ -1226,7 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
             args.nulls,
             args.schema,
             args.describe,
-            args.browse,
+            args.explore,
             args.glimpse,
             args.distinct is not None,
             args.dups is not None,
@@ -1278,7 +1279,7 @@ def main(argv: list[str] | None = None) -> int:
             args.nulls,
             args.schema,
             args.describe,
-            args.browse,
+            args.explore,
             show_all,
             args.distinct is not None,
             args.dups is not None,

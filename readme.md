@@ -10,7 +10,7 @@ Fast, ergonomic tabular data manipulation, feature engineering, and visualizatio
 `pytae` provides **one and only one obvious way** to work with tabular data across two unified modalities:
 
 1. **Python & Jupyter SDK (`pt.DataFrame` / `df.pt`)**: High-performance Polars-native DataFrame library with `.pt` accessor for pandas/polars DataFrames and `pt.set_option(...)` display formatting — works natively in Python, IPython, Jupyter, and scripts with zero magic syntax.
-2. **Unix Pipeline CLI & Interactive Browser (`pytae` / `-browse`)**: Fast one-shot command-line data processing, format conversion, terminal visualizations, and a full-screen interactive data browser with a live multi-line `:` Pytae CLI prompt.
+2. **Unix Pipeline CLI & Interactive Explorer (`pytae` / `-explore`)**: Fast one-shot command-line data processing, format conversion, terminal visualizations, and a full-screen interactive multi-table data explorer with a live multi-line `:` Pytae CLI prompt.
 
 👉 **Quick Links**: [**CLI Cheat Sheet & Cookbook**](https://github.com/maddytae/pytae/blob/master/docs/cli_cheatsheet.md) | [**Master Reference & Architecture Hub**](https://github.com/maddytae/pytae/blob/master/docs/pytae.md) | [**vs. Pandas**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_pandas.md) | [**vs. dplyr**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_dplyr.md) | [**vs. SAS**](https://github.com/maddytae/pytae/blob/master/docs/comparisons/comparison_to_sas.md) | [**Benchmarks (5M Rows)**](https://github.com/maddytae/pytae/blob/master/docs/benchmarks/README.md)
 
@@ -160,20 +160,21 @@ pytae --install-completion
 
 ---
 
-## 3. Quick Start: Interactive Terminal Browser (`-browse`) & Display Options
+## 3. Quick Start: Interactive Terminal Explorer (`-explore`) & Display Options
 
-Explore any file interactively in your terminal with full-screen navigation, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
+Explore one or more files interactively in your terminal with multi-file tabs, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
 
 ```bash
-pytae sales.parquet -browse
+pytae sales.parquet -explore
+pytae ord=orders.parquet cust=customers.csv -explore   # Multi-file tabs ([ / ] to switch)
 ```
 
-Inside `-browse`:
-- **`Arrows` / `h,j,k,l`**: Move cell cursor; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
-- **`:`**: Open live multi-line `pytae>` command prompt (run `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-sql`, `-o`, etc.; double-`Enter` or `Ctrl+D` to execute; `↑`/`↓` for history)
+Inside `-explore`:
+- **`Arrows` / `h,j,k,l`**: Move cell cursor; **`[` / `]`**: Switch table tabs; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
+- **`:`**: Open live multi-line `pytae>` command prompt (run `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, or `name = ...` to create a new tab; double-`Enter` or `Ctrl+D` to execute; `↑`/`↓` for history)
 - **`s` / `S`**: Sort ascending/descending on focused column; **`i`**: Column stats popup
 - **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/selection, row, or entire active table (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
-- **`x`**: Reset pipeline, sort, and selection; **`q`**: Exit
+- **`X`**: Close active tab (e.g. `[out]` or any tab when multiple tabs are open); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
 
 In Python / IPython / Jupyter, configure display formatting with `pt.set_option(...)`:
 

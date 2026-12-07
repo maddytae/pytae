@@ -95,10 +95,10 @@ def test_help_unified_routing() -> None:
     assert "No dedicated help topic for keyword" in unknown_help
     assert "pytae -doc <phrase>" in unknown_help
 
-    # 7. Interactive browser and plotting -set keyword help
-    browse_help = get_keyword_help("browse")
-    assert "PYTAE CLI KEYWORD HELP: -browse" in browse_help
-    assert "pytae" in browse_help.lower()
+    # 7. Interactive explorer and plotting -set keyword help
+    explore_help = get_keyword_help("explore")
+    assert "PYTAE CLI KEYWORD HELP: -explore" in explore_help
+    assert "pytae" in explore_help.lower()
 
     set_help = get_keyword_help("set")
     assert "PYTAE CLI KEYWORD HELP: -set" in set_help

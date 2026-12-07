@@ -1,6 +1,6 @@
 """Lightweight in-process Pytae CLI pipeline evaluator (zero IPython dependency).
 
-Used by `tui_browser.py` (`:` live command prompt) and `pt.eval_cli()`.
+Used by `explore.py` (`:` live command prompt) and `pt.eval_cli()`.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def eval_cli(
             args.schema is not None,
             args.describe,
             args.glimpse,
-            args.browse,
+            args.explore,
             args.meta,
             args.diff is not None and not diff_is_rows,
             args.freq is not None,
@@ -212,6 +212,24 @@ def eval_cli(
         res_fig: Any = getattr(args, "_result_fig", None)
         if res_fig is not None:
             return res_fig
+        # Tabular inspection ops (-hist, -freq, -bar, -corr, -schema, -describe) still populate _result_frame;
+        # return that DataFrame when no file/clipboard sink (-o) was requested so `-explore` renders them in the grid!
+        res_tbl: Any = getattr(args, "_result_frame", None)
+        if res_tbl is not None and args.output is None and any(
+            [
+                args.hist is not None,
+                args.freq is not None,
+                args.bar is not None,
+                args.corr is not None,
+                args.schema is not None,
+                args.describe,
+            ]
+        ):
+            if isinstance(res_tbl, pl.LazyFrame):
+                return PytaeDataFrame(res_tbl.collect())
+            if isinstance(res_tbl, pl.DataFrame):
+                return PytaeDataFrame(res_tbl)
+            return PytaeDataFrame(pl.from_pandas(res_tbl))
         return None
 
     res_frame: Any = getattr(args, "_result_frame", None)
