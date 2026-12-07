@@ -345,16 +345,17 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
 
 
 def test_explore_close_tab_with_X(capsys):
-    """Verify `X` closes active tab when >1 tab is open, and guards the last remaining tab."""
+    """Verify `X` closes active tabs all the way down to empty canvas and frees RAM."""
     df1 = pl.DataFrame({"a": [1, 2]})
     df2 = pl.DataFrame({"b": [3, 4]})
 
-    # Start on [t1], close t1 ('X') -> switches to t2; press 'X' on sole remaining tab -> guard message; exit via Q
+    # Start on [t1], close t1 ('X') -> switches to t2; close t2 ('X') -> empty canvas; exit via Q
     keys = iter(["X", "X", "Q"])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "PYTAE -i :: t2 (2 rows x 1 cols," in out
-    assert "Cannot close the only open tab" in out
+    assert "Closed 't2' (freed " in out
+    assert "PYTAE -i :: (no tables loaded)" in out
 
 
 def test_explore_hist_and_freq_render_in_grid(capsys):

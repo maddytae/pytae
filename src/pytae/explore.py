@@ -880,10 +880,10 @@ def explore_dataframe(
 
             tab_hint = "[[/]:Tab] " if multi_table else ""
             out_hint = " [x:Close out]" if ("out" in tab_names and len(tab_names) > 1) else ""
-            close_hint = " [X:Close]" if multi_table else ""
+            close_hint = " [X:Close]" if tab_names else ""
             help_line = (
                 f" {tab_hint}[v:Sel] [:Cmd] [s/S:Sort] [i:Stats] "
-                f"[c/C/r/R/a/A:Copy]{out_hint}{close_hint} [?:Help] [Q:Exit]"
+                f"[c/r/a:Copy]{out_hint}{close_hint} [?:Help] [Q:Exit]"
             )
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
@@ -1574,9 +1574,9 @@ def explore_dataframe(
                     gc.collect()
                     notice_msg = f"Closed '[out]' (freed {_format_mem_size(freed_bytes)})"
             elif key == "X":
-                # Close active tab when multiple tables are open and immediately release its RAM
-                if len(tab_names) <= 1:
-                    notice_msg = "Cannot close the only open tab (press 'Q' to exit)"
+                # Close active tab (including the last remaining table) and immediately release its RAM
+                if not tab_names:
+                    notice_msg = "No open tables (press ':' to load or 'Q' to exit)"
                 else:
                     closed_name = tab_names.pop(active_tab_idx)
                     freed_df = tab_frames.pop(closed_name, None)
@@ -1585,21 +1585,34 @@ def explore_dataframe(
                     tab_views.pop(closed_name, None)
                     tab_cmds.pop(closed_name, None)
                     multi_table = len(tab_names) > 1
-                    active_tab_idx = min(active_tab_idx, len(tab_names) - 1)
-                    title = tab_names[active_tab_idx]
-                    if title != "out":
-                        last_source_tab = title
-                    raw_df = tab_frames[title]
-                    saved = tab_views.get(title)
-                    if saved is not None:
-                        display_df = saved["display_df"]
-                        sort_col = saved["sort_col"]
-                        sort_descending = saved["sort_descending"]
-                        selected_row_idx = saved["selected_row_idx"]
-                        row_offset = saved["row_offset"]
-                        selected_col_idx = saved["selected_col_idx"]
-                        col_offset = saved["col_offset"]
+                    if tab_names:
+                        active_tab_idx = min(active_tab_idx, len(tab_names) - 1)
+                        title = tab_names[active_tab_idx]
+                        if title != "out":
+                            last_source_tab = title
+                        raw_df = tab_frames[title]
+                        saved = tab_views.get(title)
+                        if saved is not None:
+                            display_df = saved["display_df"]
+                            sort_col = saved["sort_col"]
+                            sort_descending = saved["sort_descending"]
+                            selected_row_idx = saved["selected_row_idx"]
+                            row_offset = saved["row_offset"]
+                            selected_col_idx = saved["selected_col_idx"]
+                            col_offset = saved["col_offset"]
+                        else:
+                            display_df = raw_df
+                            sort_col = None
+                            sort_descending = False
+                            selected_row_idx = 0
+                            row_offset = 0
+                            selected_col_idx = 0
+                            col_offset = 0
                     else:
+                        active_tab_idx = 0
+                        title = "empty"
+                        last_source_tab = "empty"
+                        raw_df = pl.DataFrame()
                         display_df = raw_df
                         sort_col = None
                         sort_descending = False
@@ -1607,6 +1620,9 @@ def explore_dataframe(
                         row_offset = 0
                         selected_col_idx = 0
                         col_offset = 0
+                        find_matches = []
+                        find_match_pos = 0
+                        show_stats = False
                     sel_anchor = None
                     sel_visual_mode = False
                     chunk = pl.DataFrame()
