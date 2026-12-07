@@ -888,18 +888,13 @@ def explore_dataframe(
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
             out.append(f"\x1b[2K\x1b[90m{help_line.ljust(term_w)[:term_w]}\x1b[0m\n")
-            if cmd_mode and term_w >= 20:
-                if notice_msg:
-                    rule_label = f" {notice_msg} "
-                    rule_style = "\x1b[36m"
-                else:
-                    rule_label = " 2xEnter/Ctrl+d: run · Tab: complete · Ctrl+y: copy · Esc: cancel "
-                    rule_style = "\x1b[90m"
+            if cmd_mode and notice_msg and term_w >= 20:
+                rule_label = f" {notice_msg} "
                 max_lbl = max(0, term_w - 4)
                 if len(rule_label) > max_lbl:
                     rule_label = rule_label[: max(0, max_lbl - 1)] + " "
                 rem_rule = max(0, term_w - 2 - len(rule_label))
-                bottom_rule = f"\x1b[2K\x1b[90m──{rule_style}{rule_label}\x1b[90m{'─' * rem_rule}\x1b[0m"
+                bottom_rule = f"\x1b[2K\x1b[90m──\x1b[36m{rule_label}\x1b[90m{'─' * rem_rule}\x1b[0m"
             else:
                 bottom_rule = f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m"
             out.append(bottom_rule + ("\n" if has_below else ""))
