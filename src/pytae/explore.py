@@ -647,7 +647,7 @@ def explore_dataframe(
             prompt_extra = 0
             if cmd_mode:
                 n_cmd_lines = len(cmd_buf.split("\n"))
-                prompt_extra = 1 + min(8, max(1, n_cmd_lines))
+                prompt_extra = min(8, max(1, n_cmd_lines))
             elif find_mode or notice_msg:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
@@ -719,8 +719,8 @@ def explore_dataframe(
                 )
                 sel_label = f" | Selected: {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}"
 
-            # Render Screen Buffer
-            out: list[str] = ["\x1b[H"]  # Move to Top-Left (1,1)
+            # Render Screen Buffer (hide cursor during redraw to avoid flicker)
+            out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
 
             # 1. Header Banner
             active_cmd = tab_cmds.get(title, "")
@@ -836,7 +836,21 @@ def explore_dataframe(
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
             out.append(f"\x1b[2K\x1b[90m{help_line.ljust(term_w)[:term_w]}\x1b[0m\n")
-            out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
+            if cmd_mode and term_w >= 20:
+                if notice_msg:
+                    rule_label = f" {notice_msg} "
+                    rule_style = "\x1b[36m"
+                else:
+                    rule_label = " 2xEnter/Ctrl+d: run · Tab: complete · Ctrl+y: copy · Esc: cancel "
+                    rule_style = "\x1b[90m"
+                max_lbl = max(0, term_w - 4)
+                if len(rule_label) > max_lbl:
+                    rule_label = rule_label[: max(0, max_lbl - 1)] + " "
+                rem_rule = max(0, term_w - 2 - len(rule_label))
+                bottom_rule = f"\x1b[2K\x1b[90m──{rule_style}{rule_label}\x1b[90m{'─' * rem_rule}\x1b[0m"
+            else:
+                bottom_rule = f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m"
+            out.append(bottom_rule + ("\n" if has_below else ""))
 
             if stats_lines:
                 has_after_stats = cmd_mode or find_mode or bool(notice_msg)
@@ -854,32 +868,25 @@ def explore_dataframe(
                 if cur_li >= max_vis_lines:
                     line_win_start = cur_li - max_vis_lines + 1
                 vis_lines = c_lines[line_win_start : line_win_start + max_vis_lines]
-                hdr_label = " pytae>"
-                if notice_msg:
-                    hdr_hint = f"  {notice_msg}"
-                    hdr_style = "\x1b[0;36m"
-                else:
-                    hdr_hint = "  (2xEnter/Ctrl+d: run · Tab: complete · Ctrl+y: copy · Esc: cancel)"
-                    hdr_style = "\x1b[0;90m"
-                hdr_avail = max(0, term_w - len(hdr_label))
-                hdr_right = hdr_hint[:hdr_avail]
-                out.append(f"\x1b[2K\x1b[1;33m{hdr_label}{hdr_style}{hdr_right}\x1b[0m\n")
-                avail = max(10, term_w - 1)
+                cur_term_row: int | None = None
+                cur_term_col: int | None = None
                 for idx_v, line_txt in enumerate(vis_lines):
                     abs_li = line_win_start + idx_v
                     is_last_vis = idx_v == len(vis_lines) - 1
+                    prefix = " pytae> " if abs_li == 0 else "        "
+                    avail = max(10, term_w - len(prefix) - 1)
                     if abs_li == cur_li:
                         win_start = (cur_ci - avail + 1) if cur_ci >= avail else 0
                         vis_txt = line_txt[win_start : win_start + avail]
                         rel_cur = cur_ci - win_start
-                        before = vis_txt[:rel_cur]
-                        cur_ch = vis_txt[rel_cur] if rel_cur < len(vis_txt) else " "
-                        after = vis_txt[rel_cur + 1 :] if rel_cur < len(vis_txt) else ""
-                        rendered = f"\x1b[2K\x1b[1;33m{before}\x1b[7m{cur_ch}\x1b[27m{after}\x1b[0m"
+                        cur_term_row = 1 + sum(seg.count("\n") for seg in out)
+                        cur_term_col = 1 + len(prefix) + rel_cur
                     else:
                         vis_txt = line_txt[:avail]
-                        rendered = f"\x1b[2K\x1b[1;33m{vis_txt}\x1b[0m"
+                    rendered = f"\x1b[2K\x1b[1;33m{prefix}{vis_txt}\x1b[0m"
                     out.append(rendered + ("" if is_last_vis else "\n"))
+                if cur_term_row is not None and cur_term_col is not None:
+                    out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[3 q\x1b[?25h")
             elif find_mode:
                 if find_scope == "col":
                     f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
@@ -917,21 +924,33 @@ def explore_dataframe(
                     if query and total_cols > 0:
                         q_low = query.lower()
                         if find_scope == "header":
-                            # Jump to matching column name (exact first, then substring)
-                            col_hit: int | None = None
-                            for idx_c, cn in enumerate(col_names):
-                                if cn.lower() == q_low:
-                                    col_hit = idx_c
-                                    break
-                            if col_hit is None:
-                                for idx_c, cn in enumerate(col_names):
-                                    if q_low in cn.lower():
-                                        col_hit = idx_c
-                                        break
-                            if col_hit is not None:
-                                selected_col_idx = col_hit
-                                find_matches = []
+                            # Collect all matching column names so n/N cycles through e.g. col_a -> col_a_x
+                            col_hits = [
+                                (-1, idx_c) for idx_c, cn in enumerate(col_names) if q_low in cn.lower()
+                            ]
+                            if col_hits:
+                                find_matches = col_hits
+                                exact_i = next(
+                                    (i for i, (_, c_i) in enumerate(col_hits) if col_names[c_i].lower() == q_low),
+                                    None,
+                                )
+                                if exact_i is not None:
+                                    find_match_pos = exact_i
+                                else:
+                                    find_match_pos = next(
+                                        (i for i, (_, c_i) in enumerate(col_hits) if c_i >= selected_col_idx),
+                                        0,
+                                    )
+                                selected_col_idx = find_matches[find_match_pos][1]
+                                hit_col = col_names[selected_col_idx]
+                                if len(find_matches) > 1:
+                                    notice_msg = (
+                                        f"Column {find_match_pos + 1}/{len(find_matches)}: '{hit_col}' (n/N: next/prev)"
+                                    )
+                                else:
+                                    notice_msg = f"Column '{hit_col}'"
                             else:
+                                find_matches = []
                                 notice_msg = f"No column matching '{query}'"
                         elif find_scope == "col" and total_rows > 0:
                             # Search values in focused column only
@@ -1354,14 +1373,24 @@ def explore_dataframe(
                 find_buf = ""
             elif key == "n" and find_matches:
                 find_match_pos = (find_match_pos + 1) % len(find_matches)
-                selected_row_idx, selected_col_idx = find_matches[find_match_pos]
+                m_row, m_col = find_matches[find_match_pos]
+                selected_col_idx = m_col
                 hit_col = col_names[selected_col_idx] if selected_col_idx < len(col_names) else ""
-                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
+                if m_row >= 0:
+                    selected_row_idx = m_row
+                    notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
+                else:
+                    notice_msg = f"Column {find_match_pos + 1}/{len(find_matches)}: '{hit_col}'"
             elif key == "N" and find_matches:
                 find_match_pos = (find_match_pos - 1) % len(find_matches)
-                selected_row_idx, selected_col_idx = find_matches[find_match_pos]
+                m_row, m_col = find_matches[find_match_pos]
+                selected_col_idx = m_col
                 hit_col = col_names[selected_col_idx] if selected_col_idx < len(col_names) else ""
-                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
+                if m_row >= 0:
+                    selected_row_idx = m_row
+                    notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
+                else:
+                    notice_msg = f"Column {find_match_pos + 1}/{len(find_matches)}: '{hit_col}'"
             elif key == ":":
                 sel_anchor = None
                 sel_visual_mode = False
@@ -1516,8 +1545,8 @@ def explore_dataframe(
                     sel_visual_mode = False
 
     finally:
-        # Disable SGR mouse reporting, restore main screen buffer, and show cursor
-        sys.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+        # Disable SGR mouse reporting, restore default cursor shape & main screen buffer
+        sys.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[0 q\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
         if fd is not None and old_termios is not None:
             try:

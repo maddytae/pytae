@@ -543,6 +543,43 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "[out] (2 rows x 4" in out
 
 
+def test_explore_find_column_cycles_substring_matches(capsys):
+    """Verify `/` Jump to column matches both `col_a` and `col_a_x` and cycles via `n`/`N`."""
+    df = pl.DataFrame(
+        {
+            "id": [1, 2],
+            "col_a": ["a1", "a2"],
+            "other": ["o1", "o2"],
+            "col_a_x": ["ax1", "ax2"],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "down",  # move to row 2 (index 1)
+        "/",
+        "\t",  # all
+        "\t",  # header (Jump to column)
+        *"col_a",
+        "enter",  # lands on exact match 'col_a', row 2 stays intact
+        "c",  # copies 'a2'
+        "n",  # cycles to 'col_a_x', row 2 stays intact
+        "c",  # copies 'ax2'
+        "N",  # cycles back to 'col_a'
+        "c",  # copies 'a2'
+        "Q",
+    ])
+    explore_dataframe(df, title="col_find", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert copied == ["a2", "ax2", "a2"]
+    assert "Column 1/2: 'col_a'" in out
+    assert "Column 2/2: 'col_a_x'" in out
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []
