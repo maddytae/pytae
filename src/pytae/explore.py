@@ -366,8 +366,8 @@ def _format_help_ribbon(
     term_w: int,
 ) -> str:
     """Render a clean middot-separated bottom help ribbon with bright keys and pinned tail items."""
-    sep_plain = " · "
-    sep_ansi = "\x1b[0;90m · "
+    sep_plain = " | "
+    sep_ansi = "\x1b[0;90m | "
 
     def _fmt(pair: tuple[str, str]) -> tuple[str, int]:
         k, lbl = pair
@@ -920,7 +920,7 @@ def explore_dataframe(
 
             ribbon_items: list[tuple[str, str]] = []
             if multi_table:
-                ribbon_items.append(("Tab", "Switch"))
+                ribbon_items.append(("Tab", "Switch Tables"))
             ribbon_items.extend([
                 (":", "Cmd"),
                 ("/", "Find"),
