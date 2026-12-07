@@ -139,19 +139,20 @@ CHEATSHEET_TEXT = """\
   pytae sales.parquet -alias "customer=company, rep=name" -seed 42 # Readable deterministic aliases
   pytae hashed.parquet -mutate "disp = cust" -alias "disp=company" -seed 42 # Keep hash + add readable alias
 
-13. 🖥️ INTERACTIVE TERMINAL DATA EXPLORER (-explore)
+13. 🖥️ INTERACTIVE TERMINAL DATA EXPLORER (-i)
 --------------------------------------------------------------------------------
-  pytae data.parquet -explore                                     # Launch TUI explorer
-  pytae ord=orders.parquet cust=customers.csv -explore            # Multi-file tabbed explorer ([ / ] to switch)
-  # Inside -explore:
+  pytae data.parquet -i                                           # Launch interactive explorer
+  pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer ([ / ] to switch)
+  # Inside -i:
   #   Arrows / h,j,k,l        : Move cell cursor
   #   [ / ]                   : Switch between loaded table tabs
   #   Shift+Arrows / v        : Select rectangular range (Esc clears)
-  #   :                       : Live multi-line Pytae CLI prompt (2xEnter/Ctrl+D to run, ↑/↓ history)
+  #   :                       : Live multi-line Pytae CLI prompt (2xEnter/Ctrl+d to run, Ctrl+y copy, ↑/↓ history)
+  #   /                       : Find in column (Tab cycles: col -> anywhere -> column name; n/N next/prev)
   #   s / S                   : Sort asc/desc on focused column
   #   i                       : Column statistics popup
   #   c/C, r/R, a/A           : Copy cell/col/block, row, or all (lowercase=data, uppercase=+headers)
-  #   X                       : Close active tab (e.g. [out] or any tab when >1 tab is open)
+  #   x / X                   : Close [out] tab (x) or close active tab (X)
   #   Q                       : Exit explorer (Shift+q; Esc and lowercase q never exit)
 
 14. 📖 DOCUMENTATION SEARCH & MCP SERVER (-doc, -mcp)

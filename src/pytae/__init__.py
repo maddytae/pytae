@@ -19,7 +19,6 @@ from typing import Any
 
 from pytae.accessor import PandasPtAccessor, PolarsPtAccessor
 from pytae.dataframe import DataFrame, GroupedDataFrame
-from pytae.options import get_option, reset_options, set_option
 from pytae.other_utilities import format_glimpse
 from pytae.readers import (
     read,
@@ -636,7 +635,4 @@ __all__ = [
     "PolarsPtAccessor",
     "PandasPtAccessor",
     "eval_cli",
-    "set_option",
-    "get_option",
-    "reset_options",
 ]

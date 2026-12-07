@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import io
 import os
 import re
@@ -236,8 +237,8 @@ def _run_pipeline_cmd(
     command produced non-tabular output (e.g. ``-shape`` or ``-o file.parquet``).
     """
     flat_cmd = _flatten_pipeline_cmd(cmd)
-    if re.search(r"(?:^|\s)-(?:explore|browse)(?:\s|$)", flat_cmd):
-        raise ValueError("nested -explore is not supported inside ':' prompt")
+    if re.search(r"(?:^|\s)-(?:i|explore|browse)(?:\s|$)", flat_cmd):
+        raise ValueError("nested -i is not supported inside ':' prompt")
 
     from pytae._cli_eval import eval_cli
     from pytae.dataframe import DataFrame as PytaeDataFrame
@@ -353,15 +354,34 @@ def _format_tab_bar(tab_names: list[str], active_idx: int, max_chars: int = 36) 
     return f"{prefix}{mid}{suffix} ({active_idx + 1}/{len(tab_names)})"
 
 
+def _format_help_overlay() -> list[str]:
+    """Build a compact quick-help drawer for `?` inside `pytae -i`."""
+    return [
+        " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
+        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   g/G (top/end)   Mouse wheel/click",
+        " Tabs:   [ / ] switch tab    x close [out]     X close active tab (frees RAM)",
+        " Find:   / find in col (Tab: col -> anywhere -> col name)   n / N next/prev",
+        " View:   s / S sort asc/desc   i column stats   Enter peek full cell value",
+        " Select: v + Arrows (or Shift+Arrows) range select   Esc clear selection",
+        " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
+        " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc cancel)",
+        "         Tab complete flags/cols/tabs   Ctrl+y copy cmd   Up/Down history",
+        "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
+        "         !ls / !pwd / !cd <dir>  (shell commands)",
+        " Exit:   Q (Shift+q) or Ctrl+C",
+    ]
+
+
 def explore_dataframe(
     df: Any,
-    title: str = "pytae explore",
+    title: str = "pytae",
     output_fn: Callable[[str], None] = print,
     *,
     input_fn: Callable[[], str] | None = None,
     clipboard_fn: Callable[[str], bool] | None = None,
     max_copy_rows: int = _EXCEL_MAX_ROWS,
     tables: dict[str, Any] | None = None,
+    allow_empty: bool = False,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -385,54 +405,72 @@ def explore_dataframe(
     - ``Q`` / ``Ctrl+C``: Exit explorer (``Esc`` and lowercase ``q`` never exit accidentally)
     """
     if df is None:
-        output_fn("pytae explore: no data to explore.")
-        return
-
-    # Normalize single DataFrame or dict of named tables
-    tab_names: list[str] = []
-    tab_frames: dict[str, pl.DataFrame] = {}
-    if isinstance(df, dict):
-        if not df:
-            output_fn(f"{title}: empty table set")
+        if not allow_empty:
+            output_fn("pytae explore: no data to explore.")
             return
-        for tname, tobj in df.items():
-            try:
-                tab_frames[str(tname)] = _extract_polars(tobj)
-                tab_names.append(str(tname))
-            except Exception as exc:
-                output_fn(f"pytae explore error: cannot convert table '{tname}': {exc}")
-                return
+        tab_names: list[str] = []
+        tab_frames: dict[str, pl.DataFrame] = {}
         active_tab_idx = 0
-        raw_df = tab_frames[tab_names[0]]
-        title = tab_names[0]
+        raw_df = pl.DataFrame()
+        title = "empty"
     else:
-        try:
-            raw_df = _extract_polars(df)
-        except Exception as exc:
-            output_fn(f"pytae explore error: cannot convert object to table: {exc}")
-            return
-        if tables:
-            tab_names.append(title)
-            tab_frames[title] = raw_df
-            for tname, tobj in tables.items():
-                if str(tname) not in tab_frames:
+        # Normalize single DataFrame or dict of named tables
+        tab_names = []
+        tab_frames = {}
+        if isinstance(df, dict):
+            if not df:
+                if not allow_empty:
+                    output_fn(f"{title}: empty table set")
+                    return
+                active_tab_idx = 0
+                raw_df = pl.DataFrame()
+                title = "empty"
+            else:
+                for tname, tobj in df.items():
                     try:
                         tab_frames[str(tname)] = _extract_polars(tobj)
                         tab_names.append(str(tname))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        output_fn(f"pytae explore error: cannot convert table '{tname}': {exc}")
+                        return
+                active_tab_idx = 0
+                raw_df = tab_frames[tab_names[0]]
+                title = tab_names[0]
         else:
-            tab_names = [title]
-            tab_frames[title] = raw_df
-        active_tab_idx = 0
+            try:
+                raw_df = _extract_polars(df)
+            except Exception as exc:
+                output_fn(f"pytae explore error: cannot convert object to table: {exc}")
+                return
+            if tables:
+                tab_names.append(title)
+                tab_frames[title] = raw_df
+                for tname, tobj in tables.items():
+                    if str(tname) not in tab_frames:
+                        try:
+                            tab_frames[str(tname)] = _extract_polars(tobj)
+                            tab_names.append(str(tname))
+                        except Exception:
+                            pass
+            else:
+                tab_names = [title]
+                tab_frames[title] = raw_df
+            active_tab_idx = 0
+
+    # Release caller container references so closing a tab with X/x immediately frees its RAM
+    df = None
+    tables = None
 
     raw_rows, total_cols = raw_df.shape
-    if raw_rows == 0 or total_cols == 0:
+    if not allow_empty and (raw_rows == 0 or total_cols == 0):
         output_fn(f"{title}: empty table (0 rows x {total_cols} cols)")
         return
 
     # Fallback to standard head preview if stdout or stdin is not an interactive terminal
     if input_fn is None and (not sys.stdout.isatty() or not sys.stdin.isatty()):
+        if not tab_names:
+            output_fn("pytae -i: interactive terminal required.")
+            return
         output_fn(f"--- {title} ({raw_rows:,} rows x {total_cols} cols) ---")
         output_fn(str(raw_df.head(50)))
         return
@@ -448,7 +486,7 @@ def explore_dataframe(
     display_df = raw_df
     sort_col: str | None = None
     sort_descending: bool = False
-    cmd_mode: bool = False
+    cmd_mode: bool = not tab_names
     cmd_buf: str = ""
     cmd_cursor: int = 0
     cmd_history: list[str] = []
@@ -461,7 +499,7 @@ def explore_dataframe(
     find_match_pos: int = 0
     show_stats: bool = False
     shell_overlay: list[str] = []
-    notice_msg: str = ""
+    notice_msg: str = "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls" if not tab_names else ""
 
     row_offset = 0
     selected_row_idx = 0
@@ -643,11 +681,10 @@ def explore_dataframe(
                 stats_lines = _format_column_stats(display_df, col_names[selected_col_idx])
 
             # Base chrome (7): Title (1), Header (1), Dtype (1), Divider (1), Top Help Rule (1), Help Bar (1), Bottom Help Rule (1)
-            # Plus optional stats/shell drawer and optional pytae> prompt or notice below the help ribbon
+            # Plus optional stats/shell drawer and optional pytae> prompt (25% of screen height) or notice below the help ribbon
             prompt_extra = 0
             if cmd_mode:
-                n_cmd_lines = len(cmd_buf.split("\n"))
-                prompt_extra = min(8, max(1, n_cmd_lines))
+                prompt_extra = max(2, min(max(4, term_h // 4), term_h - 9))
             elif find_mode or notice_msg:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
@@ -732,16 +769,19 @@ def explore_dataframe(
             cmd_label = f" | {active_cmd}" if active_cmd else ""
             row_count_label = f"{total_rows:,} rows"
             mem_label = _format_mem_size(int(display_df.estimated_size()))
-            title_display = _format_tab_bar(tab_names, active_tab_idx) if multi_table else title
-            base_banner = (
-                f" PYTAE EXPLORE :: {title_display} ({row_count_label} x {total_cols} cols, {mem_label})"
-                f"{sel_label}{sort_label}"
-            )
-            if len(base_banner) + len(cmd_label) > term_w and (active_cmd or multi_table or sel_label):
+            if not tab_names:
+                base_banner = " PYTAE -i :: (no tables loaded)"
+            else:
+                title_display = _format_tab_bar(tab_names, active_tab_idx) if multi_table else title
                 base_banner = (
-                    f" PYTAE EXPLORE :: {title_display} ({row_count_label} x {total_cols}c, {mem_label})"
+                    f" PYTAE -i :: {title_display} ({row_count_label} x {total_cols} cols, {mem_label})"
                     f"{sel_label}{sort_label}"
                 )
+                if len(base_banner) + len(cmd_label) > term_w and (active_cmd or multi_table or sel_label):
+                    base_banner = (
+                        f" PYTAE -i :: {title_display} ({row_count_label} x {total_cols}c, {mem_label})"
+                        f"{sel_label}{sort_label}"
+                    )
             if cmd_label:
                 rem_banner = term_w - len(base_banner)
                 if rem_banner >= len(cmd_label):
@@ -786,6 +826,16 @@ def explore_dataframe(
 
             # 3. Data Rows
             chunk_rows = chunk.shape[0]
+            empty_hints = (
+                [
+                    " No tables loaded yet. Press ':' (or type below) to load data:",
+                    "   p = sample:penguins",
+                    "   df = path/to/file.parquet",
+                    "   !ls",
+                ]
+                if not tab_names
+                else []
+            )
             for r_idx in range(visible_data_rows):
                 if r_idx < chunk_rows:
                     abs_row_zero = row_offset + r_idx
@@ -820,6 +870,8 @@ def explore_dataframe(
                         else:
                             row_parts.append(disp_val)
                     out.append(f"\x1b[2K{' '.join(row_parts)}\n")
+                elif r_idx < len(empty_hints):
+                    out.append(f"\x1b[2K\x1b[90m{empty_hints[r_idx][:term_w]}\x1b[0m\n")
                 else:
                     out.append(f"\x1b[2K\x1b[90m{'~'.rjust(idx_w)}\x1b[0m\n")
 
@@ -831,7 +883,7 @@ def explore_dataframe(
             close_hint = " [X:Close]" if multi_table else ""
             help_line = (
                 f" {tab_hint}[v:Sel] [:Cmd] [s/S:Sort] [i:Stats] "
-                f"[c/C/r/R/a/A:Copy]{out_hint}{close_hint} [Q:Exit]"
+                f"[c/C/r/R/a/A:Copy]{out_hint}{close_hint} [?:Help] [Q:Exit]"
             )
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
@@ -863,28 +915,32 @@ def explore_dataframe(
             if cmd_mode:
                 cmd_cursor = max(0, min(cmd_cursor, len(cmd_buf)))
                 c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
-                max_vis_lines = 8
+                max_vis_lines = max(1, prompt_extra)
                 line_win_start = 0
                 if cur_li >= max_vis_lines:
                     line_win_start = cur_li - max_vis_lines + 1
                 vis_lines = c_lines[line_win_start : line_win_start + max_vis_lines]
                 cur_term_row: int | None = None
                 cur_term_col: int | None = None
-                for idx_v, line_txt in enumerate(vis_lines):
-                    abs_li = line_win_start + idx_v
-                    is_last_vis = idx_v == len(vis_lines) - 1
-                    prefix = " pytae> " if abs_li == 0 else "        "
-                    avail = max(10, term_w - len(prefix) - 1)
-                    if abs_li == cur_li:
-                        win_start = (cur_ci - avail + 1) if cur_ci >= avail else 0
-                        vis_txt = line_txt[win_start : win_start + avail]
-                        rel_cur = cur_ci - win_start
-                        cur_term_row = 1 + sum(seg.count("\n") for seg in out)
-                        cur_term_col = 1 + len(prefix) + rel_cur
+                for idx_v in range(max_vis_lines):
+                    is_last_pane_row = idx_v == max_vis_lines - 1
+                    if idx_v < len(vis_lines):
+                        line_txt = vis_lines[idx_v]
+                        abs_li = line_win_start + idx_v
+                        prefix = " pytae> " if abs_li == 0 else "        "
+                        avail = max(10, term_w - len(prefix) - 1)
+                        if abs_li == cur_li:
+                            win_start = (cur_ci - avail + 1) if cur_ci >= avail else 0
+                            vis_txt = line_txt[win_start : win_start + avail]
+                            rel_cur = cur_ci - win_start
+                            cur_term_row = 1 + sum(seg.count("\n") for seg in out)
+                            cur_term_col = 1 + len(prefix) + rel_cur
+                        else:
+                            vis_txt = line_txt[:avail]
+                        rendered = f"\x1b[2K\x1b[1;33m{prefix}{vis_txt}\x1b[0m"
                     else:
-                        vis_txt = line_txt[:avail]
-                    rendered = f"\x1b[2K\x1b[1;33m{prefix}{vis_txt}\x1b[0m"
-                    out.append(rendered + ("" if is_last_vis else "\n"))
+                        rendered = "\x1b[2K"
+                    out.append(rendered + ("" if is_last_pane_row else "\n"))
                 if cur_term_row is not None and cur_term_col is not None:
                     out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[3 q\x1b[?25h")
             elif find_mode:
@@ -1051,6 +1107,8 @@ def explore_dataframe(
                                     new_df, status_text = _load_or_eval_tab_rhs(src_df, t_rhs, tables=tab_frames)
                                     cmd_label_val = ""
                                 else:
+                                    if not tab_names:
+                                        raise ValueError("No table loaded yet — load one first, e.g. p = sample:penguins")
                                     t_name = "out"
                                     new_df, status_text = _apply_view(
                                         src_df, expr, None, False, tables=tab_frames if multi_table else None
@@ -1060,15 +1118,16 @@ def explore_dataframe(
                                     cmd_history.append(expr)
                                 if new_df is not None:
                                     # Save current tab's sort & cursor before switching to target tab
-                                    tab_views[title] = {
-                                        "display_df": display_df,
-                                        "sort_col": sort_col,
-                                        "sort_descending": sort_descending,
-                                        "selected_row_idx": selected_row_idx,
-                                        "row_offset": row_offset,
-                                        "selected_col_idx": selected_col_idx,
-                                        "col_offset": col_offset,
-                                    }
+                                    if title in tab_frames:
+                                        tab_views[title] = {
+                                            "display_df": display_df,
+                                            "sort_col": sort_col,
+                                            "sort_descending": sort_descending,
+                                            "selected_row_idx": selected_row_idx,
+                                            "row_offset": row_offset,
+                                            "selected_col_idx": selected_col_idx,
+                                            "col_offset": col_offset,
+                                        }
                                     tab_frames[t_name] = new_df
                                     tab_views.pop(t_name, None)
                                     if cmd_label_val:
@@ -1170,8 +1229,13 @@ def explore_dataframe(
             # Clear transient notice on next navigation/action key
             notice_msg = ""
 
-            if shell_overlay and key in ("esc", "enter"):
+            if shell_overlay and key in ("esc", "enter", "?"):
                 shell_overlay = []
+                continue
+
+            if key == "?":
+                show_stats = False
+                shell_overlay = _format_help_overlay()
                 continue
 
             if show_stats and key in ("i", "I", "esc", "enter"):
@@ -1480,7 +1544,9 @@ def explore_dataframe(
                 # Safely close ONLY the ephemeral `[out]` tab (works from any tab, never closes real tables)
                 if "out" in tab_names and len(tab_names) > 1:
                     tab_names.remove("out")
-                    tab_frames.pop("out", None)
+                    freed_df = tab_frames.pop("out", None)
+                    freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
+                    del freed_df
                     tab_views.pop("out", None)
                     tab_cmds.pop("out", None)
                     multi_table = len(tab_names) > 1
@@ -1509,13 +1575,18 @@ def explore_dataframe(
                         sel_visual_mode = False
                     else:
                         active_tab_idx = tab_names.index(title)
+                    chunk = pl.DataFrame()
+                    gc.collect()
+                    notice_msg = f"Closed '[out]' (freed {_format_mem_size(freed_bytes)})"
             elif key == "X":
-                # Close active tab when multiple tables are open
+                # Close active tab when multiple tables are open and immediately release its RAM
                 if len(tab_names) <= 1:
                     notice_msg = "Cannot close the only open tab (press 'Q' to exit)"
                 else:
                     closed_name = tab_names.pop(active_tab_idx)
-                    tab_frames.pop(closed_name, None)
+                    freed_df = tab_frames.pop(closed_name, None)
+                    freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
+                    del freed_df
                     tab_views.pop(closed_name, None)
                     tab_cmds.pop(closed_name, None)
                     multi_table = len(tab_names) > 1
@@ -1543,6 +1614,9 @@ def explore_dataframe(
                         col_offset = 0
                     sel_anchor = None
                     sel_visual_mode = False
+                    chunk = pl.DataFrame()
+                    gc.collect()
+                    notice_msg = f"Closed '{closed_name}' (freed {_format_mem_size(freed_bytes)})"
 
     finally:
         # Disable SGR mouse reporting, restore default cursor shape & main screen buffer

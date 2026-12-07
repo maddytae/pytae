@@ -258,19 +258,6 @@ def _extract_doc_chunks() -> list[dict[str, str]]:
                 "```"
             ),
         },
-        {
-            "topic": "options",
-            "title": "Display Options: pt.set_option / pt.get_option / pt.reset_options",
-            "category": "python",
-            "syntax": "pt.set_option(max_rows=20, float_precision=2, comma=True, save=False)",
-            "keywords": "options set_option get_option reset_options max_rows max_cols float_precision comma formatting display",
-            "content": (
-                "Configure DataFrame display formatting in Python, IPython, and Jupyter:\n"
-                "- `pt.set_option(max_rows=20, max_cols=12, float_precision=2, comma=True)`\n"
-                "- `pt.set_option(comma=True, save=True)` persists settings to `~/.pytae/config.json`.\n"
-                "- `pt.get_option()` / `pt.reset_options()` inspect or reset display options.\n"
-            ),
-        },
     ]
     for pv in python_verbs:
         syns = SYNONYMS.get(pv["topic"], [])

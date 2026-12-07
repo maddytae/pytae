@@ -1666,22 +1666,33 @@ def _process_path(
                 )
             if is_clip:
                 clip_action = lambda d=described: _copy_df_to_clipboard(_apply_round(d, args.round_ndigits), index=True)
-        elif op == "explore":
+        elif op == "interactive":
             from pytae.explore import explore_dataframe
 
+            is_last_op = idx == len(op_order) - 1
             if frames and len(frames) > 1 and pipeline._pldf is None and pipeline._df is None:
+                owned_frames = dict(frames)
+                if is_last_op:
+                    frames.clear()
                 explore_dataframe(
-                    frames,
+                    owned_frames,
                     title="multi-table",
                     output_fn=lambda msg: _output_text(msg, args),
                 )
             else:
                 explore_title = getattr(args, "_table_name", None) or (str(path) if path is not None else "pipeline")
+                cur_frame = pipeline.current_frame()
+                owned_tables = dict(frames) if (frames and len(frames) > 1) else None
+                if is_last_op:
+                    pipeline._pldf = None
+                    pipeline._df = None
+                    if frames:
+                        frames.clear()
                 explore_dataframe(
-                    pipeline.current_frame(),
+                    cur_frame,
                     title=explore_title,
                     output_fn=lambda msg: _output_text(msg, args),
-                    tables=frames if frames and len(frames) > 1 else None,
+                    tables=owned_tables,
                 )
         elif op == "glimpse":
             from pytae.other_utilities import format_glimpse

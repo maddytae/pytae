@@ -189,7 +189,7 @@ _CLI_FLAGS = {
     "-facet",
     "-plot",
     "-set",
-    "-explore",
+    "-i",
     "-doc",
     "-mcp",
     "-check",
@@ -441,8 +441,8 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         help="print pandas describe() summary (count/mean/std/min/quartiles/max)",
     )
     parser.add_argument(
-        "-explore",
-        dest="explore",
+        "-i",
+        dest="interactive",
         action=_OrderedFlag,
         help="launch interactive terminal data explorer with multi-file tabs, live ':' CLI prompt, range copy, and stats",
     )
@@ -1032,9 +1032,9 @@ def main(argv: list[str] | None = None) -> int:
         return run_mcp_server()
 
     # Retired REPL / .pt script flags
-    if raw_argv and raw_argv[0] in ("-i", "--interactive", "-interactive", "-repl", "--repl"):
+    if raw_argv and raw_argv[0] in ("--interactive", "-interactive", "-repl", "--repl"):
         parser = build_parser()
-        parser.error("'pytae -i' has been retired; use IPython with 'import pytae as pt'.")
+        parser.error("The standalone REPL has been retired; use 'pytae <path> -i' for interactive exploration.")
 
     if raw_argv and raw_argv[0] in ("-run", "--run"):
         parser = build_parser()
@@ -1068,10 +1068,11 @@ def main(argv: list[str] | None = None) -> int:
         (("-od",), "'-od' is not recognized; use '-out_dir <dir>' instead"),
         (("-out-dir",), "'-out-dir' is not recognized; use '-out_dir <dir>' instead"),
         (("-examples",), "'-examples' is not recognized; use '-cheatsheet' instead"),
-        (("-browse",), "'-browse' has been retired; use '-explore' instead"),
+        (("-browse",), "'-browse' has been retired; use '-i' instead"),
+        (("-explore",), "'-explore' has been renamed to '-i'"),
         (("-limit",), "'-limit' is not recognized; use '-nrows <N>' instead"),
         (("-tolerance",), "'-tolerance' is not recognized; use '-tol <threshold>' instead"),
-        (("-i", "-repl", "-interactive"), "The standalone REPL has been retired; use IPython with 'import pytae as pt'"),
+        (("-repl", "-interactive"), "The standalone REPL has been retired; use 'pytae <path> -i' instead"),
         (("-query",), "'-query' has been removed; use '-filter' instead"),
         (("-qry",), "'-qry' has been removed; use '-filter' instead"),
         (("-unique",), "'-unique' has been removed; use '-distinct' instead"),
@@ -1199,13 +1200,18 @@ def main(argv: list[str] | None = None) -> int:
     raw_paths = args.path if isinstance(args.path, list) else ([args.path] if args.path else [])
 
     if not raw_paths:
+        if args.interactive:
+            from pytae.explore import explore_dataframe
+
+            explore_dataframe(None, title="pytae", allow_empty=True)
+            return 0
         if _is_stdin_piped():
             raw_paths = ["-"]
             args.path = ["-"]
         else:
             parser.error("the following arguments are required: path")
 
-    is_relational = bool(args.join or args.concat or ((args.sql or args.explore) and len(raw_paths) > 1))
+    is_relational = bool(args.join or args.concat or ((args.sql or args.interactive) and len(raw_paths) > 1))
 
     if args.meta and (is_relational or len(raw_paths) > 1):
         parser.error("-meta cannot be used with multiple files")
@@ -1214,8 +1220,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.concat and len(raw_paths) < 2 and not any(ch in str(raw_paths[0]) for ch in "*?["):
         parser.error("-concat requires at least two input tables")
     if is_relational:
-        if not op_order or op_order[0] not in ("join", "sql", "concat", "explore"):
-            parser.error("multi-table mode requires -join, -concat, -sql, or -explore as its first operation")
+        if not op_order or op_order[0] not in ("join", "sql", "concat", "interactive"):
+            parser.error("multi-table mode requires -join, -concat, -sql, or -i as its first operation")
         if is_file and out_target is not None and out_target.lower() in _FORMAT_SHORTHANDS:
             parser.error(f"-o {out_target}: in multi-table mode, an explicit output file path is required")
 
@@ -1227,7 +1233,7 @@ def main(argv: list[str] | None = None) -> int:
             args.nulls,
             args.schema,
             args.describe,
-            args.explore,
+            args.interactive,
             args.glimpse,
             args.distinct is not None,
             args.dups is not None,
@@ -1279,7 +1285,7 @@ def main(argv: list[str] | None = None) -> int:
             args.nulls,
             args.schema,
             args.describe,
-            args.explore,
+            args.interactive,
             show_all,
             args.distinct is not None,
             args.dups is not None,

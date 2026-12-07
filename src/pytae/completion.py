@@ -47,7 +47,7 @@ _pytae() {
         "-describe[Print summary statistics]"
         "-glimpse[Transposed schema and preview]"
         "-meta[Extract file metadata]"
-        "-explore[Interactive terminal data explorer]"
+        "-i[Interactive terminal data explorer]"
         "-freq[Frequency table for categorical columns]:column:"
         "-hist[ASCII histogram for numeric column]:column:"
         "-bar[ASCII horizontal bar chart]:spec:"
@@ -83,7 +83,7 @@ fi
 
 BASH_COMPLETION = """_pytae_completion() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
-    local flags="-filter -mutate -select -rename -by -agg -arrange -distinct -dups -outliers -count -join -concat -long -wide -complete -pivot -explode -assert -dropna -fillna -clean_columns -mask -unmask -alias -head -tail -sample -shape -cols -dtype -nulls -schema -describe -glimpse -meta -explore -freq -hist -bar -scatter -corr -facet -plot -set -diff -sql -o -check -doc -mcp -time -cheatsheet -version -help --install-completion --completion"
+    local flags="-filter -mutate -select -rename -by -agg -arrange -distinct -dups -outliers -count -join -concat -long -wide -complete -pivot -explode -assert -dropna -fillna -clean_columns -mask -unmask -alias -head -tail -sample -shape -cols -dtype -nulls -schema -describe -glimpse -meta -i -freq -hist -bar -scatter -corr -facet -plot -set -diff -sql -o -check -doc -mcp -time -cheatsheet -version -help --install-completion --completion"
 
     if [[ "${cur}" == -* ]] ; then
         COMPREPLY=( $(compgen -W "${flags}" -- "${cur}") )
@@ -132,7 +132,7 @@ complete -c pytae -s schema -d "Print column schema summary"
 complete -c pytae -s describe -d "Print summary statistics"
 complete -c pytae -s glimpse -d "Transposed schema and preview"
 complete -c pytae -s meta -d "Extract file metadata"
-complete -c pytae -s explore -d "Interactive terminal data explorer"
+complete -c pytae -s i -d "Interactive terminal data explorer"
 complete -c pytae -s freq -d "Frequency table for categorical columns"
 complete -c pytae -s hist -d "ASCII histogram for numeric column"
 complete -c pytae -s bar -d "ASCII horizontal bar chart"

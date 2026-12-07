@@ -588,41 +588,42 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-diff"],
     ),
-    "explore": KeywordHelp(
-        name="explore",
-        flag="-explore",
-        syntax="pytae <path> [path2 ...] -explore",
+    "i": KeywordHelp(
+        name="i",
+        flag="-i",
+        syntax="pytae <path> [path2 ...] -i",
         summary="Launch full-screen interactive terminal data explorer.",
         description=(
             "Launches an interactive full-screen alternate-screen buffer data explorer.\n"
             "- Sticky row index and column header pins while scrolling.\n"
             "- Navigation with arrow keys, mouse/trackpad scroll & cell click, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
             "- Live sorting: press 's' to cycle (ASC, DESC, None) or 'S' to sort DESC on the focused column.\n"
-            "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -explore`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with '[' / ']' (all aliases available in ':').\n"
-            "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+D runs, Tab completes flags/columns/tabs) or `!shell` commands (`!pwd`, `!ls`, `!cd ...`) against the original table(s), with full cursor editing and Up/Down command history.\n"
+            "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -i`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with '[' / ']' (all aliases available in ':').\n"
+            "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+d runs, Tab completes flags/columns/tabs, Ctrl+y copies command) or `!shell` commands (`!pwd`, `!ls`, `!cd ...`) against the original table(s), with full cursor editing and Up/Down command history.\n"
             "- Quick find & cell peek: press '/' to search values in the focused column (press Tab to cycle scope: focused col -> anywhere in table -> jump to column; 'n'/'N' for next/prev match), and press Enter on any cell to inspect its full untruncated value.\n"
             "- Column stats popup: press 'i' to inspect nulls, unique count, numeric quantiles, or top values.\n"
             "- Range selection: use Shift+Arrows (or 'v' + arrows) to highlight a rectangular block.\n"
             "- Clipboard copy (lowercase = data only, uppercase = with headers): 'c'/'C' (cell/col or selection), 'r'/'R' (row), 'a'/'A' (entire active/filtered table, up to 1,048,576 rows incl. header).\n"
-            "- Press 'X' to close the active tab (e.g. `[out]` or any tab when multiple tabs are open), and 'Q' (Shift+q) or Ctrl+C to exit back to terminal."
+            "- Press 'X' to close the active tab (e.g. `[out]` or any tab when multiple tabs are open), 'x' to close `[out]` from any tab, and 'Q' (Shift+q) or Ctrl+C to exit back to terminal."
         ),
         options=[
             "Arrow keys / h,j,k,l : Move focused row and column.",
             "[ / ] : Switch between loaded table tabs (multi-file mode).",
             "Shift+Arrows / v : Select a rectangular cell range (Esc clears selection).",
-            ": : Open live multi-line Pytae CLI command prompt (always runs on raw table; 2xEnter/Ctrl+D to run, Up/Down for history, Esc to cancel).",
+            ": : Open live multi-line Pytae CLI command prompt (always runs on raw table; 2xEnter/Ctrl+d to run, Ctrl+y to copy, Up/Down for history, Esc to cancel).",
+            "/ : Find in focused column (Tab cycles scope: col -> anywhere -> column name; n/N next/prev match).",
             "s / S : Toggle sort (ASC -> DESC -> None) or sort DESC on focused column.",
             "i : Toggle inline column statistics panel for focused column.",
             "c / C : Copy cell/block without headers (c) or column/block with headers (C).",
             "r / R : Copy focused row as TSV without headers (r) or with headers (R).",
             "a / A : Copy entire active/filtered table as TSV without headers (a) or with headers (A).",
-            "X : Close active tab (e.g. [out] or any tab when >1 tab is open).",
+            "x / X : Close [out] tab (x) or close active tab (X).",
             "Q / Ctrl+C : Exit interactive data explorer (Esc and lowercase 'q' never exit accidentally).",
         ],
         examples=[
-            "pytae data.parquet -explore",
-            'pytae data.parquet -filter "body_mass_g > 4000" -explore',
-            "pytae ord=orders.parquet cust=customers.csv -explore",
+            "pytae data.parquet -i",
+            'pytae data.parquet -filter "body_mass_g > 4000" -i',
+            "pytae ord=orders.parquet cust=customers.csv -i",
         ],
         see_also=["-head", "-tail", "-glimpse", "-describe"],
     ),
@@ -1326,18 +1327,18 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         syntax="pytae -quick_start",
         summary="Interactive quick-start tutorial and essential cheat sheet recipes.",
         description=(
-            "Provides an instant cheat sheet of core Pytae CLI verbs, interactive `-explore` controls,\n"
+            "Provides an instant cheat sheet of core Pytae CLI verbs, interactive `-i` controls,\n"
             "and built-in sample dataset commands."
         ),
         options=[
             "pytae -cheatsheet : Display full terminal quick-reference cheatsheet.",
-            "pytae sample:penguins -explore : Launch the interactive terminal data explorer.",
+            "pytae sample:penguins -i : Launch the interactive terminal data explorer.",
         ],
         examples=[
             "pytae -quick_start",
-            "pytae sample:penguins -explore",
+            "pytae sample:penguins -i",
         ],
-        see_also=["-help", "-cheatsheet", "-explore"],
+        see_also=["-help", "-cheatsheet", "-i"],
     ),
     "set": KeywordHelp(
         name="set",
@@ -1346,8 +1347,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         summary="Configure CLI -plot axes, labels, limits, tick formatting, grids, and data labels.",
         description=(
             "In CLI pipelines (`-set`, must follow `-plot`), mirrors `Plotter.set()` to style axes, labels, "
-            "formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), tick rotation (`xrot`), grids, and `data_labels`.\n"
-            "For Python DataFrame display options, use `pt.set_option(max_rows=..., float_precision=..., comma=True)`."
+            "formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), tick rotation (`xrot`), grids, and `data_labels`."
         ),
         options=[
             "on=all|primary|secondary|A|A^ : Target subplot(s) for styling.",
@@ -1385,10 +1385,13 @@ KEYWORD_ALIASES: dict[str, str] = {
     "verbose": "output",
     "-verbose": "output",
     "--verbose": "output",
-    "i": "explore",
-    "-i": "explore",
-    "--interactive": "explore",
-    "interactive": "explore",
+    "explore": "i",
+    "-explore": "i",
+    "tui": "i",
+    "-tui": "i",
+    "-i": "i",
+    "--interactive": "i",
+    "interactive": "i",
     "-repl": "repl",
     "--repl": "repl",
     "o": "output",

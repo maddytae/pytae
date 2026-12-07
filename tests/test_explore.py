@@ -22,7 +22,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     keys = iter(["down", "right", "s", "s", "s", "esc", "q", "Q"])
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
-    assert "PYTAE EXPLORE :: test_table" in captured.out
+    assert "PYTAE -i :: test_table" in captured.out
     assert "5 rows x 3 cols" in captured.out
     assert "Press 'Q' (Shift+q) or Ctrl+C to exit" in captured.out
 
@@ -287,10 +287,10 @@ def test_tui_browser_many_tabs_windowing():
 
 
 def test_cli_multi_file_explore_dispatch_and_retired_browse(capsys):
-    """Verify `pytae sample:penguins sample:tips -explore` works and retired `-browse` redirects."""
+    """Verify `pytae sample:penguins sample:tips -i` works and retired `-browse`/`-explore` redirect."""
     from pytae import cli
 
-    rc = cli.main(["sample:penguins", "sample:tips", "-explore"])
+    rc = cli.main(["sample:penguins", "sample:tips", "-i"])
     assert rc == 0
     out = capsys.readouterr().out
     assert "penguins (344 rows x 7 cols)" in out
@@ -298,7 +298,12 @@ def test_cli_multi_file_explore_dispatch_and_retired_browse(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["sample:penguins", "-browse"])
     assert exc.value.code == 2
-    assert "'-browse' has been retired; use '-explore' instead" in capsys.readouterr().err
+    assert "'-browse' has been retired; use '-i' instead" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as exc2:
+        cli.main(["sample:penguins", "-explore"])
+    assert exc2.value.code == 2
+    assert "'-explore' has been renamed to '-i'" in capsys.readouterr().err
 
 
 def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
@@ -348,7 +353,7 @@ def test_explore_close_tab_with_X(capsys):
     keys = iter(["X", "X", "Q"])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "PYTAE EXPLORE :: t2 (2 rows x 1 cols," in out
+    assert "PYTAE -i :: t2 (2 rows x 1 cols," in out
     assert "Cannot close the only open tab" in out
 
 
@@ -578,6 +583,37 @@ def test_explore_find_column_cycles_substring_matches(capsys):
     assert copied == ["a2", "ax2", "a2"]
     assert "Column 1/2: 'col_a'" in out
     assert "Column 2/2: 'col_a_x'" in out
+
+
+def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
+    """Verify bare `pytae -i` (empty start), `?` help overlay, and RAM-freeing notice on `X`."""
+    from pytae import cli
+
+    # Non-TTY CLI invocation of bare `pytae -i` exits cleanly with message
+    rc = cli.main(["-i"])
+    assert rc == 0
+    assert "interactive terminal required" in capsys.readouterr().out
+
+    # Interactive empty canvas starts in `:` prompt; load two tabs, open `?` help, close one with `X`
+    keys = iter([
+        *"p = sample:penguins",
+        "enter",
+        "enter",
+        ":",
+        *"t = sample:tips",
+        "enter",
+        "enter",
+        "?",  # open quick help
+        "?",  # close quick help
+        "X",  # close active tab 't' and free its RAM
+        "Q",
+    ])
+    explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "PYTAE -i :: (no tables loaded)" in out
+    assert "PYTAE -i QUICK HELP" in out
+    assert "Closed 't' (freed " in out
+    assert "PYTAE -i :: p (344 rows x 7 cols," in out
 
 
 def test_tui_browser_fallback_empty_table():

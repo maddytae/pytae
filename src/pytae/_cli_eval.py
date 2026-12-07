@@ -14,7 +14,6 @@ from typing import Any
 import polars as pl
 
 from pytae._pandas_compat import is_pandas_df
-from pytae.options import get_polars_config
 
 
 def _to_polars_frame(obj: Any) -> pl.DataFrame | pl.LazyFrame:
@@ -135,7 +134,7 @@ def eval_cli(
             args.schema is not None,
             args.describe,
             args.glimpse,
-            args.explore,
+            args.interactive,
             args.meta,
             args.diff is not None and not diff_is_rows,
             args.freq is not None,
@@ -188,22 +187,21 @@ def eval_cli(
     args.quiet = not has_terminal_non_df
     args.output_fn = output_fn if has_terminal_non_df else (lambda _s: None)
 
-    with pl.Config(**get_polars_config()):
-        failed = _process_path(
-            target_path,
-            args,
-            parser,
-            batch=True,
-            show_all=False,
-            select_specs=select_specs,
-            filter_specs=filter_specs,
-            mutate_specs=mutate_specs,
-            sql_specs=sql_specs,
-            rename_specs=rename_specs,
-            frames=frames_map,
-            join_specs=join_specs,
-            concat_specs=concat_specs,
-        )
+    failed = _process_path(
+        target_path,
+        args,
+        parser,
+        batch=True,
+        show_all=False,
+        select_specs=select_specs,
+        filter_specs=filter_specs,
+        mutate_specs=mutate_specs,
+        sql_specs=sql_specs,
+        rename_specs=rename_specs,
+        frames=frames_map,
+        join_specs=join_specs,
+        concat_specs=concat_specs,
+    )
 
     if failed:
         return None
@@ -213,7 +211,7 @@ def eval_cli(
         if res_fig is not None:
             return res_fig
         # Tabular inspection ops (-hist, -freq, -bar, -corr, -schema, -describe) still populate _result_frame;
-        # return that DataFrame when no file/clipboard sink (-o) was requested so `-explore` renders them in the grid!
+        # return that DataFrame when no file/clipboard sink (-o) was requested so `-i` renders them in the grid!
         res_tbl: Any = getattr(args, "_result_frame", None)
         if res_tbl is not None and args.output is None and any(
             [

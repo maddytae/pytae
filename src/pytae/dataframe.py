@@ -485,23 +485,11 @@ class DataFrame:
         return res
 
     def __repr__(self) -> str:
-        from pytae.options import get_polars_config
-
-        cfg = get_polars_config()
-        if cfg:
-            with pl.Config(**cfg):
-                return repr(self._df)
         return repr(self._df)
 
     def _repr_html_(self) -> str:
         if self.is_lazy:
             return f"<pre>{self.explain()}</pre>"
-        from pytae.options import get_polars_config
-
-        cfg = get_polars_config()
-        if cfg:
-            with pl.Config(**cfg):
-                return self._df._repr_html_()
         return self._df._repr_html_()
 
     def head(
