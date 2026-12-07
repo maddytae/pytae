@@ -1145,7 +1145,6 @@ def explore_dataframe(
                         cmd_cursor += 1
                     else:
                         expr = cmd_buf.strip()
-                        cmd_mode = False
                         cmd_hist_idx = None
                         if not expr:
                             notice_msg = ""
@@ -1156,6 +1155,8 @@ def explore_dataframe(
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
                                     shell_overlay, notice_msg = _run_shell_cmd(flat_expr)
+                                    if shell_overlay:
+                                        cmd_mode = False
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
@@ -1201,6 +1202,7 @@ def explore_dataframe(
                                     title = t_name
                                     if title != "out":
                                         last_source_tab = title
+                                        cmd_target_tab = title
                                     raw_df = new_df
                                     display_df = new_df
                                     sort_col = None
@@ -1218,6 +1220,7 @@ def explore_dataframe(
                                         if len(text_lines) > max_drawer:
                                             shell_overlay.append(f" ... ({len(text_lines) - max_drawer} more lines)")
                                         shell_overlay.append(" [Press Esc / Enter to close]")
+                                        cmd_mode = False
                                         notice_msg = ""
                                     else:
                                         notice_msg = text_lines[0] if text_lines else ""

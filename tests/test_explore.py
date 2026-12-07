@@ -189,6 +189,7 @@ def test_tui_browser_command_cursor_editing(capsys):
         "end",
         "enter",
         "enter",
+        "esc",
         "Q",
     ])
     explore_dataframe(df, title="cursor_test", input_fn=lambda: next(keys))
@@ -222,6 +223,7 @@ def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
         *'-filter "val >= 20"',
         "enter",
         "enter",
+        "esc",
         "A",
         "Q",
     ])
@@ -261,6 +263,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
         *'-join "left=ord, right=cust, on=cid, how=left"',
         "enter",
         "enter",
+        "esc",
         "A",
         "Q",
     ])
@@ -320,21 +323,20 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
         return True
 
     keys = iter([
-        # 1. Create tab 'sub' from a pipeline
+        # 1. Create tab 'sub' from a pipeline (pytae> stays open after execution!)
         ":",
         *'sub = -filter "val >= 20" -select "id, val"',
         "enter",
         "enter",
-        # 2. Load external file into tab 'ext'
-        ":",
+        # 2. Load external file into tab 'ext' directly without re-pressing ':'
         *f"ext = {extra_pq}",
         "enter",
         "enter",
-        # 3. Join the two newly created tabs and copy result
-        ":",
+        # 3. Join the two newly created tabs, Esc back to table, and copy result
         *'-join "left=sub, right=ext, on=id, how=inner"',
         "enter",
         "enter",
+        "esc",
         "A",
         "Q",
     ])
@@ -369,11 +371,10 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
         *"-hist body_mass_g",
         "enter",
         "enter",
-        ":",
-        "\x15",
         *"-freq species",
         "enter",
         "enter",
+        "esc",
         "Q",
     ])
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
@@ -395,7 +396,6 @@ def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
         *"!pwd",
         "enter",
         "enter",
-        ":",
         *"!ls -1",
         "enter",
         "enter",
@@ -470,6 +470,7 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         *'-filter "val >= 20"',
         "enter",
         "enter",
+        "esc",
         "[",
         "[",
         "A",
@@ -540,6 +541,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
         *' >= 5000"',
         "enter",
         "enter",
+        "esc",
         "Q",
     ])
     explore_dataframe(df, title="ux_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -601,10 +603,10 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
         *"p = sample:penguins",
         "enter",
         "enter",
-        ":",
         *"t = sample:tips",
         "enter",
         "enter",
+        "esc",
         "?",  # open quick help
         "?",  # close quick help
         "X",  # close active tab 't' and free its RAM
@@ -635,6 +637,7 @@ def test_explore_shift_tab_peek_preserves_locked_target(capsys):
         *'-filter "amt > 20"',
         "enter",
         "enter",
+        "esc",
         "A",  # copy resulting [out] table -> should be the filtered 'ord' row!
         "Q",
     ])
