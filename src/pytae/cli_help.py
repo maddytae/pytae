@@ -600,7 +600,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "- Live sorting: press 's' to cycle (ASC, DESC, None) or 'S' to sort DESC on the focused column.\n"
             "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -explore`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with '[' / ']' (all aliases available in ':').\n"
             "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+D runs, Tab completes flags/columns/tabs) or `!shell` commands (`!pwd`, `!ls`, `!cd ...`) against the original table(s), with full cursor editing and Up/Down command history.\n"
-            "- Quick find & cell peek: press '/' to jump to a column by name or search values in the focused column ('n'/'N' for next/prev match), and press Enter on any cell to inspect its full untruncated value.\n"
+            "- Quick find & cell peek: press '/' to search values in the focused column (press Tab to cycle scope: focused col -> anywhere in table -> jump to column; 'n'/'N' for next/prev match), and press Enter on any cell to inspect its full untruncated value.\n"
             "- Column stats popup: press 'i' to inspect nulls, unique count, numeric quantiles, or top values.\n"
             "- Range selection: use Shift+Arrows (or 'v' + arrows) to highlight a rectangular block.\n"
             "- Clipboard copy (lowercase = data only, uppercase = with headers): 'c'/'C' (cell/col or selection), 'r'/'R' (row), 'a'/'A' (entire active/filtered table, up to 1,048,576 rows incl. header).\n"

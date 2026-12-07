@@ -484,11 +484,12 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
 
 
 def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
-    """Verify Tab completion in `:`, Enter full cell peek, and `/` column-jump + value-find (`n`/`N`)."""
+    """Verify Tab completion in `:`, Enter full cell peek, and `/` 3-scope find (`Tab` cycles col -> all -> header)."""
     long_text = "prefix_" + ("X" * 60) + "_suffix"
     df = pl.DataFrame(
         {
-            "id": [1, 2, 3, 4],
+            "survived": [1, 0, 1, 0],
+            "embarked": ["C", "S", "Q", "S"],
             "note": ["short", long_text, "target_alpha", "target_beta"],
             "body_mass_g": [3000, 4000, 5000, 6000],
         }
@@ -500,21 +501,30 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
         return True
 
     keys = iter([
-        # 1. Jump to column 'note' via `/`
+        # 1. Jump to column 'embarked' via `/` + Tab + Tab (header scope)
         "/",
-        *"note",
+        "\t",
+        "\t",
+        *"em",
         "enter",
-        # 2. Move down to row 2 (long_text), press Enter to peek full untruncated cell, then Esc to close
-        "down",
-        "enter",
-        "esc",
-        # 3. Search value 'target_' in 'note' via `/`, jump to next match with 'n', copy cell ('c' -> target_beta)
+        # 2. Search 'S' in focused col 'embarked' (must stay on 'embarked', NOT jump to 'survived'!)
         "/",
+        *"S",
+        "enter",
+        "c",  # copies 'S' from embarked[2]
+        # 3. Search 'target_' anywhere via `/` + Tab (all scope), jump to next match with 'n', copy cell -> 'target_beta'
+        "/",
+        "\t",
         *"target_",
         "enter",
         "n",
         "c",
-        # 4. Inside `:`, Tab-complete '-filt' -> '-filter' and 'body_m' -> 'body_mass_g' and run!
+        # 4. Move up to row 2 ('long_text') in 'note', press Enter to peek full untruncated cell, then Esc
+        "up",
+        "up",
+        "enter",
+        "esc",
+        # 5. Inside `:`, Tab-complete '-filt' -> '-filter' and 'body_m' -> 'body_mass_g' and run!
         ":",
         *"-filt",
         "\t",
@@ -529,8 +539,8 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     out = capsys.readouterr().out
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
-    assert copied == ["target_beta"]
-    assert "[out] (2 rows x 3" in out
+    assert copied == ["S", "target_beta"]
+    assert "[out] (2 rows x 4" in out
 
 
 def test_tui_browser_fallback_empty_table():

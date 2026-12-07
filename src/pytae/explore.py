@@ -456,7 +456,8 @@ def explore_dataframe(
     cmd_draft: str = ""
     find_mode: bool = False
     find_buf: str = ""
-    find_matches: list[int] = []
+    find_scope: str = "col"  # "col" (focused col values) -> "all" (anywhere) -> "header" (col name)
+    find_matches: list[tuple[int, int]] = []
     find_match_pos: int = 0
     show_stats: bool = False
     shell_overlay: list[str] = []
@@ -874,7 +875,12 @@ def explore_dataframe(
                         )
                     out.append(rendered + ("" if is_last_vis else "\n"))
             elif find_mode:
-                f_prefix = " Find (col or value)> "
+                if find_scope == "col":
+                    f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
+                elif find_scope == "all":
+                    f_prefix = " Find anywhere [Tab: scope]> "
+                else:
+                    f_prefix = " Jump to column [Tab: scope]> "
                 f_suffix = "  (Enter: jump, Esc: cancel)"
                 f_avail = max(8, term_w - len(f_prefix) - len(f_suffix) - 1)
                 f_vis = find_buf[-f_avail:] if len(find_buf) > f_avail else find_buf
@@ -896,28 +902,33 @@ def explore_dataframe(
                 if key in ("esc", "ctrl_c"):
                     find_mode = False
                     find_buf = ""
+                elif key == "\t":
+                    find_scope = {"col": "all", "all": "header", "header": "col"}[find_scope]
                 elif key == "enter":
                     query = find_buf.strip()
                     find_mode = False
                     find_buf = ""
                     if query and total_cols > 0:
                         q_low = query.lower()
-                        # 1. Jump to matching column name (exact first, then substring)
-                        col_hit: int | None = None
-                        for idx_c, cn in enumerate(col_names):
-                            if cn.lower() == q_low:
-                                col_hit = idx_c
-                                break
-                        if col_hit is None:
+                        if find_scope == "header":
+                            # Jump to matching column name (exact first, then substring)
+                            col_hit: int | None = None
                             for idx_c, cn in enumerate(col_names):
-                                if q_low in cn.lower():
+                                if cn.lower() == q_low:
                                     col_hit = idx_c
                                     break
-                        if col_hit is not None:
-                            selected_col_idx = col_hit
-                            find_matches = []
-                        elif total_rows > 0:
-                            # 2. Search values in focused column (case-insensitive substring)
+                            if col_hit is None:
+                                for idx_c, cn in enumerate(col_names):
+                                    if q_low in cn.lower():
+                                        col_hit = idx_c
+                                        break
+                            if col_hit is not None:
+                                selected_col_idx = col_hit
+                                find_matches = []
+                            else:
+                                notice_msg = f"No column matching '{query}'"
+                        elif find_scope == "col" and total_rows > 0:
+                            # Search values in focused column only
                             mask_s = (
                                 display_df[cur_col_name]
                                 .cast(pl.String)
@@ -925,18 +936,48 @@ def explore_dataframe(
                                 .str.contains(q_low, literal=True)
                                 .fill_null(False)
                             )
-                            find_matches = mask_s.arg_true().to_list()
+                            find_matches = [(r, selected_col_idx) for r in mask_s.arg_true().to_list()]
                             if find_matches:
-                                # Jump to first match at or after current row
                                 next_i = next(
-                                    (i for i, r in enumerate(find_matches) if r >= selected_row_idx),
+                                    (i for i, (r, _) in enumerate(find_matches) if r >= selected_row_idx),
                                     0,
                                 )
                                 find_match_pos = next_i
-                                selected_row_idx = find_matches[find_match_pos]
-                                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} in '{cur_col_name}' (n/N: next/prev)"
+                                selected_row_idx, selected_col_idx = find_matches[find_match_pos]
+                                notice_msg = (
+                                    f"Match {find_match_pos + 1}/{len(find_matches)} in '{cur_col_name}' (n/N: next/prev)"
+                                )
                             else:
-                                notice_msg = f"No column or value matching '{query}'"
+                                notice_msg = f"No value matching '{query}' in '{cur_col_name}'"
+                        elif find_scope == "all" and total_rows > 0:
+                            # Search values across ALL columns (row-major order)
+                            hits: list[tuple[int, int]] = []
+                            for c_i, cn in enumerate(col_names):
+                                mask_c = (
+                                    display_df[cn]
+                                    .cast(pl.String)
+                                    .str.to_lowercase()
+                                    .str.contains(q_low, literal=True)
+                                    .fill_null(False)
+                                )
+                                for r_i in mask_c.arg_true().to_list():
+                                    hits.append((r_i, c_i))
+                            hits.sort()
+                            find_matches = hits
+                            if find_matches:
+                                cur_pos = (selected_row_idx, selected_col_idx)
+                                next_i = next(
+                                    (i for i, pos in enumerate(find_matches) if pos >= cur_pos),
+                                    0,
+                                )
+                                find_match_pos = next_i
+                                selected_row_idx, selected_col_idx = find_matches[find_match_pos]
+                                hit_col = col_names[selected_col_idx]
+                                notice_msg = (
+                                    f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}] (n/N: next/prev)"
+                                )
+                            else:
+                                notice_msg = f"No value matching '{query}' anywhere in table"
                 elif key in ("backspace", "\x7f", "\b"):
                     find_buf = find_buf[:-1]
                 elif len(key) == 1 and key.isprintable():
@@ -1302,15 +1343,18 @@ def explore_dataframe(
                 show_stats = False
                 shell_overlay = []
                 find_mode = True
+                find_scope = "col"
                 find_buf = ""
             elif key == "n" and find_matches:
                 find_match_pos = (find_match_pos + 1) % len(find_matches)
-                selected_row_idx = find_matches[find_match_pos]
-                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} in '{cur_col_name}'"
+                selected_row_idx, selected_col_idx = find_matches[find_match_pos]
+                hit_col = col_names[selected_col_idx] if selected_col_idx < len(col_names) else ""
+                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
             elif key == "N" and find_matches:
                 find_match_pos = (find_match_pos - 1) % len(find_matches)
-                selected_row_idx = find_matches[find_match_pos]
-                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} in '{cur_col_name}'"
+                selected_row_idx, selected_col_idx = find_matches[find_match_pos]
+                hit_col = col_names[selected_col_idx] if selected_col_idx < len(col_names) else ""
+                notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
             elif key == ":":
                 sel_anchor = None
                 sel_visual_mode = False
