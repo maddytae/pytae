@@ -403,9 +403,9 @@ def _format_help_overlay() -> list[str]:
         " Select: v + Arrows (or Shift+Arrows) range select   Esc clear selection",
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc cancel)",
-        "         Tab complete flags/cols/tabs   Ctrl+y copy cmd   Up/Down history",
+        "         Tab complete flags/cols/tabs   Shift+Tab peek other tabs   Ctrl+y copy",
+        "         Up/Down history   !ls / !pwd / !cd <dir>  (shell commands)",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
-        "         !ls / !pwd / !cd <dir>  (shell commands)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
 
@@ -525,6 +525,7 @@ def explore_dataframe(
     sort_col: str | None = None
     sort_descending: bool = False
     cmd_mode: bool = not tab_names
+    cmd_target_tab: str = last_source_tab if tab_names else ""
     cmd_buf: str = ""
     cmd_cursor: int = 0
     cmd_history: list[str] = []
@@ -968,12 +969,18 @@ def explore_dataframe(
                 vis_lines = c_lines[line_win_start : line_win_start + max_vis_lines]
                 cur_term_row: int | None = None
                 cur_term_col: int | None = None
+                first_prefix = (
+                    f" pytae[{cmd_target_tab}]> "
+                    if (multi_table and cmd_target_tab in tab_frames)
+                    else " pytae> "
+                )
+                cont_prefix = " " * len(first_prefix)
                 for idx_v in range(max_vis_lines):
                     is_last_pane_row = idx_v == max_vis_lines - 1
                     if idx_v < len(vis_lines):
                         line_txt = vis_lines[idx_v]
                         abs_li = line_win_start + idx_v
-                        prefix = " pytae> " if abs_li == 0 else "        "
+                        prefix = first_prefix if abs_li == 0 else cont_prefix
                         avail = max(10, term_w - len(prefix) - 1)
                         if abs_li == cur_li:
                             win_start = (cur_ci - avail + 1) if cur_ci >= avail else 0
@@ -1148,8 +1155,8 @@ def explore_dataframe(
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
-                                # Source table for unassigned `:` commands is always the active non-'out' tab
-                                src_df = tab_frames.get(last_source_tab, raw_df) if title == "out" else raw_df
+                                # Source table is ALWAYS the locked target tab from when ':' opened (never a peeked tab)
+                                src_df = tab_frames.get(cmd_target_tab, raw_df) if cmd_target_tab else raw_df
                                 assign_m = _TAB_ASSIGN_RE.match(flat_expr)
                                 if assign_m is not None:
                                     t_name, t_rhs = assign_m.group(1), assign_m.group(2)
@@ -1261,10 +1268,49 @@ def explore_dataframe(
                 elif key == "delete":
                     if cmd_cursor < len(cmd_buf):
                         cmd_buf = cmd_buf[:cmd_cursor] + cmd_buf[cmd_cursor + 1 :]
-                elif key == "\t":  # Tab completion for CLI flags, column names, and tab aliases
-                    src_for_comp = tab_frames.get(last_source_tab, raw_df) if title == "out" else raw_df
+                elif key == "shift_tab" and multi_table:
+                    # Peek at other loaded tabs in the top 75% grid without changing the locked cmd_target_tab
+                    if title in tab_frames:
+                        tab_views[title] = {
+                            "display_df": display_df,
+                            "sort_col": sort_col,
+                            "sort_descending": sort_descending,
+                            "selected_row_idx": selected_row_idx,
+                            "row_offset": row_offset,
+                            "selected_col_idx": selected_col_idx,
+                            "col_offset": col_offset,
+                        }
+                    active_tab_idx = (active_tab_idx + 1) % len(tab_names)
+                    title = tab_names[active_tab_idx]
+                    raw_df = tab_frames[title]
+                    saved = tab_views.get(title)
+                    if saved is not None:
+                        display_df = saved["display_df"]
+                        sort_col = saved["sort_col"]
+                        sort_descending = saved["sort_descending"]
+                        selected_row_idx = saved["selected_row_idx"]
+                        row_offset = saved["row_offset"]
+                        selected_col_idx = saved["selected_col_idx"]
+                        col_offset = saved["col_offset"]
+                    else:
+                        display_df = raw_df
+                        sort_col = None
+                        sort_descending = False
+                        selected_row_idx = 0
+                        row_offset = 0
+                        selected_col_idx = 0
+                        col_offset = 0
+                    if cmd_target_tab and title != cmd_target_tab:
+                        notice_msg = f"Peeking '{title}' (running on '{cmd_target_tab}')"
+                elif key == "\t":  # Tab completion for CLI flags, column names (target + peeked tab), and tab aliases
+                    comp_cols: list[str] = []
+                    for t_df in (tab_frames.get(cmd_target_tab), tab_frames.get(title)):
+                        if t_df is not None:
+                            for col_c in t_df.columns:
+                                if col_c not in comp_cols:
+                                    comp_cols.append(col_c)
                     cmd_buf, cmd_cursor, notice_msg = _complete_cmd_token(
-                        cmd_buf, cmd_cursor, list(src_for_comp.columns), tab_names
+                        cmd_buf, cmd_cursor, comp_cols or list(raw_df.columns), tab_names
                     )
                 elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
                     if cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(cmd_buf)):
@@ -1522,6 +1568,7 @@ def explore_dataframe(
                 show_stats = False
                 shell_overlay = []
                 cmd_mode = True
+                cmd_target_tab = (last_source_tab if title == "out" else title) if tab_names else ""
                 cmd_buf = ""
                 cmd_cursor = 0
                 cmd_hist_idx = None

@@ -618,6 +618,33 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
     assert "PYTAE -i :: p (344 rows x 7 cols," in out
 
 
+def test_explore_shift_tab_peek_preserves_locked_target(capsys):
+    """Verify Shift+Tab inside `:` peeks at another table while keeping the command target locked."""
+    ord_df = pl.DataFrame({"order_id": [1, 2], "amt": [10, 50]})
+    cust_df = pl.DataFrame({"cid": [1, 2], "name": ["Alice", "Bob"]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # Start on 'ord', open ':', peek at 'cust' with Shift+Tab, run -filter on 'amt' (exists ONLY in 'ord'!)
+    keys = iter([
+        ":",
+        "shift_tab",  # peek 'cust' while prompt stays locked to pytae[ord]>
+        *'-filter "amt > 20"',
+        "enter",
+        "enter",
+        "A",  # copy resulting [out] table -> should be the filtered 'ord' row!
+        "Q",
+    ])
+    explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "pytae[ord]> " in out
+    assert "Peeking 'cust' (running on 'ord')" in out
+    assert copied == ["order_id\tamt\n2\t50"]
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []
