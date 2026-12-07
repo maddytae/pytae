@@ -56,12 +56,13 @@ def test_tui_browser_live_command_and_reset(capsys):
         "up",
         "up",
         "\x04",
-        # Invalid command should show notice without crashing
+        # Invalid command keeps ':' open with buffer intact for easy in-place editing; Esc closes & saves draft
         ":",
         "\x15",
         *'-filter "nonexistent_col > 1"',
         "enter",
         "enter",
+        "esc",
         # Direct descending sort on focused col
         "S",
         # Close [out] tab ('X') -> returns to raw cmd_test tab

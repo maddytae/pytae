@@ -944,7 +944,8 @@ def explore_dataframe(
                 if len(rule_label) > max_lbl:
                     rule_label = rule_label[: max(0, max_lbl - 1)] + " "
                 rem_rule = max(0, term_w - 2 - len(rule_label))
-                bottom_rule = f"\x1b[2K\x1b[90m──\x1b[36m{rule_label}\x1b[90m{'─' * rem_rule}\x1b[0m"
+                notice_style = "\x1b[1;31m" if notice_msg.startswith("Command error:") else "\x1b[36m"
+                bottom_rule = f"\x1b[2K\x1b[90m──{notice_style}{rule_label}\x1b[90m{'─' * rem_rule}\x1b[0m"
             else:
                 bottom_rule = f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m"
             out.append(bottom_rule + ("\n" if has_below else ""))
@@ -987,7 +988,7 @@ def explore_dataframe(
                         rendered = "\x1b[2K"
                     out.append(rendered + ("" if is_last_pane_row else "\n"))
                 if cur_term_row is not None and cur_term_col is not None:
-                    out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[3 q\x1b[?25h")
+                    out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h")
             elif find_mode:
                 if find_scope == "col":
                     f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
@@ -1113,6 +1114,9 @@ def explore_dataframe(
             if cmd_mode:
                 notice_msg = ""
                 if key in ("esc", "ctrl_c"):
+                    draft_clean = cmd_buf.strip()
+                    if draft_clean and (not cmd_history or cmd_history[-1] != draft_clean):
+                        cmd_history.append(draft_clean)
                     cmd_mode = False
                     cmd_buf = ""
                     cmd_cursor = 0
@@ -1207,7 +1211,13 @@ def explore_dataframe(
                                     else:
                                         notice_msg = text_lines[0] if text_lines else ""
                             except Exception as exc:
+                                if not cmd_history or cmd_history[-1] != expr:
+                                    cmd_history.append(expr)
+                                cmd_mode = True
+                                cmd_buf = expr
+                                cmd_cursor = len(cmd_buf)
                                 notice_msg = f"Command error: {str(exc).splitlines()[0]}"
+                                continue
                         cmd_buf = ""
                         cmd_cursor = 0
                 elif key == "up":
@@ -1686,8 +1696,8 @@ def explore_dataframe(
                     notice_msg = f"Closed '{closed_name}' (freed {_format_mem_size(freed_bytes)})"
 
     finally:
-        # Disable SGR mouse reporting, restore default cursor shape & main screen buffer
-        sys.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[0 q\x1b[?25h\x1b[?1049l")
+        # Disable SGR mouse reporting, restore main screen buffer, and show cursor
+        sys.stdout.write("\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
         if fd is not None and old_termios is not None:
             try:
