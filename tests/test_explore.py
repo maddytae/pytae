@@ -70,11 +70,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     ])
     explore_dataframe(df, title="cmd_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "[out] (3 rows x 3" in out
-    assert "[out] (2 rows x 1" in out
+    assert "▸2:out (3 rows x 3" in out
+    assert "▸2:out (2 rows x 1" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert "cmd_test (5 rows x 3 cols," in out
-    assert "[Q:Exit]" in out
+    assert "Q\x1b[0;90m Exit" in out
 
 
 def test_tui_browser_column_stats_overlay(capsys):
@@ -193,7 +193,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     explore_dataframe(df, title="cursor_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
-    assert "[out] (2 rows x 2" in out
+    assert "▸2:out (2 rows x 2" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -269,9 +269,9 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
         clipboard_fn=_mock_copy,
     )
     out = capsys.readouterr().out
-    assert "[ord] cust" in out
-    assert "ord [cust]" in out
-    assert "[out] (2 rows x 4" in out
+    assert "▸1:ord | 2:cust" in out
+    assert "1:ord | ▸2:cust" in out
+    assert "▸3:out (2 rows x 4" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -281,7 +281,7 @@ def test_tui_browser_many_tabs_windowing():
 
     names = [f"table_{i}" for i in range(1, 16)]
     bar = _format_tab_bar(names, active_idx=7, max_chars=36)
-    assert "[table_8]" in bar
+    assert "▸8:table_8" in bar
     assert "(8/15)" in bar
     assert "…" in bar
 
@@ -339,8 +339,8 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
     ])
     explore_dataframe(base_df, title="base", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "[sub]" in out
-    assert "[ext]" in out
+    assert "▸2:sub" in out
+    assert "▸3:ext" in out
     assert copied == ["id\tval\ttag\n2\t20\ty"]
 
 
@@ -377,9 +377,9 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     ])
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "[out] (10 rows x 3" in out
+    assert "▸2:out (10 rows x 3" in out
     assert "Distribution" in out
-    assert "[out] (3 rows x 3" in out
+    assert "▸2:out (3 rows x 3" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -546,7 +546,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert "[out] (2 rows x 4" in out
+    assert "▸2:out (2 rows x 4" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):

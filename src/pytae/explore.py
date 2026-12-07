@@ -322,36 +322,74 @@ def _extract_polars(obj: Any) -> pl.DataFrame:
     return pl.DataFrame(obj)
 
 
-def _format_tab_bar(tab_names: list[str], active_idx: int, max_chars: int = 36) -> str:
-    """Render compact tab indicators like ``[ord] cust prod`` with windowing for many tabs."""
-    parts = [f"[{name}]" if i == active_idx else name for i, name in enumerate(tab_names)]
-    full = " ".join(parts)
+def _format_tab_bar(tab_names: list[str], active_idx: int, max_chars: int = 44) -> str:
+    """Render compact tab indicators like ``▸1:ord | 2:cust | 3:out`` with windowing for many tabs."""
+    parts = [
+        (f"▸{i + 1}:{name}" if i < 9 else f"▸{name}")
+        if i == active_idx
+        else (f"{i + 1}:{name}" if i < 9 else name)
+        for i, name in enumerate(tab_names)
+    ]
+    sep = " | "
+    full = sep.join(parts)
     if len(full) <= max_chars:
         return full
     # Window around active tab when many tables are loaded
     active_part = parts[active_idx]
     left_parts: list[str] = []
     right_parts: list[str] = []
-    used = len(active_part) + 10  # reserve space for count/ellipsis
+    used = len(active_part) + 12  # reserve space for count/ellipsis
     li, ri = active_idx - 1, active_idx + 1
     while li >= 0 or ri < len(parts):
         progressed = False
-        if ri < len(parts) and used + len(parts[ri]) + 1 <= max_chars:
+        if ri < len(parts) and used + len(parts[ri]) + len(sep) <= max_chars:
             right_parts.append(parts[ri])
-            used += len(parts[ri]) + 1
+            used += len(parts[ri]) + len(sep)
             ri += 1
             progressed = True
-        if li >= 0 and used + len(parts[li]) + 1 <= max_chars:
+        if li >= 0 and used + len(parts[li]) + len(sep) <= max_chars:
             left_parts.insert(0, parts[li])
-            used += len(parts[li]) + 1
+            used += len(parts[li]) + len(sep)
             li -= 1
             progressed = True
         if not progressed:
             break
-    prefix = "… " if li >= 0 else ""
-    suffix = " …" if ri < len(parts) else ""
-    mid = " ".join([*left_parts, active_part, *right_parts])
+    prefix = "… | " if li >= 0 else ""
+    suffix = " | …" if ri < len(parts) else ""
+    mid = sep.join([*left_parts, active_part, *right_parts])
     return f"{prefix}{mid}{suffix} ({active_idx + 1}/{len(tab_names)})"
+
+
+def _format_help_ribbon(
+    items: list[tuple[str, str]],
+    tail_items: list[tuple[str, str]],
+    term_w: int,
+) -> str:
+    """Render a clean middot-separated bottom help ribbon with bright keys and pinned tail items."""
+    sep_plain = " · "
+    sep_ansi = "\x1b[0;90m · "
+
+    def _fmt(pair: tuple[str, str]) -> tuple[str, int]:
+        k, lbl = pair
+        return f"\x1b[1;37m{k}\x1b[0;90m {lbl}", len(k) + 1 + len(lbl)
+
+    tail_rendered = [_fmt(p) for p in tail_items]
+    tail_w = sum(w for _, w in tail_rendered) + len(sep_plain) * max(0, len(tail_rendered) - 1)
+
+    chosen: list[tuple[str, int]] = []
+    used_w = 1  # leading space
+    for pair in items:
+        ansi_s, w = _fmt(pair)
+        add_w = w + (len(sep_plain) if chosen else 0)
+        reserve = (len(sep_plain) + tail_w) if tail_rendered else 0
+        if used_w + add_w + reserve <= term_w:
+            chosen.append((ansi_s, w))
+            used_w += add_w
+
+    all_parts = [s for s, _ in chosen] + [s for s, _ in tail_rendered]
+    vis_w = 1 + sum(w for _, w in chosen) + sum(w for _, w in tail_rendered) + len(sep_plain) * max(0, len(all_parts) - 1)
+    pad = " " * max(0, term_w - vis_w)
+    return " " + sep_ansi.join(all_parts) + "\x1b[0;90m" + pad + "\x1b[0m"
 
 
 def _format_help_overlay() -> list[str]:
@@ -359,7 +397,7 @@ def _format_help_overlay() -> list[str]:
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
         " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   g/G (top/end)   Mouse wheel/click",
-        " Tabs:   [ / ] switch tab    x close [out]     X close active tab (frees RAM)",
+        " Tabs:   Tab / Shift+Tab or 1-9 switch tab   x close out   X close tab (frees RAM)",
         " Find:   / find in col (Tab: col -> anywhere -> col name)   n / N next/prev",
         " View:   s / S sort asc/desc   i column stats   Enter peek full cell value",
         " Select: v + Arrows (or Shift+Arrows) range select   Esc clear selection",
@@ -583,6 +621,8 @@ def explore_dataframe(
                                 return "shift_right"
                             if seq in ("[1;2D", "[d"):
                                 return "shift_left"
+                            if seq == "[Z":
+                                return "shift_tab"
                             if seq in ("[5~", "[I"):
                                 return "page_up"
                             if seq in ("[6~", "[G"):
@@ -878,16 +918,26 @@ def explore_dataframe(
             # 4. Framed Key-Help Ribbon (always visible with ─ above and below), followed by bottom drawer
             cur_col_name = col_names[selected_col_idx] if total_cols > 0 else ""
 
-            tab_hint = "[[/]:Tab] " if multi_table else ""
-            out_hint = " [x:Close out]" if ("out" in tab_names and len(tab_names) > 1) else ""
-            close_hint = " [X:Close]" if tab_names else ""
-            help_line = (
-                f" {tab_hint}[v:Sel] [:Cmd] [s/S:Sort] [i:Stats] "
-                f"[c/r/a:Copy]{out_hint}{close_hint} [?:Help] [Q:Exit]"
-            )
+            ribbon_items: list[tuple[str, str]] = []
+            if multi_table:
+                ribbon_items.append(("Tab", "Switch"))
+            ribbon_items.extend([
+                (":", "Cmd"),
+                ("/", "Find"),
+                ("v", "Sel"),
+                ("s/S", "Sort"),
+                ("i", "Stats"),
+                ("c/r/a", "Copy"),
+            ])
+            if "out" in tab_names and len(tab_names) > 1:
+                ribbon_items.append(("x", "Out"))
+            if tab_names:
+                ribbon_items.append(("X", "Close"))
+            ribbon_tail = [("?", "Help"), ("Q", "Exit")]
+            help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w)
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
-            out.append(f"\x1b[2K\x1b[90m{help_line.ljust(term_w)[:term_w]}\x1b[0m\n")
+            out.append(f"\x1b[2K{help_rendered}\n")
             if cmd_mode and notice_msg and term_w >= 20:
                 rule_label = f" {notice_msg} "
                 max_lbl = max(0, term_w - 4)
@@ -1332,7 +1382,7 @@ def explore_dataframe(
                     sel_anchor = None
                 selected_row_idx = max(0, total_rows - 1)
                 row_offset = max_row_offset
-            elif key in ("right", "l", "L", "\t"):
+            elif key in ("right", "l", "L"):
                 if not sel_visual_mode:
                     sel_anchor = None
                 if selected_col_idx < total_cols - 1:
@@ -1342,7 +1392,10 @@ def explore_dataframe(
                     sel_anchor = None
                 if selected_col_idx > 0:
                     selected_col_idx -= 1
-            elif key in ("[", "]") and multi_table:
+            elif (
+                key in ("\t", "shift_tab", "[", "]")
+                or (len(key) == 1 and "1" <= key <= "9" and int(key) <= len(tab_names))
+            ) and multi_table:
                 # Persist current tab's sort and cursor before switching
                 tab_views[title] = {
                     "display_df": display_df,
@@ -1353,8 +1406,11 @@ def explore_dataframe(
                     "selected_col_idx": selected_col_idx,
                     "col_offset": col_offset,
                 }
-                delta = -1 if key == "[" else 1
-                active_tab_idx = (active_tab_idx + delta) % len(tab_names)
+                if len(key) == 1 and "1" <= key <= "9":
+                    active_tab_idx = int(key) - 1
+                else:
+                    delta = -1 if key in ("shift_tab", "[") else 1
+                    active_tab_idx = (active_tab_idx + delta) % len(tab_names)
                 title = tab_names[active_tab_idx]
                 if title != "out":
                     last_source_tab = title
