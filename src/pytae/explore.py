@@ -939,17 +939,7 @@ def explore_dataframe(
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
             out.append(f"\x1b[2K{help_rendered}\n")
-            if cmd_mode and notice_msg and term_w >= 20:
-                rule_label = f" {notice_msg} "
-                max_lbl = max(0, term_w - 4)
-                if len(rule_label) > max_lbl:
-                    rule_label = rule_label[: max(0, max_lbl - 1)] + " "
-                rem_rule = max(0, term_w - 2 - len(rule_label))
-                notice_style = "\x1b[1;31m" if notice_msg.startswith("Command error:") else "\x1b[36m"
-                bottom_rule = f"\x1b[2K\x1b[90m──{notice_style}{rule_label}\x1b[90m{'─' * rem_rule}\x1b[0m"
-            else:
-                bottom_rule = f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m"
-            out.append(bottom_rule + ("\n" if has_below else ""))
+            out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
 
             if stats_lines:
                 has_after_stats = cmd_mode or find_mode or bool(notice_msg)
@@ -962,7 +952,21 @@ def explore_dataframe(
             if cmd_mode:
                 cmd_cursor = max(0, min(cmd_cursor, len(cmd_buf)))
                 c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
-                max_vis_lines = max(1, prompt_extra)
+                pane_header_rows = 0
+                if notice_msg and prompt_extra >= 4:
+                    notice_style = "\x1b[1;31m" if notice_msg.startswith("Command error:") else "\x1b[36m"
+                    out.append("\x1b[2K\n")
+                    out.append(f"\x1b[2K{notice_style} {notice_msg[: term_w - 1]}\x1b[0m\n")
+                    out.append("\x1b[2K\n")
+                    pane_header_rows = 3
+                elif notice_msg and prompt_extra >= 2:
+                    notice_style = "\x1b[1;31m" if notice_msg.startswith("Command error:") else "\x1b[36m"
+                    out.append(f"\x1b[2K{notice_style} {notice_msg[: term_w - 1]}\x1b[0m\n")
+                    pane_header_rows = 1
+                elif prompt_extra >= 2:
+                    out.append("\x1b[2K\n")
+                    pane_header_rows = 1
+                max_vis_lines = max(1, prompt_extra - pane_header_rows)
                 line_win_start = 0
                 if cur_li >= max_vis_lines:
                     line_win_start = cur_li - max_vis_lines + 1
