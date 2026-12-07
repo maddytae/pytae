@@ -483,6 +483,13 @@ def explore_dataframe(
                 fd = sys.stdin.fileno()
                 old_termios = termios.tcgetattr(fd)
                 tty.setcbreak(fd, when=termios.TCSADRAIN)
+                # Disable macOS/BSD delayed-suspend (VDSUSP = Ctrl+Y) and IEXTEN so Ctrl+y reaches the TUI
+                raw_attrs = termios.tcgetattr(fd)
+                raw_attrs[3] &= ~getattr(termios, "IEXTEN", 0)
+                vdsusp = getattr(termios, "VDSUSP", None)
+                if isinstance(vdsusp, int) and vdsusp < len(raw_attrs[6]):
+                    raw_attrs[6][vdsusp] = b"\x00"
+                termios.tcsetattr(fd, termios.TCSADRAIN, raw_attrs)
 
                 def _read_key() -> str:
                     assert fd is not None
@@ -640,7 +647,7 @@ def explore_dataframe(
             prompt_extra = 0
             if cmd_mode:
                 n_cmd_lines = len(cmd_buf.split("\n"))
-                prompt_extra = min(8, max(1, n_cmd_lines))
+                prompt_extra = 1 + min(8, max(1, n_cmd_lines))
             elif find_mode or notice_msg:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
@@ -847,13 +854,20 @@ def explore_dataframe(
                 if cur_li >= max_vis_lines:
                     line_win_start = cur_li - max_vis_lines + 1
                 vis_lines = c_lines[line_win_start : line_win_start + max_vis_lines]
-                hint_suffix = "  (2xEnter/Ctrl+D: run, Esc: cancel)"
+                hdr_label = " pytae>"
+                if notice_msg:
+                    hdr_hint = f"  {notice_msg}"
+                    hdr_style = "\x1b[0;36m"
+                else:
+                    hdr_hint = "  (2xEnter/Ctrl+d: run · Tab: complete · Ctrl+y: copy · Esc: cancel)"
+                    hdr_style = "\x1b[0;90m"
+                hdr_avail = max(0, term_w - len(hdr_label))
+                hdr_right = hdr_hint[:hdr_avail]
+                out.append(f"\x1b[2K\x1b[1;33m{hdr_label}{hdr_style}{hdr_right}\x1b[0m\n")
+                avail = max(10, term_w - 1)
                 for idx_v, line_txt in enumerate(vis_lines):
                     abs_li = line_win_start + idx_v
                     is_last_vis = idx_v == len(vis_lines) - 1
-                    prefix = " pytae> " if abs_li == 0 else "      > "
-                    suffix = hint_suffix if is_last_vis else ""
-                    avail = max(10, term_w - len(prefix) - len(suffix) - 1)
                     if abs_li == cur_li:
                         win_start = (cur_ci - avail + 1) if cur_ci >= avail else 0
                         vis_txt = line_txt[win_start : win_start + avail]
@@ -861,18 +875,10 @@ def explore_dataframe(
                         before = vis_txt[:rel_cur]
                         cur_ch = vis_txt[rel_cur] if rel_cur < len(vis_txt) else " "
                         after = vis_txt[rel_cur + 1 :] if rel_cur < len(vis_txt) else ""
-                        pad_len = max(0, term_w - len(prefix) - len(before) - 1 - len(after) - len(suffix))
-                        rendered = (
-                            f"\x1b[2K\x1b[1;33m{prefix}{before}\x1b[7m{cur_ch}\x1b[27m{after}"
-                            f"\x1b[0;90m{' ' * pad_len}{suffix}\x1b[0m"
-                        )
+                        rendered = f"\x1b[2K\x1b[1;33m{before}\x1b[7m{cur_ch}\x1b[27m{after}\x1b[0m"
                     else:
                         vis_txt = line_txt[:avail]
-                        pad_len = max(0, term_w - len(prefix) - len(vis_txt) - len(suffix))
-                        rendered = (
-                            f"\x1b[2K\x1b[1;33m{prefix}{vis_txt}"
-                            f"\x1b[0;90m{' ' * pad_len}{suffix}\x1b[0m"
-                        )
+                        rendered = f"\x1b[2K\x1b[1;33m{vis_txt}\x1b[0m"
                     out.append(rendered + ("" if is_last_vis else "\n"))
             elif find_mode:
                 if find_scope == "col":
@@ -985,6 +991,7 @@ def explore_dataframe(
                 continue
 
             if cmd_mode:
+                notice_msg = ""
                 if key in ("esc", "ctrl_c"):
                     cmd_mode = False
                     cmd_buf = ""
