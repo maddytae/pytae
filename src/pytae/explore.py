@@ -1072,10 +1072,10 @@ def explore_dataframe(
                 stats_lines = _format_column_stats(display_df, col_names[selected_col_idx])
 
             # Base chrome (7): Title (1), Header (1), Dtype (1), Divider (1), Top Help Rule (1), Help Bar (1), Bottom Help Rule (1)
-            # Plus optional stats/shell drawer and optional pytae> prompt (25% of screen height) or notice below the help ribbon
+            # Plus optional stats/shell drawer and optional pytae> prompt (50/50 split) or notice below the help ribbon
             prompt_extra = 0
             if cmd_mode:
-                prompt_extra = max(2, min(max(4, term_h // 4), term_h - 9))
+                prompt_extra = max(4, min(term_h // 2, term_h - 10))
             elif find_mode or notice_msg:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra

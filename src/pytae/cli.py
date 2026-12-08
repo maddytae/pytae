@@ -1490,6 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     t = parse_input_target(raw_paths[idx_p])
                     opts.update(targeted_opts.get(t["alias"], {}))
+                    args._table_name = t["alias"]
                 except ValueError as exc:
                     parser.error(str(exc))
             try:

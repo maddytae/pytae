@@ -733,6 +733,31 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from bundled nord theme
 
 
+def test_cli_single_file_i_uses_alias_or_stem_not_full_path(tmp_path, capsys):
+    """Verify `pytae data=/long/path/sales.parquet -i` shows `data` and `/long/path/sales.parquet` shows `sales`."""
+    from pytae import cli
+
+    nested = tmp_path / "very" / "deep" / "folder"
+    nested.mkdir(parents=True)
+    pq_path = nested / "sales.parquet"
+    pl.DataFrame({"x": [1, 2]}).write_parquet(pq_path)
+
+    # Explicit alias -> shows `data`, never the full path
+    rc1 = cli.main([f"data={pq_path}", "-i"])
+    assert rc1 == 0
+    out1 = capsys.readouterr().out
+    assert "--- data (2 rows x 1 cols) ---" in out1
+    assert str(nested) not in out1
+
+    # No alias -> shows stem `sales` (not `sales.parquet`, not full path)
+    rc2 = cli.main([str(pq_path), "-i"])
+    assert rc2 == 0
+    out2 = capsys.readouterr().out
+    assert "--- sales (2 rows x 1 cols) ---" in out2
+    assert "sales.parquet" not in out2
+    assert str(nested) not in out2
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []

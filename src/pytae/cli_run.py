@@ -1680,7 +1680,12 @@ def _process_path(
                     output_fn=lambda msg: _output_text(msg, args),
                 )
             else:
-                explore_title = getattr(args, "_table_name", None) or (str(path) if path is not None else "pipeline")
+                if getattr(args, "_table_name", None):
+                    explore_title = str(args._table_name)
+                elif path is not None and str(path) not in ("-", "<memory>", "clip"):
+                    explore_title = Path(path).stem or Path(path).name
+                else:
+                    explore_title = str(path) if path is not None else "pipeline"
                 cur_frame = pipeline.current_frame()
                 owned_tables = dict(frames) if (frames and len(frames) > 1) else None
                 if is_last_op:
