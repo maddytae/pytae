@@ -751,7 +751,7 @@ def _format_help_overlay() -> list[str]:
     """Build a compact quick-help drawer for `?` inside `pytae -i`."""
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
-        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   g/G (top/end)   Mouse wheel/click",
+        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   < / > page cols   g/G (top/end)   Mouse",
         " Tabs:   Tab / Shift+Tab or 1-9 switch tab   x close out   X close tab (frees RAM)",
         " Find:   / find in col (Tab: col -> anywhere -> col name)   n / N next/prev",
         " View:   s / S sort asc/desc   i column stats   Enter peek full cell value",
@@ -759,7 +759,7 @@ def _format_help_overlay() -> list[str]:
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc -> table)",
         "         Tab complete flags/cols/tabs   Ctrl+p/n peek other tabs   Ctrl+y copy",
-        "         Up/Down history   !ls / !pwd / !cd <dir>   theme [name]",
+        "         Ctrl+h search history   Up/Down history   !ls / !pwd / !cd   theme [name]",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
@@ -895,6 +895,10 @@ def explore_dataframe(
     initial_hist_len = len(cmd_history)
     cmd_hist_idx: int | None = None
     cmd_draft: str = ""
+    hist_search_mode: bool = False
+    hist_search_buf: str = ""
+    hist_search_matches: list[str] = []
+    hist_search_pos: int = 0
     find_mode: bool = False
     find_buf: str = ""
     find_scope: str = "col"  # "col" (focused col values) -> "all" (anywhere) -> "header" (col name)
@@ -1004,8 +1008,10 @@ def explore_dataframe(
                         return "enter"
                     if ch == "\x03":
                         return "ctrl_c"
-                    if ch in ("\x7f", "\b"):
+                    if ch == "\x7f":
                         return "backspace"
+                    if ch == "\x08":
+                        return "ctrl_h"
                     return ch
 
                 get_key = _read_key
@@ -1282,17 +1288,24 @@ def explore_dataframe(
 
             ribbon_items: list[tuple[str, str]] = []
             if cmd_mode:
-                ribbon_items.extend([
-                    ("2xEnter/Ctrl+d", "Run"),
-                    ("Tab", "Complete"),
-                ])
-                if multi_table:
-                    ribbon_items.append(("Ctrl+p/n", "Peek Tables"))
-                ribbon_items.extend([
-                    ("Ctrl+y", "Copy"),
-                    ("↑/↓", "History"),
-                ])
-                ribbon_tail = [("Esc", "Table")]
+                if hist_search_mode:
+                    ribbon_items.extend([
+                        ("Enter", "Select"),
+                        ("Ctrl+h/↑/↓", "Next Match"),
+                    ])
+                    ribbon_tail = [("Esc", "Cancel")]
+                else:
+                    ribbon_items.extend([
+                        ("2xEnter/Ctrl+d", "Run"),
+                        ("Tab", "Complete"),
+                    ])
+                    if multi_table:
+                        ribbon_items.append(("Ctrl+p/n", "Peek Tables"))
+                    ribbon_items.extend([
+                        ("Ctrl+y", "Copy"),
+                        ("Ctrl+h", "History"),
+                    ])
+                    ribbon_tail = [("Esc", "Table")]
             elif find_mode:
                 ribbon_items.extend([
                     ("Enter", "Jump"),
@@ -1329,7 +1342,33 @@ def explore_dataframe(
                     end_nl = "\n" if (not is_last_s or has_after_stats) else ""
                     out.append(f"\x1b[2K{drawer_style}{s_line.ljust(term_w)[:term_w]}\x1b[0m{end_nl}")
 
-            if cmd_mode:
+            if cmd_mode and hist_search_mode:
+                h_prefix = " History search> "
+                h_avail = max(8, term_w - len(h_prefix) - 1)
+                h_vis = hist_search_buf[-h_avail:] if len(hist_search_buf) > h_avail else hist_search_buf
+                out.append("\x1b[2K\n")
+                h_row = 1 + sum(seg.count("\n") for seg in out)
+                h_col = 1 + len(h_prefix) + len(h_vis)
+                out.append(f"\x1b[2K{theme.prompt}{h_prefix}{h_vis}\x1b[0m\n")
+                out.append("\x1b[2K\n")
+                rem_rows = max(1, prompt_extra - 3)
+                if hist_search_matches:
+                    cur_match = hist_search_matches[hist_search_pos]
+                    m_lines = cur_match.splitlines() or [cur_match]
+                    header_m = f" [{hist_search_pos + 1}/{len(hist_search_matches)}] {m_lines[0]}"
+                    preview_lines = [header_m, *(f"   {ln}" for ln in m_lines[1:])]
+                else:
+                    preview_lines = [" (no matching command in history)"]
+                for idx_p in range(rem_rows):
+                    is_last_p = idx_p == rem_rows - 1
+                    if idx_p < len(preview_lines):
+                        p_style = theme.notice if hist_search_matches else theme.idx
+                        rendered = f"\x1b[2K{p_style}{preview_lines[idx_p][: term_w - 1]}\x1b[0m"
+                    else:
+                        rendered = "\x1b[2K"
+                    out.append(rendered + ("" if is_last_p else "\n"))
+                out.append(f"\x1b[{h_row};{h_col}H\x1b[?25h")
+            elif cmd_mode:
                 cmd_cursor = max(0, min(cmd_cursor, len(cmd_buf)))
                 c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
                 pane_header_rows = 0
@@ -1503,6 +1542,42 @@ def explore_dataframe(
                     find_buf += key
                 continue
 
+            if cmd_mode and hist_search_mode:
+                def _filter_hist(q: str) -> list[str]:
+                    ql = q.lower()
+                    seen_h: set[str] = set()
+                    res_h: list[str] = []
+                    for item in reversed(cmd_history):
+                        if item not in seen_h and (not ql or ql in item.lower()):
+                            seen_h.add(item)
+                            res_h.append(item)
+                    return res_h
+
+                if key in ("esc", "ctrl_c"):
+                    hist_search_mode = False
+                    hist_search_buf = ""
+                elif key == "enter":
+                    if hist_search_matches:
+                        cmd_buf = hist_search_matches[hist_search_pos]
+                        cmd_cursor = len(cmd_buf)
+                    hist_search_mode = False
+                    hist_search_buf = ""
+                elif key in ("ctrl_h", "\x12", "up"):
+                    if hist_search_matches:
+                        hist_search_pos = (hist_search_pos + 1) % len(hist_search_matches)
+                elif key == "down":
+                    if hist_search_matches:
+                        hist_search_pos = (hist_search_pos - 1) % len(hist_search_matches)
+                elif key in ("backspace", "\x7f"):
+                    hist_search_buf = hist_search_buf[:-1]
+                    hist_search_matches = _filter_hist(hist_search_buf)
+                    hist_search_pos = 0
+                elif len(key) == 1 and key.isprintable():
+                    hist_search_buf += key
+                    hist_search_matches = _filter_hist(hist_search_buf)
+                    hist_search_pos = 0
+                continue
+
             if cmd_mode:
                 notice_msg = ""
                 if key in ("esc", "ctrl_c"):
@@ -1665,10 +1740,15 @@ def explore_dataframe(
                 elif key in ("end", "\x05"):  # End / Ctrl-E: end of current line
                     c_lines, cur_li, _ = _cursor_line_col(cmd_buf, cmd_cursor)
                     cmd_cursor = _line_col_to_cursor(c_lines, cur_li, len(c_lines[cur_li]))
-                elif key in ("backspace", "\x7f", "\b"):
+                elif key in ("backspace", "\x7f"):
                     if cmd_cursor > 0:
                         cmd_buf = cmd_buf[: cmd_cursor - 1] + cmd_buf[cmd_cursor:]
                         cmd_cursor -= 1
+                elif key in ("ctrl_h", "\x12"):  # Ctrl-H (and Ctrl-R fallback): reverse history search
+                    hist_search_mode = True
+                    hist_search_buf = ""
+                    hist_search_matches = list(dict.fromkeys(reversed(cmd_history)))
+                    hist_search_pos = 0
                 elif key == "delete":
                     if cmd_cursor < len(cmd_buf):
                         cmd_buf = cmd_buf[:cmd_cursor] + cmd_buf[cmd_cursor + 1 :]
@@ -1853,6 +1933,18 @@ def explore_dataframe(
                     sel_anchor = None
                 if selected_col_idx > 0:
                     selected_col_idx -= 1
+            elif key == ">":
+                if not sel_visual_mode:
+                    sel_anchor = None
+                if total_cols > 0:
+                    step_c = max(1, len(visible_cols))
+                    selected_col_idx = min(total_cols - 1, selected_col_idx + step_c)
+            elif key == "<":
+                if not sel_visual_mode:
+                    sel_anchor = None
+                if total_cols > 0:
+                    step_c = max(1, len(visible_cols))
+                    selected_col_idx = max(0, selected_col_idx - step_c)
             elif (
                 key in ("\t", "shift_tab", "[", "]")
                 or (len(key) == 1 and "1" <= key <= "9" and int(key) <= len(tab_names))
