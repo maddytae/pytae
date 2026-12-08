@@ -586,13 +586,22 @@ def _run_pipeline_cmd(
     if tables:
         for tname, tdf in tables.items():
             ns[tname] = PytaeDataFrame(tdf)
-    ns["data"] = PytaeDataFrame(raw_df)
+    active_key = "pytae_active_table"
+    while active_key in ns:
+        active_key += "_"
+    ns[active_key] = PytaeDataFrame(raw_df)
 
     first_tok = flat_cmd.split(None, 1)[0] if flat_cmd else ""
-    if first_tok in ns or first_tok in ("-join", "-concat", "-sql"):
+    first_clean = first_tok.strip("\"'")
+    if (
+        first_tok in ns
+        or first_tok in ("-join", "-concat", "-sql")
+        or first_clean.startswith("sample:")
+        or (first_clean and not first_clean.startswith("-") and Path(first_clean).is_file())
+    ):
         full_cmd = flat_cmd
     else:
-        full_cmd = f"data {flat_cmd}"
+        full_cmd = f"{active_key} {flat_cmd}"
 
     buf_out = io.StringIO()
     buf_err = io.StringIO()

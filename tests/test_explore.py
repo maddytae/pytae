@@ -758,6 +758,31 @@ def test_cli_single_file_i_uses_alias_or_stem_not_full_path(tmp_path, capsys):
     assert str(nested) not in out2
 
 
+def test_explore_user_table_named_data_not_clobbered_by_active_tab():
+    """Verify a user table named `data` is not overwritten by the active tab `t` inside `:`."""
+    from pytae.explore import _load_or_eval_tab_rhs
+
+    data_df = pl.DataFrame(
+        {
+            "col_r": ["r1", "r1", "r2"],
+            "col_c": ["c1", "c2", "c1"],
+            "col_v": [10, 20, 30],
+        }
+    )
+    t_df = pl.DataFrame({"other_only": [1, 2]})
+
+    # Active locked tab is `t`, while user runs `t = data -pivot "r=col_r,c=col_c,v=col_v"`
+    res, err = _load_or_eval_tab_rhs(
+        t_df,
+        'data -pivot "r=col_r,c=col_c,v=col_v"',
+        tables={"data": data_df, "t": t_df},
+    )
+    assert err is None
+    assert res is not None
+    assert set(res.columns) == {"col_r", "c1", "c2"}
+    assert res.shape == (2, 3)
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []
