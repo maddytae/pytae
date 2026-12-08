@@ -2,21 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [4.0.0] - 2026-12-07
 
 ### Added
-- **Interactive Multi-File Data Explorer (`-explore` in `src/pytae/explore.py`, `cli.py`, `cli_run.py`)**:
-  - Renamed `-browse` (`tui_browser.py` / `browse_dataframe`) to **`-explore`** (`explore.py` / `explore_dataframe`), retiring `-browse` with a clear redirect error.
-  - `pytae ord=orders.parquet cust=customers.csv -explore` opens all files as clean tabs switchable with `[` / `]` (with automatic tab windowing for 10+ tables and per-tab RAM display), routes unassigned `:` commands to a dedicated `[out]` tab (closed safely with `x`) while keeping raw tables untouched, supports `Tab` completion for flags/columns/tabs in `:`, `Enter` full cell peek, `/` jump-to-column & value search (`n`/`N`), `!shell` (`!pwd`, `!ls`, `!cd`), quick tab assignment (`df_temp = temp.parquet`, `heavy = -filter ...`), mouse/trackpad scrolling & cell click (SGR mouse mode, auto-paused in `:` / `/` / drawers for native text selection), `X` close active tab, and `Q` (`Shift+q`) / `Ctrl+C` exit.
-- **Lightweight Display Configuration (`pt.set_option`, `pt.get_option`, `pt.reset_options` in `src/pytae/options.py`)**:
-  - Replaces `%set` with a zero-dependency Python API (`pt.set_option(max_rows=20, max_cols=12, float_precision=2, comma=True, save=False)`) that formats `pt.DataFrame` output in terminals, IPython, and Jupyter, with optional persistence to `~/.pytae/config.json`.
+- **Interactive Terminal Mode (`pytae [files...] -i` in `src/pytae/explore.py`, `src/pytae/themes.json`, `cli.py`, `cli_run.py`)**:
+  - Replaced `-browse` with **`-i`** (CLI-only interactive terminal data explorer & live pipeline REPL), supporting single files, multi-file aliases (`pytae ord=orders.parquet cust=customers.csv -i`), and bare **`pytae -i`** (empty canvas launching straight into `pytae>` to run `!ls`, `!cd`, or load tables with `p = sample:penguins` / `df = file.parquet`).
+  - **Multi-table tabs & full RAM release:** Numbered `|`-separated tab bar (`PYTAE -i (default) :: ▸1:ord | 2:cust | 3:out`) with automatic windowing for 10+ tabs and per-tab RAM usage; switch tabs with **`Tab` / `Shift+Tab`** or **`1`–`9`**; close `[out]` safely with `x`, or close **any** tab (including the last remaining table) with `X` to immediately free its RAM (`gc.collect()`).
+  - **Persistent 75/25 `:` split-pane REPL:** `pytae>` reserves the bottom 25% of the terminal and stays open after running commands for rapid iteration (`Esc` returns focus to the full-screen table and saves any non-empty draft to history). Features locked target tab (`pytae[ord]>`), **`Ctrl+p` / `Ctrl+n`** to peek at other loaded tables without changing the target, **`Ctrl+y`** to copy the flattened command to clipboard (with macOS `VDSUSP` disabled), **Tab completion** for CLI flags, tab aliases, themes, and column names (including names with spaces), in-place editing on command errors, and **persistent 10,000-command `↑`/`↓` history** in `~/.pytae/history.json`.
+  - **3-scope `/` find & cell peek:** Press `/` to search values in the focused column, press `Tab` to cycle scopes (`Find in '<col>'` → `Find anywhere` → `Jump to column`), and `n`/`N` to cycle all matches (including substring column matches like `col_a` → `col_a_x`). Press `Enter` on any cell to peek its full untruncated value.
+  - **Full-UI Themes (`src/pytae/themes.json` & `~/.pytae/themes.json`):** Ships 8 built-in themes (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`) with bold column defaults, auto-seeded into `~/.pytae/themes.json` on first launch for user customization (readable color names + `#rrggbb` hex). Switch intentionally via **`: theme <name>`** (persisted in `~/.pytae/theme`, live-reloaded, and displayed in the top banner).
+  - **Mode-aware info bar & `?` quick-help drawer:** Clean `|`-separated bottom ribbon adapting to Table mode, `:` Command mode, and `/` Find mode, plus `?` to toggle a compact full keybinding cheat sheet.
 - **Standalone In-Process CLI Runner (`src/pytae/_cli_eval.py`)**:
-  - Extracted a lightweight, zero-IPython `eval_cli()` runner powering `-explore` (`:` live multi-line Pytae CLI prompt) and `pt.eval_cli()`.
+  - Extracted a lightweight, zero-IPython `eval_cli()` runner powering `pytae -i` (`:` live multi-line Pytae CLI prompt) and `pt.eval_cli()`.
 
 ### Removed (Breaking)
 - **Retired IPython Workbench Extension & `ipython` Core Dependency**:
   - Removed `src/pytae/ipython_ext.py`, `src/pytae/workbench/` (`%pt`/`%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`), CLI `-history` and `-load`, `docs/ipython.md`, and the `ipython>=8.0.0` core dependency (~4,100 lines and ~15 transitive packages removed).
-  - `import pytae as pt` continues to work natively in Python, IPython, and Jupyter without custom magics, while `-explore` (`:`) provides full interactive CLI exploration in the terminal.
+  - `import pytae as pt` continues to work natively in Python, IPython, and Jupyter without custom magics, while **`pytae -i`** provides full interactive CLI exploration in the terminal.
+- **Retired `-browse`**: Redirects clearly to `-i`.
 
 ## [3.15.5] - 2026-12-06
 

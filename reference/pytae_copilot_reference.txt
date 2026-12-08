@@ -1,6 +1,6 @@
 ================================================================================
 PYTAE COMPREHENSIVE KNOWLEDGE BASE & AGENT TRAINING REFERENCE MANUAL
-RELEASE VERSION: 3.15.5
+RELEASE VERSION: 4.0.0
 ================================================================================
 
 TABLE OF CONTENTS
@@ -189,7 +189,7 @@ RULE 7: THE "TWIN PROOF" RULE (GROUND ON SAMPLE DATASETS)
 
 1. OVERVIEW & CORE PHILOSOPHY
 --------------------------------------------------------------------------------
-Package: pytae (Current Release Version: 3.15.5)
+Package: pytae (Current Release Version: 4.0.0)
 
 `pytae` is an ergonomic, high-performance tabular data manipulation library and 
 command-line tool powered by a 100% native multithreaded SIMD Polars engine with 
@@ -229,8 +229,8 @@ Key principles:
 
 2. PACKAGE ARCHITECTURE & IMPORT PATTERNS
 --------------------------------------------------------------------------------
-Installation (PyPI: https://pypi.org/project/pytae/3.15.5/):
-  pip install pytae==3.15.5
+Installation (PyPI: https://pypi.org/project/pytae/4.0.0/):
+  pip install pytae==4.0.0
   pip install 'pytae[plot]'    # includes matplotlib, scipy
 
 Importing:
@@ -14765,23 +14765,25 @@ pytae customers.csv -mask "email=hash, ssn=encrypt, name=tokenize" -key "SecretK
 
 ## 13. 🖥️ Interactive Terminal Data Explorer (`-i`)
 
-Explore one or more datasets interactively in your terminal with multi-file tabs, `/` find, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
+Explore one or more datasets interactively in your terminal with multi-file tabs, a persistent 75/25 `:` Pytae REPL, `/` find, customizable themes, range selection, and Excel-ready copy:
 
 ```bash
+pytae -i                                         # Start empty, run !ls or load via ':'
 pytae data.parquet -i
-pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs ([ / ] to switch)
+pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / 1-9 to switch)
 ```
 
 **Inside `-i`:**
-- **`Arrows` / `h,j,k,l`**: Move focused row & column cursor
-- **`[` / `]`**: Switch between loaded tables in multi-file mode (all aliases available in `:`)
+- **`Arrows` / `h,j,k,l`**: Move focused row & column cursor (`Enter` peeks full untruncated cell)
+- **`Tab` / `Shift+Tab` / `1`–`9`**: Switch between loaded tables in multi-file mode (all aliases available in `:`)
 - **`Shift+Arrows` / `v`**: Select rectangular cell range (`Esc` clears)
-- **`:`**: Live multi-line `pytae>` command prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, or `name = ...` tab assignment against the original tables; double-`Enter` or `Ctrl+d` to execute; `Ctrl+y` to copy; `↑`/`↓` for history)
+- **`:`**: Persistent 75/25 multi-line `pytae>` prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>` against the locked source tab; `2xEnter`/`Ctrl+d` to execute; `Ctrl+p`/`Ctrl+n` to peek other tabs; `Ctrl+y` to copy; `↑`/`↓` 10k persistent history; `Esc` returns to table)
 - **`/`**: Find in focused column (`Tab` cycles scope: column → anywhere → jump to column; `n`/`N` next/prev match)
 - **`s` / `S`**: Sort ascending/descending on focused column
-- **`i`**: Toggle column statistics popup
+- **`i`**: Toggle column statistics popup; **`?`**: Toggle quick-help drawer
 - **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/block, row, or entire active table as TSV (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
-- **`x` / `X`**: Close `[out]` tab (`x`) or close active tab (`X`); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
+- **`x` / `X`**: Close `[out]` tab (`x`) or close active tab & free RAM (`X`); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
+- **Themes**: `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or edit `~/.pytae/themes.json`)
 
 ---
 
@@ -15952,7 +15954,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytae"
-version = "3.15.5"
+version = "4.0.0"
 description = "Fast, ergonomic pandas tools and zero-code CLI for tabular data manipulation and plotting"
 authors = [{ name = "Madhukar Kumar Jha", email = "madhukar.k.jha@gmail.com" }]
 readme = "readme.md"

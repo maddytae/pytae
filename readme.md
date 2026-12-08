@@ -162,20 +162,22 @@ pytae --install-completion
 
 ## 3. Quick Start: Interactive Terminal Explorer (`-i`)
 
-Explore one or more files interactively in your terminal with multi-file tabs, `/` find, range selection, clipboard copy, and a live multi-line `:` Pytae CLI prompt:
+Explore one or more files interactively in your terminal with multi-file tabs, a persistent 75/25 `:` Pytae REPL, `/` find, themes, range selection, and Excel-ready copy:
 
 ```bash
+pytae -i                                         # Start empty, run !ls or load via ':'
 pytae sales.parquet -i
-pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs ([ / ] to switch)
+pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / 1-9 to switch)
 ```
 
 Inside `-i`:
-- **`Arrows` / `h,j,k,l`**: Move cell cursor; **`[` / `]`**: Switch table tabs; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
-- **`:`**: Open live multi-line `pytae>` command prompt (run `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, or `name = ...` to create a new tab; double-`Enter` or `Ctrl+d` to execute; `Ctrl+y` to copy; `↑`/`↓` for history)
+- **`Arrows` / `h,j,k,l`**: Move cell cursor (`Enter` peeks full cell); **`Tab` / `Shift+Tab` / `1`–`9`**: Switch table tabs; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
+- **`:`**: Persistent 75/25 multi-line `pytae>` prompt (run `-filter`, `-select`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>`; `2xEnter`/`Ctrl+d` runs; `Ctrl+p`/`Ctrl+n` peeks other tabs; `Ctrl+y` copies; `↑`/`↓` 10k persistent history; `Esc` returns to table)
 - **`/`**: Find in focused column (`Tab` cycles scope: column → anywhere → jump to column; `n`/`N` next/prev match)
-- **`s` / `S`**: Sort ascending/descending on focused column; **`i`**: Column stats popup
+- **`s` / `S`**: Sort ascending/descending on focused column; **`i`**: Column stats popup; **`?`**: Quick-help drawer
 - **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/selection, row, or entire active table (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
-- **`x` / `X`**: Close `[out]` tab (`x`) or close active tab (`X`); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
+- **`x` / `X`**: Close `[out]` tab (`x`) or close active tab & free RAM (`X`); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
+- **Themes:** Run `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or customize `~/.pytae/themes.json`)
 
 ---
 

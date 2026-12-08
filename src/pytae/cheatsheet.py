@@ -141,18 +141,20 @@ CHEATSHEET_TEXT = """\
 
 13. 🖥️ INTERACTIVE TERMINAL DATA EXPLORER (-i)
 --------------------------------------------------------------------------------
+  pytae -i                                                        # Launch empty explorer (load files via ':')
   pytae data.parquet -i                                           # Launch interactive explorer
-  pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer ([ / ] to switch)
+  pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer (Tab / 1-9 to switch)
   # Inside -i:
-  #   Arrows / h,j,k,l        : Move cell cursor
-  #   [ / ]                   : Switch between loaded table tabs
+  #   Arrows / h,j,k,l        : Move cell cursor (Enter peeks full cell)
+  #   Tab / Shift+Tab / 1-9   : Switch between loaded table tabs
   #   Shift+Arrows / v        : Select rectangular range (Esc clears)
-  #   :                       : Live multi-line Pytae CLI prompt (2xEnter/Ctrl+d to run, Ctrl+y copy, ↑/↓ history)
+  #   :                       : Persistent 75/25 pytae> prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek tabs, Ctrl+y copy, Esc -> table)
   #   /                       : Find in column (Tab cycles: col -> anywhere -> column name; n/N next/prev)
   #   s / S                   : Sort asc/desc on focused column
   #   i                       : Column statistics popup
   #   c/C, r/R, a/A           : Copy cell/col/block, row, or all (lowercase=data, uppercase=+headers)
-  #   x / X                   : Close [out] tab (x) or close active tab (X)
+  #   x / X                   : Close [out] tab (x) or close active tab & free RAM (X)
+  #   ?                       : Toggle quick-help drawer  |  : theme <name> (8 built-in + ~/.pytae/themes.json)
   #   Q                       : Exit explorer (Shift+q; Esc and lowercase q never exit)
 
 14. 📖 DOCUMENTATION SEARCH & MCP SERVER (-doc, -mcp)

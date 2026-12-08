@@ -591,36 +591,34 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
     "i": KeywordHelp(
         name="i",
         flag="-i",
-        syntax="pytae <path> [path2 ...] -i",
-        summary="Launch full-screen interactive terminal data explorer.",
+        syntax="pytae [path ...] -i",
+        summary="Launch full-screen interactive terminal data explorer and live ':' pipeline REPL.",
         description=(
             "Launches an interactive full-screen alternate-screen buffer data explorer.\n"
-            "- Sticky row index and column header pins while scrolling.\n"
-            "- Navigation with arrow keys, mouse/trackpad scroll & cell click, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
-            "- Live sorting: press 's' to cycle (ASC, DESC, None) or 'S' to sort DESC on the focused column.\n"
-            "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -i`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with '[' / ']' (all aliases available in ':').\n"
-            "- Live Pytae command prompt: press ':' to run any Pytae CLI pipeline (single-line or multi-line — Enter adds a line, Enter on blank line or Ctrl+d runs, Tab completes flags/columns/tabs, Ctrl+y copies command) or `!shell` commands (`!pwd`, `!ls`, `!cd ...`) against the original table(s), with full cursor editing and Up/Down command history.\n"
-            "- Quick find & cell peek: press '/' to search values in the focused column (press Tab to cycle scope: focused col -> anywhere in table -> jump to column; 'n'/'N' for next/prev match), and press Enter on any cell to inspect its full untruncated value.\n"
-            "- Column stats popup: press 'i' to inspect nulls, unique count, numeric quantiles, or top values.\n"
-            "- Range selection: use Shift+Arrows (or 'v' + arrows) to highlight a rectangular block.\n"
-            "- Clipboard copy (lowercase = data only, uppercase = with headers): 'c'/'C' (cell/col or selection), 'r'/'R' (row), 'a'/'A' (entire active/filtered table, up to 1,048,576 rows incl. header).\n"
-            "- Press 'X' to close the active tab (e.g. `[out]` or any tab when multiple tabs are open), 'x' to close `[out]` from any tab, and 'Q' (Shift+q) or Ctrl+C to exit back to terminal."
+            "- Bare `pytae -i` opens directly into the `pytae>` prompt so you can run `!ls`/`!cd` or load tables (`p = sample:penguins`, `df = file.parquet`).\n"
+            "- Sticky row index and column header pins while scrolling with arrow keys, mouse/trackpad scroll & cell click, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
+            "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -i`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with `Tab`/`Shift+Tab` or `1`-`9`.\n"
+            "- Persistent 75/25 `:` command pane: press ':' to run single/multi-line Pytae CLI pipelines (2xEnter or Ctrl+d runs; stays open for iteration; Esc returns to table and saves drafts), with locked target tab (`pytae[ord]>`), `Ctrl+p`/`Ctrl+n` to peek other tabs, `Tab` completion (flags, spaced column names, tabs, themes), `Ctrl+y` copy command, `!shell` commands, and 10,000-entry persistent `Up`/`Down` history (`~/.pytae/history.json`).\n"
+            "- Quick find & cell peek: press '/' to search values in the focused column (`Tab` cycles: focused col -> anywhere -> jump to column; `n`/`N` cycles all matches), and `Enter` to inspect a cell's full untruncated value.\n"
+            "- Full-UI themes: run `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or customize `~/.pytae/themes.json`).\n"
+            "- Column stats (`i`), live sort (`s`/`S`), range selection (`v` + arrows / `Shift+Arrows`), clipboard copy (`c`/`C`, `r`/`R`, `a`/`A`), `?` quick help, `x` close `[out]`, `X` close active tab & free RAM, and `Q` (`Shift+q`) / `Ctrl+C` exit."
         ),
         options=[
             "Arrow keys / h,j,k,l : Move focused row and column.",
-            "[ / ] : Switch between loaded table tabs (multi-file mode).",
+            "Tab / Shift+Tab / 1-9 : Switch between loaded table tabs.",
             "Shift+Arrows / v : Select a rectangular cell range (Esc clears selection).",
-            ": : Open live multi-line Pytae CLI command prompt (always runs on raw table; 2xEnter/Ctrl+d to run, Ctrl+y to copy, Up/Down for history, Esc to cancel).",
+            ": : Open persistent 75/25 multi-line Pytae CLI prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek tabs, Ctrl+y copy, Up/Down persistent history, Esc -> table).",
             "/ : Find in focused column (Tab cycles scope: col -> anywhere -> column name; n/N next/prev match).",
             "s / S : Toggle sort (ASC -> DESC -> None) or sort DESC on focused column.",
             "i : Toggle inline column statistics panel for focused column.",
-            "c / C : Copy cell/block without headers (c) or column/block with headers (C).",
-            "r / R : Copy focused row as TSV without headers (r) or with headers (R).",
-            "a / A : Copy entire active/filtered table as TSV without headers (a) or with headers (A).",
-            "x / X : Close [out] tab (x) or close active tab (X).",
-            "Q / Ctrl+C : Exit interactive data explorer (Esc and lowercase 'q' never exit accidentally).",
+            "c / C, r / R, a / A : Copy cell/block, row, or table as TSV (lowercase = data, uppercase = with headers).",
+            "x / X : Close [out] tab (x) or close active tab & free RAM (X).",
+            "? : Toggle quick-help keybinding drawer.",
+            "theme [name] (inside ':') : Show or switch full-UI theme (persisted; customizable via ~/.pytae/themes.json).",
+            "Q / Ctrl+C : Exit interactive mode (Esc and lowercase 'q' never exit accidentally).",
         ],
         examples=[
+            "pytae -i",
             "pytae data.parquet -i",
             'pytae data.parquet -filter "body_mass_g > 4000" -i',
             "pytae ord=orders.parquet cust=customers.csv -i",
