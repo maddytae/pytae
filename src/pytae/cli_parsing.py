@@ -7,7 +7,7 @@ import ast
 import glob
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -830,6 +830,22 @@ def _strip_file_uri(unquoted: str, *, is_windows: bool, is_wsl: bool) -> str:
     return "/" + rest
 
 
+_MSYS_PREFIX_RE = re.compile(
+    r"^[a-zA-Z]:[/\\](?:Program Files(?: \(x86\))?[/\\]Git|msys(?:64|32))[/\\](.+)$",
+    re.IGNORECASE,
+)
+
+
+def _expand_user_and_vars(raw: str) -> str:
+    """Expand leading `~` and `$VAR`/`%VAR%` environment variables when present."""
+    out = raw
+    if out.startswith("~"):
+        out = os.path.expanduser(out)
+    if "$" in out or "%" in out:
+        out = os.path.expandvars(out)
+    return out
+
+
 def normalize_git_bash_path(
     path: str,
     *,
@@ -838,16 +854,16 @@ def normalize_git_bash_path(
 ) -> str:
     """Normalize paths across Windows (CMD, PowerShell, Git Bash/MSYS, Cygwin), WSL, macOS, and Linux.
 
-    - Strips `file://` URIs cleanly.
+    - Strips `file://` URIs cleanly and expands `~` / environment variables.
     - On Windows (`os.name == 'nt'`, Git Bash/MSYS2, Cygwin, or `_force_nt=True`):
-      translates `/c/...`, `//c/...`, `/mnt/c/...`, `/cygdrive/c/...` -> `C:/...` and
-      normalizes drive-letter backslashes `C:\\...` -> `C:/...` (preserving UNC `\\\\server\\share`).
+      translates `/c/...`, `//c/...`, `/mnt/c/...`, `/cygdrive/c/...` -> `C:/...`,
+      translates `//server/share/...` -> `\\\\server\\share\\...`, and preserves `\\\\server\\share\\...`.
     - On WSL Linux (`_is_wsl_linux()` or `_force_wsl=True`):
       translates `C:\\...` / `C:/...`, `/cygdrive/c/...`, and `/c/...` (when not an existing Linux path)
       -> `/mnt/c/...`.
-    - On macOS / native Linux: leaves POSIX paths untouched (aside from `file://` unwrapping).
+    - On macOS / native Linux: leaves POSIX paths untouched (except `file://` unwrapping, `~` expansion,
+      and relative backslash `dir\\file` fallback when `dir/file` exists).
     """
-    import os
     import sys
 
     if not path or not isinstance(path, str):
@@ -864,6 +880,26 @@ def normalize_git_bash_path(
     def _wrap(val: str) -> str:
         return f"{quote_char}{val}{quote_char}" if quote_char else val
 
+    low_u = unquoted.lower()
+    if unquoted in ("-", "clip") or low_u.startswith(
+        (
+            "sample:",
+            "http://",
+            "https://",
+            "s3://",
+            "gs://",
+            "az://",
+            "abfs://",
+            "hf://",
+            "sqlite://",
+            "postgres://",
+            "postgresql://",
+            "mysql://",
+            "duckdb://",
+        )
+    ):
+        return path
+
     is_windows = (
         os.name == "nt"
         or sys.platform in ("win32", "cygwin", "msys")
@@ -876,13 +912,27 @@ def normalize_git_bash_path(
     # Unwrap file:// URLs across all OSes
     if unquoted.lower().startswith("file://"):
         unquoted = _strip_file_uri(unquoted, is_windows=is_windows, is_wsl=is_wsl)
-        if not is_windows and not is_wsl:
-            return _wrap(unquoted)
+
+    unquoted = _expand_user_and_vars(unquoted)
+
+    if not is_windows and not is_wsl:
+        if "\\" in unquoted and not Path(unquoted).exists():
+            fwd = unquoted.replace("\\", "/")
+            if Path(fwd).exists():
+                return _wrap(fwd)
+        return _wrap(unquoted) if unquoted != stripped.strip("'\"") else path
 
     if is_windows:
         # Preserve Windows UNC paths (\\server\share\...)
         if unquoted.startswith("\\\\"):
             return _wrap(unquoted)
+
+        # Forward-slash UNC paths (//server/share/... where server is >1 char, not //c/...)
+        m_unc_fwd = re.match(r"^//([^/\\]{2,})([/\\].*)$", unquoted)
+        if m_unc_fwd:
+            host = m_unc_fwd.group(1)
+            rest_unc = m_unc_fwd.group(2).replace("/", "\\")
+            return _wrap(f"\\\\{host}{rest_unc}")
 
         # WSL: /mnt/c/...
         m_wsl = re.match(r"^/mnt/([a-zA-Z])([/\\].*)$", unquoted)
@@ -929,7 +979,119 @@ def normalize_git_bash_path(
             rest_path = m_msys.group(2).replace("\\", "/")
             return _wrap(f"/mnt/{drive}{rest_path}")
 
-    return path
+    return _wrap(unquoted) if unquoted != stripped.strip("'\"") else path
+
+
+def resolve_input_path(
+    path: str,
+    *,
+    _force_nt: bool = False,
+    _force_wsl: bool = False,
+    _exists_fn: Callable[[str], bool] | None = None,
+) -> str:
+    """Fail-proof cross-platform input path resolver.
+
+    Tries normalized, slash-adjusted, and UNC-recovered candidates in priority order
+    and returns the first candidate that actually exists on disk (falling back to the
+    primary normalized path if none exist).
+    """
+    import sys
+
+    if not path or not isinstance(path, str):
+        return path
+
+    stripped = path.strip()
+    quote_char = ""
+    if len(stripped) >= 2 and stripped[0] in ('"', "'") and stripped[-1] == stripped[0]:
+        quote_char = stripped[0]
+        unquoted = stripped[1:-1]
+    else:
+        unquoted = stripped
+
+    low_u = unquoted.lower()
+    if unquoted in ("-", "clip") or low_u.startswith(
+        (
+            "sample:",
+            "http://",
+            "https://",
+            "s3://",
+            "gs://",
+            "az://",
+            "abfs://",
+            "hf://",
+            "sqlite://",
+            "postgres://",
+            "postgresql://",
+            "mysql://",
+            "duckdb://",
+        )
+    ):
+        return path
+
+    def _wrap(val: str) -> str:
+        return f"{quote_char}{val}{quote_char}" if quote_char else val
+
+    def _exists(cand: str) -> bool:
+        if _exists_fn is not None:
+            return _exists_fn(cand)
+        if any(ch in cand for ch in "*?["):
+            return bool(glob.glob(cand))
+        try:
+            return Path(cand).exists()
+        except OSError:
+            return False
+
+    primary = normalize_git_bash_path(unquoted, _force_nt=_force_nt, _force_wsl=_force_wsl)
+    if _exists(primary):
+        return _wrap(primary)
+
+    is_windows = (
+        os.name == "nt"
+        or sys.platform in ("win32", "cygwin", "msys")
+        or "MSYSTEM" in os.environ
+        or "CYGWIN" in os.environ
+        or _force_nt
+    )
+    candidates: list[str] = []
+
+    def _add(c: str) -> None:
+        if c and c != primary and c not in candidates:
+            candidates.append(c)
+
+    # 1. Slash direction variants
+    _add(primary.replace("\\", "/"))
+    if is_windows:
+        _add(primary.replace("/", "\\"))
+
+    # 2. Windows UNC recovery for collapsed or MSYS2-mangled UNC paths
+    if is_windows:
+        # Case A: Git Bash double-quote collapsed `\\server\share\...` -> `\server\share\...`
+        if unquoted.startswith("\\") and not unquoted.startswith("\\\\"):
+            body = unquoted.lstrip("\\")
+            if "\\" in body or "/" in body:
+                _add("\\\\" + body.replace("/", "\\"))
+
+        # Case B: Single or double leading forward slash `/server/share/...` -> `\\server\share\...`
+        if unquoted.startswith("/") and not re.match(r"^/{1,2}[a-zA-Z](?:[/\\]|$)", unquoted):
+            body = unquoted.lstrip("/")
+            if "/" in body or "\\" in body:
+                _add("\\\\" + body.replace("/", "\\"))
+
+        # Case C: MSYS2 silently prefixed `/server/share/...` with `C:/Program Files/Git/...`
+        m_msys = _MSYS_PREFIX_RE.match(primary)
+        if m_msys:
+            rest_body = m_msys.group(1)
+            if "/" in rest_body or "\\" in rest_body:
+                _add("\\\\" + rest_body.replace("/", "\\"))
+                m_sub_drv = re.match(r"^([a-zA-Z])[/\\](.+)$", rest_body)
+                if m_sub_drv:
+                    _add(f"{m_sub_drv.group(1).upper()}:/{m_sub_drv.group(2).replace(chr(92), '/')}")
+
+    for cand in candidates:
+        if _exists(cand):
+            return _wrap(cand)
+
+    return _wrap(primary)
 
 
 def normalize_session_path(
@@ -1011,7 +1173,7 @@ def parse_input_target(token: str, *, _force_nt: bool = False) -> dict[str, Any]
         alias = lhs.strip()
         rest = rhs.strip()
 
-    rest = normalize_git_bash_path(rest, _force_nt=_force_nt)
+    rest = resolve_input_path(rest, _force_nt=_force_nt)
 
     # Guard against mistaken colon sheet syntax (e.g. data.xlsx:Sheet1)
     from pytae.readers import is_db_or_cloud_uri, parse_db_uri

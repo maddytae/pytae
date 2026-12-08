@@ -421,8 +421,10 @@ def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
     if not cmd:
         return [], "Empty shell command"
     if cmd == "cd" or cmd.startswith("cd "):
+        from pytae.cli_parsing import resolve_input_path
+
         target = cmd[2:].strip() or "~"
-        target_path = os.path.expanduser(target.strip("\"'"))
+        target_path = resolve_input_path(target.strip("\"'"))
         os.chdir(target_path)
         return [], f"cwd: {os.getcwd()}"
     proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
@@ -591,13 +593,16 @@ def _run_pipeline_cmd(
         active_key += "_"
     ns[active_key] = PytaeDataFrame(raw_df)
 
+    from pytae.cli_parsing import resolve_input_path
+
     first_tok = flat_cmd.split(None, 1)[0] if flat_cmd else ""
     first_clean = first_tok.strip("\"'")
+    resolved_first = resolve_input_path(first_clean) if (first_clean and not first_clean.startswith("-")) else ""
     if (
         first_tok in ns
         or first_tok in ("-join", "-concat", "-sql")
         or first_clean.startswith("sample:")
-        or (first_clean and not first_clean.startswith("-") and Path(first_clean).is_file())
+        or (resolved_first and Path(resolved_first).is_file())
     ):
         full_cmd = flat_cmd
     else:

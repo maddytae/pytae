@@ -1099,13 +1099,13 @@ def _normalize_source(source: Any, *, _force_nt: bool = False) -> Any:
     if is_db_or_cloud_uri(source):
         return _normalize_uri(source)
     if isinstance(source, (str, Path)):
-        from pytae.cli_parsing import normalize_git_bash_path
+        from pytae.cli_parsing import resolve_input_path
 
-        return normalize_git_bash_path(str(source), _force_nt=_force_nt)
+        return resolve_input_path(str(source), _force_nt=_force_nt)
     elif isinstance(source, (list, tuple)):
-        from pytae.cli_parsing import normalize_git_bash_path
+        from pytae.cli_parsing import resolve_input_path
 
-        return [normalize_git_bash_path(str(s), _force_nt=_force_nt) for s in source]
+        return [resolve_input_path(str(s), _force_nt=_force_nt) for s in source]
     return source
 
 

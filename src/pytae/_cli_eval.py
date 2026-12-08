@@ -34,6 +34,46 @@ def _is_frame(obj: Any) -> bool:
     return isinstance(obj, (PytaeDataFrame, pl.DataFrame, pl.LazyFrame)) or is_pandas_df(obj)
 
 
+def _split_cli_tokens(raw_cmd: str) -> list[str]:
+    """Split a CLI command string into tokens while preserving Windows/UNC backslashes."""
+    tokens: list[str] = []
+    buf: list[str] = []
+    in_quote: str | None = None
+    i = 0
+    n = len(raw_cmd)
+    while i < n:
+        ch = raw_cmd[i]
+        if in_quote is not None:
+            if ch == "\\" and i + 1 < n and raw_cmd[i + 1] == in_quote:
+                buf.append(in_quote)
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+                i += 1
+                continue
+            buf.append(ch)
+            i += 1
+        else:
+            if ch in ('"', "'"):
+                in_quote = ch
+                i += 1
+            elif ch.isspace():
+                if buf:
+                    tokens.append("".join(buf))
+                    buf = []
+                i += 1
+            else:
+                buf.append(ch)
+                i += 1
+    if in_quote is not None:
+        # Preserve shlex's clear ValueError on unclosed quotes
+        return shlex.split(raw_cmd)
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
 def eval_cli(
     cmd: str,
     ns: dict[str, Any] | None = None,
@@ -57,7 +97,7 @@ def eval_cli(
     if not raw_cmd:
         return None
 
-    tokens = shlex.split(raw_cmd)
+    tokens = _split_cli_tokens(raw_cmd)
     namespace = ns if ns is not None else {}
     memory_tables_pl: dict[str, pl.DataFrame | pl.LazyFrame] = {
         k: _to_polars_frame(v)
