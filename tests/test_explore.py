@@ -721,8 +721,8 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     assert _THEMES["light"].header in out1
     assert _THEMES["light"].prompt in out1
 
-    # Session 2: restarts with 'light' already loaded from disk; also test custom themes via `theme init` -> `theme nord`
-    keys2 = iter([":", *"theme init", "enter", "enter", *"theme nord", "enter", "enter", "esc", "Q"])
+    # Session 2: restarts with 'light' already loaded and themes.json auto-seeded; switch to 'nord'
+    keys2 = iter([":", *"theme nord", "enter", "enter", "esc", "Q"])
     explore_dataframe(df, title="th2", input_fn=lambda: next(keys2), theme_path=theme_file)
     out2 = capsys.readouterr().out
     assert "PYTAE -i (light) :: th2" in out2
@@ -730,7 +730,7 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     assert (tmp_path / "themes.json").is_file()
     assert "Theme set to 'nord' (saved)" in out2
     assert "PYTAE -i (nord) :: th2" in out2
-    assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from starter nord theme
+    assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from bundled nord theme
 
 
 def test_tui_browser_fallback_empty_table():

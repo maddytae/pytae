@@ -52,7 +52,7 @@ _FALLBACK_THEME = _Theme(
     header="\x1b[1m",
     header_sel="\x1b[1;30;46m",
     dtype="\x1b[90m",
-    dtype_sel="\x1b[36m",
+    dtype_sel="\x1b[1;36m",
     idx="\x1b[90m",
     idx_sel="\x1b[1;36m",
     row_sel="\x1b[1m",
@@ -202,7 +202,7 @@ def _merge_themes_json(registry: dict[str, _Theme], json_path: Path | None) -> N
             if not isinstance(t_name, str) or not isinstance(spec, dict):
                 continue
             key = t_name.strip().lower()
-            if not key or key == "init":
+            if not key:
                 continue
             base_name = str(spec.get("base", "default")).strip().lower()
             base_th = registry.get(base_name, _FALLBACK_THEME)
@@ -476,7 +476,7 @@ def _complete_cmd_token(
         while t_start > 0 and buf[t_start - 1] not in " \t\n":
             t_start -= 1
         t_prefix = buf[t_start:cursor].lower()
-        t_pool = [*(theme_names if theme_names is not None else list(_THEMES)), "init"]
+        t_pool = theme_names if theme_names is not None else list(_THEMES)
         t_matches = [n for n in t_pool if n.startswith(t_prefix)]
         if len(t_matches) == 1:
             chosen = t_matches[0]
@@ -745,7 +745,7 @@ def _format_help_overlay() -> list[str]:
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc -> table)",
         "         Tab complete flags/cols/tabs   Ctrl+p/n peek other tabs   Ctrl+y copy",
-        "         Up/Down history   !ls / !pwd / !cd <dir>   theme [name|init]",
+        "         Up/Down history   !ls / !pwd / !cd <dir>   theme [name]",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
@@ -1527,21 +1527,14 @@ def explore_dataframe(
                                     t_parts = flat_expr.split(None, 1)
                                     if len(t_parts) == 1:
                                         avail_t = ", ".join(all_themes)
-                                        notice_msg = (
-                                            f"Theme: '{theme.name}'  (available: {avail_t} — run: theme <name> or theme init)"
-                                        )
+                                        notice_msg = f"Theme: '{theme.name}'  (available: {avail_t} — run: theme <name>)"
                                     else:
                                         req_t = t_parts[1].strip().lower()
-                                        if req_t == "init":
-                                            cfg_p = _init_custom_themes_file(resolved_theme_path)
-                                            all_themes = _load_all_themes(resolved_theme_path)
-                                            notice_msg = f"Custom themes file ready: {cfg_p} (try: theme nord)"
-                                        elif req_t not in all_themes:
+                                        if req_t not in all_themes:
                                             raise ValueError(f"Unknown theme '{req_t}'; choose: {', '.join(all_themes)}")
-                                        else:
-                                            theme = all_themes[req_t]
-                                            _save_theme(theme.name, resolved_theme_path)
-                                            notice_msg = f"Theme set to '{theme.name}' (saved)"
+                                        theme = all_themes[req_t]
+                                        _save_theme(theme.name, resolved_theme_path)
+                                        notice_msg = f"Theme set to '{theme.name}' (saved)"
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
