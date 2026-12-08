@@ -1169,7 +1169,7 @@ def explore_dataframe(
             sort_label = (
                 f" · Sort: {sort_col} ({'desc' if sort_descending else 'asc'})"
                 if sort_col
-                else ""
+                else ("" if (active_cmd or sel_label) else " · Sort: Natural Order")
             )
             cmd_label = f" · {active_cmd}" if active_cmd else ""
             row_count_label = f"{total_rows:,} r"
