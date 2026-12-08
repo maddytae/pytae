@@ -975,21 +975,40 @@ def explore_dataframe(
             cur_col_name = col_names[selected_col_idx] if total_cols > 0 else ""
 
             ribbon_items: list[tuple[str, str]] = []
-            if multi_table:
-                ribbon_items.append(("Tab", "Switch Tables"))
-            ribbon_items.extend([
-                (":", "Cmd"),
-                ("/", "Find"),
-                ("v", "Sel"),
-                ("s/S", "Sort"),
-                ("i", "Stats"),
-                ("c/r/a", "Copy"),
-            ])
-            if "out" in tab_names and len(tab_names) > 1:
-                ribbon_items.append(("x", "Out"))
-            if tab_names:
-                ribbon_items.append(("X", "Close"))
-            ribbon_tail = [("?", "Help"), ("Q", "Exit")]
+            if cmd_mode:
+                ribbon_items.extend([
+                    ("2xEnter/Ctrl+d", "Run"),
+                    ("Tab", "Complete"),
+                ])
+                if multi_table:
+                    ribbon_items.append(("Ctrl+p/n", "Peek Tables"))
+                ribbon_items.extend([
+                    ("Ctrl+y", "Copy"),
+                    ("↑/↓", "History"),
+                ])
+                ribbon_tail = [("Esc", "Table")]
+            elif find_mode:
+                ribbon_items.extend([
+                    ("Enter", "Jump"),
+                    ("Tab", "Cycle Scope"),
+                ])
+                ribbon_tail = [("Esc", "Cancel")]
+            else:
+                if multi_table:
+                    ribbon_items.append(("Tab", "Switch Tables"))
+                ribbon_items.extend([
+                    (":", "Cmd"),
+                    ("/", "Find"),
+                    ("v", "Sel"),
+                    ("s/S", "Sort"),
+                    ("i", "Stats"),
+                    ("c/r/a", "Copy"),
+                ])
+                if "out" in tab_names and len(tab_names) > 1:
+                    ribbon_items.append(("x", "Out"))
+                if tab_names:
+                    ribbon_items.append(("X", "Close"))
+                ribbon_tail = [("?", "Help"), ("Q", "Exit")]
             help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w)
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
             out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
