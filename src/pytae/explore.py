@@ -759,7 +759,7 @@ def _format_help_overlay() -> list[str]:
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc -> table)",
         "         Tab complete flags/cols/tabs   Ctrl+p/n peek other tabs   Ctrl+y copy",
-        "         Ctrl+h search history   Up/Down history   !ls / !pwd / !cd   theme [name]",
+        "         Ctrl+r search history   Up/Down history   !ls / !pwd / !cd   theme [name]",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
@@ -1008,10 +1008,8 @@ def explore_dataframe(
                         return "enter"
                     if ch == "\x03":
                         return "ctrl_c"
-                    if ch == "\x7f":
+                    if ch in ("\x7f", "\b"):
                         return "backspace"
-                    if ch == "\x08":
-                        return "ctrl_h"
                     return ch
 
                 get_key = _read_key
@@ -1291,7 +1289,7 @@ def explore_dataframe(
                 if hist_search_mode:
                     ribbon_items.extend([
                         ("Enter", "Select"),
-                        ("Ctrl+h/↑/↓", "Next Match"),
+                        ("Ctrl+r/↑/↓", "Next Match"),
                     ])
                     ribbon_tail = [("Esc", "Cancel")]
                 else:
@@ -1303,7 +1301,7 @@ def explore_dataframe(
                         ribbon_items.append(("Ctrl+p/n", "Peek Tables"))
                     ribbon_items.extend([
                         ("Ctrl+y", "Copy"),
-                        ("Ctrl+h", "History"),
+                        ("Ctrl+r", "History"),
                     ])
                     ribbon_tail = [("Esc", "Table")]
             elif find_mode:
@@ -1562,13 +1560,13 @@ def explore_dataframe(
                         cmd_cursor = len(cmd_buf)
                     hist_search_mode = False
                     hist_search_buf = ""
-                elif key in ("ctrl_h", "\x12", "up"):
+                elif key in ("\x12", "up"):
                     if hist_search_matches:
                         hist_search_pos = (hist_search_pos + 1) % len(hist_search_matches)
                 elif key == "down":
                     if hist_search_matches:
                         hist_search_pos = (hist_search_pos - 1) % len(hist_search_matches)
-                elif key in ("backspace", "\x7f"):
+                elif key in ("backspace", "\x7f", "\b"):
                     hist_search_buf = hist_search_buf[:-1]
                     hist_search_matches = _filter_hist(hist_search_buf)
                     hist_search_pos = 0
@@ -1740,11 +1738,11 @@ def explore_dataframe(
                 elif key in ("end", "\x05"):  # End / Ctrl-E: end of current line
                     c_lines, cur_li, _ = _cursor_line_col(cmd_buf, cmd_cursor)
                     cmd_cursor = _line_col_to_cursor(c_lines, cur_li, len(c_lines[cur_li]))
-                elif key in ("backspace", "\x7f"):
+                elif key in ("backspace", "\x7f", "\b"):
                     if cmd_cursor > 0:
                         cmd_buf = cmd_buf[: cmd_cursor - 1] + cmd_buf[cmd_cursor:]
                         cmd_cursor -= 1
-                elif key in ("ctrl_h", "\x12"):  # Ctrl-H (and Ctrl-R fallback): reverse history search
+                elif key == "\x12":  # Ctrl-R: reverse history search
                     hist_search_mode = True
                     hist_search_buf = ""
                     hist_search_matches = list(dict.fromkeys(reversed(cmd_history)))

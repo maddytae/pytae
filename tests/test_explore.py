@@ -784,8 +784,8 @@ def test_explore_user_table_named_data_not_clobbered_by_active_tab():
     assert res.shape == (2, 3)
 
 
-def test_explore_ctrl_h_history_search_and_col_paging(tmp_path, capsys):
-    """Verify `Ctrl+h` searches command history inside `:` and `<` / `>` page columns on wide tables."""
+def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
+    """Verify `Ctrl+r` searches command history inside `:` and `<` / `>` page columns on wide tables."""
     hist_file = tmp_path / "history.json"
     hist_file.write_text('["-select \\"c1, c2\\"", "-filter \\"c1 > 0\\"", "-head 1"]\n', encoding="utf-8")
 
@@ -795,7 +795,7 @@ def test_explore_ctrl_h_history_search_and_col_paging(tmp_path, capsys):
         ">",  # page right across columns
         "<",  # page back to col 1
         ":",
-        "ctrl_h",  # enter history search
+        "\x12",  # Ctrl+r: enter history search
         *"filt",  # matches `-filter "c1 > 0"`
         "enter",  # accept match into pytae> buffer
         "\x04",  # execute via Ctrl+d
