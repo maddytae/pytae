@@ -162,7 +162,7 @@ pytae --install-completion
 
 ## 3. Quick Start: Interactive Terminal Explorer (`-i`)
 
-Explore one or more files interactively in your terminal with multi-file tabs, a persistent 75/25 `:` Pytae REPL, `/` find, themes, range selection, and Excel-ready copy:
+Explore one or more files interactively in your terminal with multi-file tabs, a persistent 50/50 `:` Pytae REPL, `/` find, themes, range selection, and Excel-ready copy:
 
 ```bash
 pytae -i                                         # Start empty, run !ls or load via ':'
@@ -171,8 +171,8 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / 1-9 to
 ```
 
 Inside `-i`:
-- **`Arrows` / `h,j,k,l`**: Move cell cursor (`Enter` peeks full cell); **`Tab` / `Shift+Tab` / `1`–`9`**: Switch table tabs; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
-- **`:`**: Persistent 75/25 multi-line `pytae>` prompt (run `-filter`, `-select`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>`; `2xEnter`/`Ctrl+d` runs; `Ctrl+p`/`Ctrl+n` peeks other tabs; `Ctrl+y` copies; `↑`/`↓` 10k persistent history; `Esc` returns to table)
+- **`Arrows` / `h,j,k,l` / `<,>`**: Move cell cursor (`<`/`>` pages wide columns, `Enter` peeks full cell); **`Tab` / `Shift+Tab` / `1`–`9`**: Switch table tabs; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
+- **`:`**: Persistent 50/50 multi-line `pytae>` prompt (run `-filter`, `-select`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>`; `2xEnter`/`Ctrl+d` runs; `Ctrl+p`/`Ctrl+n` peeks other tabs; `Ctrl+r` searches 10k history; `Ctrl+y` copies; `Esc` returns to table)
 - **`/`**: Find in focused column (`Tab` cycles scope: column → anywhere → jump to column; `n`/`N` next/prev match)
 - **`s` / `S`**: Sort ascending/descending on focused column; **`i`**: Column stats popup; **`?`**: Quick-help drawer
 - **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/selection, row, or entire active table (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)

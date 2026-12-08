@@ -145,10 +145,10 @@ CHEATSHEET_TEXT = """\
   pytae data.parquet -i                                           # Launch interactive explorer
   pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer (Tab / 1-9 to switch)
   # Inside -i:
-  #   Arrows / h,j,k,l        : Move cell cursor (Enter peeks full cell)
+  #   Arrows / h,j,k,l / <,>  : Move cell cursor (< / > page cols; Enter peeks full cell)
   #   Tab / Shift+Tab / 1-9   : Switch between loaded table tabs
   #   Shift+Arrows / v        : Select rectangular range (Esc clears)
-  #   :                       : Persistent 75/25 pytae> prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek tabs, Ctrl+y copy, Esc -> table)
+  #   :                       : Persistent 50/50 pytae> prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek, Ctrl+r history, Ctrl+y copy, Esc -> table)
   #   /                       : Find in column (Tab cycles: col -> anywhere -> column name; n/N next/prev)
   #   s / S                   : Sort asc/desc on focused column
   #   i                       : Column statistics popup

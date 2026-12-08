@@ -408,7 +408,7 @@ pytae customers.csv -mask "email=hash, ssn=encrypt, name=tokenize" -key "SecretK
 
 ## 13. 🖥️ Interactive Terminal Data Explorer (`-i`)
 
-Explore one or more datasets interactively in your terminal with multi-file tabs, a persistent 75/25 `:` Pytae REPL, `/` find, customizable themes, range selection, and Excel-ready copy:
+Explore one or more datasets interactively in your terminal with multi-file tabs, a persistent 50/50 `:` Pytae REPL, `/` find, customizable themes, range selection, and Excel-ready copy:
 
 ```bash
 pytae -i                                         # Start empty, run !ls or load via ':'
@@ -417,10 +417,10 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / 1-9 to
 ```
 
 **Inside `-i`:**
-- **`Arrows` / `h,j,k,l`**: Move focused row & column cursor (`Enter` peeks full untruncated cell)
+- **`Arrows` / `h,j,k,l` / `<,>`**: Move focused row & column cursor (`<`/`>` pages wide columns, `Enter` peeks full untruncated cell)
 - **`Tab` / `Shift+Tab` / `1`–`9`**: Switch between loaded tables in multi-file mode (all aliases available in `:`)
 - **`Shift+Arrows` / `v`**: Select rectangular cell range (`Esc` clears)
-- **`:`**: Persistent 75/25 multi-line `pytae>` prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>` against the locked source tab; `2xEnter`/`Ctrl+d` to execute; `Ctrl+p`/`Ctrl+n` to peek other tabs; `Ctrl+y` to copy; `↑`/`↓` 10k persistent history; `Esc` returns to table)
+- **`:`**: Persistent 50/50 multi-line `pytae>` prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>` against the locked source tab; `2xEnter`/`Ctrl+d` to execute; `Ctrl+p`/`Ctrl+n` to peek other tabs; `Ctrl+r` / `↑`/`↓` 10k persistent history; `Ctrl+y` to copy; `Esc` returns to table)
 - **`/`**: Find in focused column (`Tab` cycles scope: column → anywhere → jump to column; `n`/`N` next/prev match)
 - **`s` / `S`**: Sort ascending/descending on focused column
 - **`i`**: Toggle column statistics popup; **`?`**: Toggle quick-help drawer

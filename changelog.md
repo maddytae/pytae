@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## [4.0.1] - 2026-12-08
+
+### Added & Improved
+- **Fail-Proof Cross-Platform Path Resolution (`resolve_input_path` in `cli_parsing.py`, `readers.py`, `_cli_eval.py`, `explore.py`)**:
+  - Automatically recovers Git Bash double-quote-collapsed UNC paths (`"\server\share\file.parquet"` → `"\\server\share\file.parquet"`), forward-slash UNC (`//server/share/...`), MSYS2-prefixed UNC (`C:/Program Files/Git/server/share/...`), relative Windows backslashes on macOS/Linux (`subdir\file.parquet`), `~` home expansion on CMD, and `$VAR`/`%VAR%` env vars.
+  - Added backslash-safe `_split_cli_tokens()` in `_cli_eval.py` so Windows/UNC backslashes are preserved inside `pytae -i` `:` commands and `pt.eval_cli()`.
+- **Interactive `-i` UX Polish (`src/pytae/explore.py`, `cli.py`, `cli_run.py`)**:
+  - Added **`Ctrl+r`** reverse history search inside `:` across the 10,000-entry persisted history (`Enter` selects, `Ctrl+r`/`↑`/`↓` cycles matches, `Esc` cancels).
+  - Added **`<` / `>`** horizontal page-scrolling for wide tables.
+  - Expanded `:` command pane to a **50/50 split** with the table (`Esc` returns to 100% table view).
+  - Compacted top banner to show table alias or filename stem only (`sales`, never the full path), live column position `(n r x m c, size, col k/m)`, and `·` status separators (`· Sort: Natural Order`) so `|` is reserved exclusively for separating tabs.
+
+### Fixed
+- Fixed `_run_pipeline_cmd` in `src/pytae/explore.py` overwriting a user table named `data` with the active tab when running commands like `pytae[t]> t = data -pivot "..."`.
+
 ## [4.0.0] - 2026-12-07
 
 ### Added

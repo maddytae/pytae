@@ -598,16 +598,16 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "- Bare `pytae -i` opens directly into the `pytae>` prompt so you can run `!ls`/`!cd` or load tables (`p = sample:penguins`, `df = file.parquet`).\n"
             "- Sticky row index and column header pins while scrolling with arrow keys, mouse/trackpad scroll & cell click, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, u/d).\n"
             "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -i`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), and switch tabs with `Tab`/`Shift+Tab` or `1`-`9`.\n"
-            "- Persistent 75/25 `:` command pane: press ':' to run single/multi-line Pytae CLI pipelines (2xEnter or Ctrl+d runs; stays open for iteration; Esc returns to table and saves drafts), with locked target tab (`pytae[ord]>`), `Ctrl+p`/`Ctrl+n` to peek other tabs, `Tab` completion (flags, spaced column names, tabs, themes), `Ctrl+y` copy command, `!shell` commands, and 10,000-entry persistent `Up`/`Down` history (`~/.pytae/history.json`).\n"
+            "- Persistent 50/50 `:` command pane: press ':' to run single/multi-line Pytae CLI pipelines (2xEnter or Ctrl+d runs; stays open for iteration; Esc returns to table and saves drafts), with locked target tab (`pytae[ord]>`), `Ctrl+p`/`Ctrl+n` to peek other tabs, `Tab` completion (flags, spaced column names, tabs, themes), `Ctrl+y` copy command, `Ctrl+r` reverse history search across 10,000-entry persistent history (`~/.pytae/history.json`), and `!shell` commands.\n"
             "- Quick find & cell peek: press '/' to search values in the focused column (`Tab` cycles: focused col -> anywhere -> jump to column; `n`/`N` cycles all matches), and `Enter` to inspect a cell's full untruncated value.\n"
             "- Full-UI themes: run `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or customize `~/.pytae/themes.json`).\n"
             "- Column stats (`i`), live sort (`s`/`S`), range selection (`v` + arrows / `Shift+Arrows`), clipboard copy (`c`/`C`, `r`/`R`, `a`/`A`), `?` quick help, `x` close `[out]`, `X` close active tab & free RAM, and `Q` (`Shift+q`) / `Ctrl+C` exit."
         ),
         options=[
-            "Arrow keys / h,j,k,l : Move focused row and column.",
+            "Arrow keys / h,j,k,l / <,> : Move focused row and column (< / > page-scroll columns on wide tables).",
             "Tab / Shift+Tab / 1-9 : Switch between loaded table tabs.",
             "Shift+Arrows / v : Select a rectangular cell range (Esc clears selection).",
-            ": : Open persistent 75/25 multi-line Pytae CLI prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek tabs, Ctrl+y copy, Up/Down persistent history, Esc -> table).",
+            ": : Open persistent 50/50 multi-line Pytae CLI prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek tabs, Ctrl+y copy, Ctrl+r / Up/Down persistent history, Esc -> table).",
             "/ : Find in focused column (Tab cycles scope: col -> anywhere -> column name; n/N next/prev match).",
             "s / S : Toggle sort (ASC -> DESC -> None) or sort DESC on focused column.",
             "i : Toggle inline column statistics panel for focused column.",
