@@ -673,6 +673,34 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     assert _load_cmd_history(hist_file) == ["cmd3", "cmd4", "cmd5"]
 
 
+def test_explore_tab_completion_with_spaced_column_names():
+    """Verify Tab completion handles column names containing spaces (e.g. `col first`)."""
+    from pytae.explore import _complete_cmd_token
+
+    cols = ["col first", "col second", "foo_bar", "flag_x"]
+    # 1. Trailing space after `col ` lists all matching spaced columns
+    b1, c1, msg1 = _complete_cmd_token('-pivot "r=col ', len('-pivot "r=col '), cols, ["t1"])
+    assert b1 == '-pivot "r=col '
+    assert "col first" in msg1 and "col second" in msg1
+
+    # 2. Typing `f` after `col ` completes specifically to `col first` (not `foo_bar`/`flag_x`)
+    b2, c2, msg2 = _complete_cmd_token('-pivot "r=col f', len('-pivot "r=col f'), cols, ["t1"])
+    assert b2 == '-pivot "r=col first'
+    assert c2 == len(b2)
+    assert msg2 == ""
+
+    # 3. Works after comma + space (`-select "foo_bar, col s`) and inside backticks
+    b3, _, _ = _complete_cmd_token('-select "foo_bar, col s', len('-select "foo_bar, col s'), cols, ["t1"])
+    assert b3 == '-select "foo_bar, col second'
+
+    b4, _, _ = _complete_cmd_token('-filter "`col f', len('-filter "`col f'), cols, ["t1"])
+    assert b4 == '-filter "`col first'
+
+    # 4. Normal multi-word expressions still fall back to single-word completion
+    b5, _, msg5 = _complete_cmd_token('-filter "foo_bar > 1 and f', len('-filter "foo_bar > 1 and f'), cols, ["t1"])
+    assert "foo_bar" in msg5 and "flag_x" in msg5
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []

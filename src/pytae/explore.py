@@ -217,28 +217,52 @@ def _complete_cmd_token(
     col_names: list[str],
     tab_names: list[str],
 ) -> tuple[str, int, str]:
-    """Tab-complete the partial CLI flag, column name, or tab alias immediately before *cursor*.
+    """Tab-complete the partial CLI flag, column name (including spaces), or tab alias before *cursor*.
 
     Returns ``(new_buf, new_cursor, notice_msg)``.
     """
-    start = cursor
-    while start > 0 and buf[start - 1] not in " \t\n,\"'()=:":
-        start -= 1
-    prefix = buf[start:cursor]
-    if not prefix:
-        return buf, cursor, ""
+    # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
+    #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
+    wide_start = cursor
+    while wide_start > 0 and buf[wide_start - 1] not in "\t\n,\"'`()=:":
+        wide_start -= 1
+    while wide_start < cursor and buf[wide_start] == " ":
+        wide_start += 1
+    wide_prefix = buf[wide_start:cursor]
 
-    pool: list[str] = (
-        list(_CLI_FLAGS_FOR_COMPLETION)
-        if prefix.startswith("-")
-        else list(dict.fromkeys([*col_names, *tab_names]))
-    )
-    matches = [c for c in pool if c.startswith(prefix)]
+    start = cursor
+    matches: list[str] = []
+    prefix = ""
+    if wide_prefix and " " in wide_prefix:
+        spaced_cols = [c for c in col_names if " " in c]
+        matches = [c for c in spaced_cols if c.startswith(wide_prefix)]
+        if not matches:
+            wlow = wide_prefix.lower()
+            matches = [c for c in spaced_cols if c.lower().startswith(wlow)]
+        if matches:
+            start = wide_start
+            prefix = wide_prefix
+
+    # 2. Fallback to standard single-word token completion (CLI flags, columns, tab aliases)
     if not matches:
-        low = prefix.lower()
-        matches = [c for c in pool if c.lower().startswith(low)]
-    if not matches:
-        return buf, cursor, ""
+        start = cursor
+        while start > 0 and buf[start - 1] not in " \t\n,\"'`()=:":
+            start -= 1
+        prefix = buf[start:cursor]
+        if not prefix:
+            return buf, cursor, ""
+
+        pool: list[str] = (
+            list(_CLI_FLAGS_FOR_COMPLETION)
+            if prefix.startswith("-")
+            else list(dict.fromkeys([*col_names, *tab_names]))
+        )
+        matches = [c for c in pool if c.startswith(prefix)]
+        if not matches:
+            low = prefix.lower()
+            matches = [c for c in pool if c.lower().startswith(low)]
+        if not matches:
+            return buf, cursor, ""
 
     if len(matches) == 1:
         chosen = matches[0]
