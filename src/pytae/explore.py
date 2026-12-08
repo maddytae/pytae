@@ -230,12 +230,15 @@ def _init_custom_themes_file(theme_path: Path | None) -> Path:
     """Copy bundled ``themes.json`` into ``~/.pytae/themes.json`` so users can edit or add themes."""
     target = _custom_themes_path(theme_path) or (_default_theme_path().parent / "themes.json")
     if not target.is_file():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        bundled = _bundled_themes_path()
-        if bundled.is_file():
-            target.write_text(bundled.read_text(encoding="utf-8"), encoding="utf-8")
-        else:
-            target.write_text("{}\n", encoding="utf-8")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            bundled = _bundled_themes_path()
+            if bundled.is_file():
+                target.write_text(bundled.read_text(encoding="utf-8"), encoding="utf-8")
+            else:
+                target.write_text("{}\n", encoding="utf-8")
+        except Exception:
+            pass
     return target
 
 
@@ -870,6 +873,8 @@ def explore_dataframe(
     cmd_cursor: int = 0
     resolved_hist_path = history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
     resolved_theme_path = theme_path if theme_path is not None else (_default_theme_path() if input_fn is None else None)
+    if resolved_theme_path is not None:
+        _init_custom_themes_file(resolved_theme_path)
     all_themes: dict[str, _Theme] = _load_all_themes(resolved_theme_path)
     theme: _Theme = _load_theme(resolved_theme_path, all_themes)
     cmd_history: list[str] = _load_cmd_history(resolved_hist_path)
