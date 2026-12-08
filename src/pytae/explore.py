@@ -1159,7 +1159,7 @@ def explore_dataframe(
                     min(a_c, selected_col_idx),
                     max(a_c, selected_col_idx),
                 )
-                sel_label = f" | Selected: {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}"
+                sel_label = f" · Selected: {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}"
 
             # Render Screen Buffer (hide cursor during redraw to avoid flicker)
             out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
@@ -1167,27 +1167,23 @@ def explore_dataframe(
             # 1. Header Banner
             active_cmd = tab_cmds.get(title, "")
             sort_label = (
-                f" | Sort: {sort_col} ({'desc' if sort_descending else 'asc'})"
+                f" · Sort: {sort_col} ({'desc' if sort_descending else 'asc'})"
                 if sort_col
-                else ("" if (active_cmd or sel_label) else " | Natural Order")
+                else ""
             )
-            cmd_label = f" | {active_cmd}" if active_cmd else ""
-            row_count_label = f"{total_rows:,} rows"
+            cmd_label = f" · {active_cmd}" if active_cmd else ""
+            row_count_label = f"{total_rows:,} r"
             mem_label = _format_mem_size(int(display_df.estimated_size()))
             brand = f" PYTAE -i ({theme.name}) ::"
             if not tab_names:
                 base_banner = f"{brand} (no tables loaded)"
             else:
                 title_display = _format_tab_bar(tab_names, active_tab_idx) if multi_table else title
+                col_pos_label = f", col {selected_col_idx + 1}/{total_cols}" if total_cols > 0 else ""
                 base_banner = (
-                    f"{brand} {title_display} ({row_count_label} x {total_cols} cols, {mem_label})"
+                    f"{brand} {title_display} ({row_count_label} x {total_cols} c, {mem_label}{col_pos_label})"
                     f"{sel_label}{sort_label}"
                 )
-                if len(base_banner) + len(cmd_label) > term_w and (active_cmd or multi_table or sel_label):
-                    base_banner = (
-                        f"{brand} {title_display} ({row_count_label} x {total_cols}c, {mem_label})"
-                        f"{sel_label}{sort_label}"
-                    )
             if cmd_label:
                 rem_banner = term_w - len(base_banner)
                 if rem_banner >= len(cmd_label):
