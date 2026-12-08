@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,144 @@ import polars as pl
 
 _EXCEL_MAX_ROWS = 1_048_576
 _DEFAULT_HISTORY_LIMIT = 10_000
+
+
+@dataclass(frozen=True)
+class _Theme:
+    """Full-UI ANSI color palette for `pytae -i`."""
+
+    name: str
+    banner: str
+    header: str
+    header_sel: str
+    dtype: str
+    dtype_sel: str
+    idx: str
+    idx_sel: str
+    row_sel: str
+    block_sel: str
+    rule: str
+    ribbon_key: str
+    ribbon_lbl: str
+    drawer_stats: str
+    drawer_text: str
+    prompt: str
+    notice: str
+    error: str
+
+
+_THEMES: dict[str, _Theme] = {
+    "default": _Theme(
+        name="default",
+        banner="\x1b[7m",
+        header="\x1b[1m",
+        header_sel="\x1b[1;30;46m",
+        dtype="\x1b[90m",
+        dtype_sel="\x1b[36m",
+        idx="\x1b[90m",
+        idx_sel="\x1b[1;36m",
+        row_sel="\x1b[1m",
+        block_sel="\x1b[37;44m",
+        rule="\x1b[90m",
+        ribbon_key="\x1b[1m",
+        ribbon_lbl="\x1b[0;90m",
+        drawer_stats="\x1b[3;36m",
+        drawer_text="\x1b[36m",
+        prompt="\x1b[1;36m",
+        notice="\x1b[36m",
+        error="\x1b[1;31m",
+    ),
+    "light": _Theme(
+        name="light",
+        banner="\x1b[1;37;44m",
+        header="\x1b[1;30m",
+        header_sel="\x1b[1;97;44m",
+        dtype="\x1b[90m",
+        dtype_sel="\x1b[34m",
+        idx="\x1b[90m",
+        idx_sel="\x1b[1;34m",
+        row_sel="\x1b[1;30m",
+        block_sel="\x1b[30;46m",
+        rule="\x1b[90m",
+        ribbon_key="\x1b[1;30m",
+        ribbon_lbl="\x1b[0;90m",
+        drawer_stats="\x1b[3;34m",
+        drawer_text="\x1b[34m",
+        prompt="\x1b[1;34m",
+        notice="\x1b[34m",
+        error="\x1b[1;31m",
+    ),
+    "dark": _Theme(
+        name="dark",
+        banner="\x1b[7m",
+        header="\x1b[1;97m",
+        header_sel="\x1b[1;30;46m",
+        dtype="\x1b[90m",
+        dtype_sel="\x1b[96m",
+        idx="\x1b[90m",
+        idx_sel="\x1b[1;96m",
+        row_sel="\x1b[1;97m",
+        block_sel="\x1b[97;44m",
+        rule="\x1b[90m",
+        ribbon_key="\x1b[1;97m",
+        ribbon_lbl="\x1b[0;90m",
+        drawer_stats="\x1b[3;96m",
+        drawer_text="\x1b[96m",
+        prompt="\x1b[1;33m",
+        notice="\x1b[96m",
+        error="\x1b[1;91m",
+    ),
+    "mono": _Theme(
+        name="mono",
+        banner="\x1b[7m",
+        header="\x1b[1m",
+        header_sel="\x1b[1;7m",
+        dtype="\x1b[2m",
+        dtype_sel="\x1b[4m",
+        idx="\x1b[2m",
+        idx_sel="\x1b[1m",
+        row_sel="\x1b[1m",
+        block_sel="\x1b[7m",
+        rule="\x1b[2m",
+        ribbon_key="\x1b[1m",
+        ribbon_lbl="\x1b[0;2m",
+        drawer_stats="\x1b[3m",
+        drawer_text="\x1b[0m",
+        prompt="\x1b[1m",
+        notice="\x1b[3m",
+        error="\x1b[1;7m",
+    ),
+}
+
+
+def _default_theme_path() -> Path:
+    base = Path(os.environ.get("PYTAE_HOME", Path.home() / ".pytae"))
+    return base / "theme"
+
+
+def _load_theme(path: Path | None) -> _Theme:
+    """Load persisted UI theme name from disk, falling back to ``default``."""
+    if path is not None and path.is_file():
+        try:
+            name = path.read_text(encoding="utf-8").strip().lower()
+            if name in _THEMES:
+                return _THEMES[name]
+        except Exception:
+            pass
+    return _THEMES["default"]
+
+
+def _save_theme(name: str, path: Path | None) -> None:
+    """Persist selected UI theme name atomically."""
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".tmp")
+        tmp_path.write_text(f"{name}\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        pass
 
 
 def _history_disabled() -> bool:
@@ -221,6 +360,20 @@ def _complete_cmd_token(
 
     Returns ``(new_buf, new_cursor, notice_msg)``.
     """
+    # 0. Complete theme names right after `theme ` (e.g. `theme l<Tab>` -> `theme light`)
+    before_cur_stripped = buf[:cursor].lstrip()
+    if before_cur_stripped.lower().startswith("theme "):
+        t_start = cursor
+        while t_start > 0 and buf[t_start - 1] not in " \t\n":
+            t_start -= 1
+        t_prefix = buf[t_start:cursor].lower()
+        t_matches = [n for n in _THEMES if n.startswith(t_prefix)]
+        if len(t_matches) == 1:
+            chosen = t_matches[0]
+            return buf[:t_start] + chosen + buf[cursor:], t_start + len(chosen), ""
+        if t_matches:
+            return buf, cursor, f"Themes: {', '.join(t_matches)}"
+
     # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
     #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
     wide_start = cursor
@@ -440,14 +593,16 @@ def _format_help_ribbon(
     items: list[tuple[str, str]],
     tail_items: list[tuple[str, str]],
     term_w: int,
+    theme: _Theme | None = None,
 ) -> str:
-    """Render a clean middot-separated bottom help ribbon with bright keys and pinned tail items."""
+    """Render a clean pipe-separated bottom help ribbon with themed keys and pinned tail items."""
+    th = theme or _THEMES["default"]
     sep_plain = " | "
-    sep_ansi = "\x1b[0;90m | "
+    sep_ansi = f"{th.ribbon_lbl} | "
 
     def _fmt(pair: tuple[str, str]) -> tuple[str, int]:
         k, lbl = pair
-        return f"\x1b[1;37m{k}\x1b[0;90m {lbl}", len(k) + 1 + len(lbl)
+        return f"{th.ribbon_key}{k}{th.ribbon_lbl} {lbl}", len(k) + 1 + len(lbl)
 
     tail_rendered = [_fmt(p) for p in tail_items]
     tail_w = sum(w for _, w in tail_rendered) + len(sep_plain) * max(0, len(tail_rendered) - 1)
@@ -465,7 +620,7 @@ def _format_help_ribbon(
     all_parts = [s for s, _ in chosen] + [s for s, _ in tail_rendered]
     vis_w = 1 + sum(w for _, w in chosen) + sum(w for _, w in tail_rendered) + len(sep_plain) * max(0, len(all_parts) - 1)
     pad = " " * max(0, term_w - vis_w)
-    return " " + sep_ansi.join(all_parts) + "\x1b[0;90m" + pad + "\x1b[0m"
+    return " " + sep_ansi.join(all_parts) + th.ribbon_lbl + pad + "\x1b[0m"
 
 
 def _format_help_overlay() -> list[str]:
@@ -478,9 +633,9 @@ def _format_help_overlay() -> list[str]:
         " View:   s / S sort asc/desc   i column stats   Enter peek full cell value",
         " Select: v + Arrows (or Shift+Arrows) range select   Esc clear selection",
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
-        " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc cancel)",
-        "         Tab complete flags/cols/tabs   Ctrl+n/p peek other tabs   Ctrl+y copy",
-        "         Up/Down history   !ls / !pwd / !cd <dir>  (shell commands)",
+        " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc -> table)",
+        "         Tab complete flags/cols/tabs   Ctrl+p/n peek other tabs   Ctrl+y copy",
+        "         Up/Down history   !ls / !pwd / !cd <dir>   theme <default|light|dark|mono>",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
@@ -497,6 +652,7 @@ def explore_dataframe(
     tables: dict[str, Any] | None = None,
     allow_empty: bool = False,
     history_path: Path | None = None,
+    theme_path: Path | None = None,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -606,6 +762,8 @@ def explore_dataframe(
     cmd_buf: str = ""
     cmd_cursor: int = 0
     resolved_hist_path = history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
+    resolved_theme_path = theme_path if theme_path is not None else (_default_theme_path() if input_fn is None else None)
+    theme: _Theme = _load_theme(resolved_theme_path)
     cmd_history: list[str] = _load_cmd_history(resolved_hist_path)
     initial_hist_len = len(cmd_history)
     cmd_hist_idx: int | None = None
@@ -914,12 +1072,12 @@ def explore_dataframe(
                 banner = base_banner
             if len(banner) > term_w:
                 banner = banner[: term_w - 1] + "…"
-            out.append(f"\x1b[2K\x1b[7m{banner.ljust(term_w)}\x1b[0m\n")
+            out.append(f"\x1b[2K{theme.banner}{banner.ljust(term_w)}\x1b[0m\n")
 
             # 2. Sticky Header Columns
             idx_header = "#".rjust(idx_w)
-            header_parts = [f"\x1b[90m{idx_header}\x1b[0m"]
-            dtype_parts = [f"\x1b[90m{''.rjust(idx_w)}\x1b[0m"]
+            header_parts = [f"{theme.idx}{idx_header}\x1b[0m"]
+            dtype_parts = [f"{theme.idx}{''.rjust(idx_w)}\x1b[0m"]
 
             for i, c_idx in enumerate(visible_cols):
                 c_name = col_names[c_idx]
@@ -934,15 +1092,15 @@ def explore_dataframe(
                 disp_dtype = f"({c_dtype})".ljust(cw)[:cw]
 
                 if is_selected:
-                    header_parts.append(f"\x1b[1;30;46m{disp_name}\x1b[0m")
-                    dtype_parts.append(f"\x1b[36m{disp_dtype}\x1b[0m")
+                    header_parts.append(f"{theme.header_sel}{disp_name}\x1b[0m")
+                    dtype_parts.append(f"{theme.dtype_sel}{disp_dtype}\x1b[0m")
                 else:
-                    header_parts.append(f"\x1b[1;37m{disp_name}\x1b[0m")
-                    dtype_parts.append(f"\x1b[90m{disp_dtype}\x1b[0m")
+                    header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
+                    dtype_parts.append(f"{theme.dtype}{disp_dtype}\x1b[0m")
 
             out.append(f"\x1b[2K{' '.join(header_parts)}\n")
             out.append(f"\x1b[2K{' '.join(dtype_parts)}\n")
-            out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
+            out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
 
             # 3. Data Rows
             chunk_rows = chunk.shape[0]
@@ -963,9 +1121,9 @@ def explore_dataframe(
                     is_selected_row = abs_row_zero == selected_row_idx
                     if is_selected_row:
                         idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
-                        row_parts = [f"\x1b[1;36m{idx_txt}\x1b[0m"]
+                        row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
                     else:
-                        row_parts = [f"\x1b[90m{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
+                        row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
                     for i, c_idx in enumerate(visible_cols):
                         c_name = col_names[c_idx]
                         cw = col_widths[i]
@@ -978,22 +1136,22 @@ def explore_dataframe(
                             and sel_bounds[2] <= c_idx <= sel_bounds[3]
                         )
                         if is_selected_row and c_idx == selected_col_idx:
-                            row_parts.append(f"\x1b[1;30;46m{disp_val}\x1b[0m")
+                            row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
                         elif in_sel:
-                            row_parts.append(f"\x1b[37;44m{disp_val}\x1b[0m")
+                            row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
                         elif is_selected_row:
-                            row_parts.append(f"\x1b[1m{disp_val}\x1b[0m")
+                            row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
                         elif c_idx == selected_col_idx:
-                            row_parts.append(f"\x1b[36m{disp_val}\x1b[0m")
+                            row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
                         elif val is None:
-                            row_parts.append(f"\x1b[90m{disp_val}\x1b[0m")
+                            row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
                         else:
                             row_parts.append(disp_val)
                     out.append(f"\x1b[2K{' '.join(row_parts)}\n")
                 elif r_idx < len(empty_hints):
-                    out.append(f"\x1b[2K\x1b[90m{empty_hints[r_idx][:term_w]}\x1b[0m\n")
+                    out.append(f"\x1b[2K{theme.idx}{empty_hints[r_idx][:term_w]}\x1b[0m\n")
                 else:
-                    out.append(f"\x1b[2K\x1b[90m{'~'.rjust(idx_w)}\x1b[0m\n")
+                    out.append(f"\x1b[2K{theme.idx}{'~'.rjust(idx_w)}\x1b[0m\n")
 
             # 4. Framed Key-Help Ribbon (always visible with ─ above and below), followed by bottom drawer
             cur_col_name = col_names[selected_col_idx] if total_cols > 0 else ""
@@ -1033,15 +1191,15 @@ def explore_dataframe(
                 if tab_names:
                     ribbon_items.append(("X", "Close"))
                 ribbon_tail = [("?", "Help"), ("Q", "Exit")]
-            help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w)
+            help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
             has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
-            out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m\n")
+            out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
             out.append(f"\x1b[2K{help_rendered}\n")
-            out.append(f"\x1b[2K\x1b[90m{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
+            out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
 
             if stats_lines:
                 has_after_stats = cmd_mode or find_mode or bool(notice_msg)
-                drawer_style = "\x1b[36m" if shell_overlay else "\x1b[3;36m"
+                drawer_style = theme.drawer_text if shell_overlay else theme.drawer_stats
                 for idx_s, s_line in enumerate(stats_lines):
                     is_last_s = idx_s == len(stats_lines) - 1
                     end_nl = "\n" if (not is_last_s or has_after_stats) else ""
@@ -1052,13 +1210,13 @@ def explore_dataframe(
                 c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
                 pane_header_rows = 0
                 if notice_msg and prompt_extra >= 4:
-                    notice_style = "\x1b[1;31m" if notice_msg.startswith("Command error:") else "\x1b[36m"
+                    notice_style = theme.error if notice_msg.startswith("Command error:") else theme.notice
                     out.append("\x1b[2K\n")
                     out.append(f"\x1b[2K{notice_style} {notice_msg[: term_w - 1]}\x1b[0m\n")
                     out.append("\x1b[2K\n")
                     pane_header_rows = 3
                 elif notice_msg and prompt_extra >= 2:
-                    notice_style = "\x1b[1;31m" if notice_msg.startswith("Command error:") else "\x1b[36m"
+                    notice_style = theme.error if notice_msg.startswith("Command error:") else theme.notice
                     out.append(f"\x1b[2K{notice_style} {notice_msg[: term_w - 1]}\x1b[0m\n")
                     pane_header_rows = 1
                 elif prompt_extra >= 2:
@@ -1092,7 +1250,7 @@ def explore_dataframe(
                             cur_term_col = 1 + len(prefix) + rel_cur
                         else:
                             vis_txt = line_txt[:avail]
-                        rendered = f"\x1b[2K\x1b[1;33m{prefix}{vis_txt}\x1b[0m"
+                        rendered = f"\x1b[2K{theme.prompt}{prefix}{vis_txt}\x1b[0m"
                     else:
                         rendered = "\x1b[2K"
                     out.append(rendered + ("" if is_last_pane_row else "\n"))
@@ -1110,11 +1268,12 @@ def explore_dataframe(
                 f_vis = find_buf[-f_avail:] if len(find_buf) > f_avail else find_buf
                 f_pad = max(0, term_w - len(f_prefix) - len(f_vis) - 1 - len(f_suffix))
                 out.append(
-                    f"\x1b[2K\x1b[1;33m{f_prefix}{f_vis}\x1b[7m \x1b[27m"
-                    f"\x1b[0;90m{' ' * f_pad}{f_suffix}\x1b[0m"
+                    f"\x1b[2K{theme.prompt}{f_prefix}{f_vis}\x1b[7m \x1b[27m"
+                    f"{theme.ribbon_lbl}{' ' * f_pad}{f_suffix}\x1b[0m"
                 )
             elif notice_msg:
-                out.append(f"\x1b[2K\x1b[33m {notice_msg.ljust(term_w - 1)[:term_w - 1]}\x1b[0m")
+                n_style = theme.error if notice_msg.startswith("Command error:") else theme.notice
+                out.append(f"\x1b[2K{n_style} {notice_msg.ljust(term_w - 1)[:term_w - 1]}\x1b[0m")
 
             sys.stdout.write("".join(out))
             sys.stdout.flush()
@@ -1249,6 +1408,21 @@ def explore_dataframe(
                         else:
                             try:
                                 flat_expr = _flatten_pipeline_cmd(expr)
+                                if flat_expr.lower() == "theme" or flat_expr.lower().startswith("theme "):
+                                    t_parts = flat_expr.split(None, 1)
+                                    if len(t_parts) == 1:
+                                        avail_t = ", ".join(_THEMES)
+                                        notice_msg = f"Theme: '{theme.name}'  (available: {avail_t} — run: theme <name>)"
+                                    else:
+                                        req_t = t_parts[1].strip().lower()
+                                        if req_t not in _THEMES:
+                                            raise ValueError(f"Unknown theme '{req_t}'; choose: {', '.join(_THEMES)}")
+                                        theme = _THEMES[req_t]
+                                        _save_theme(theme.name, resolved_theme_path)
+                                        notice_msg = f"Theme set to '{theme.name}' (saved)"
+                                    cmd_buf = ""
+                                    cmd_cursor = 0
+                                    continue
                                 if flat_expr.startswith("!"):
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)

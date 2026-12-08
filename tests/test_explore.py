@@ -701,6 +701,34 @@ def test_explore_tab_completion_with_spaced_column_names():
     assert "foo_bar" in msg5 and "flag_x" in msg5
 
 
+def test_explore_theme_command_and_persistence(tmp_path, capsys):
+    """Verify `: theme <name>` styles the full UI, Tab-completes, and persists across sessions."""
+    from pytae.explore import _THEMES, _complete_cmd_token
+
+    b_comp, _, _ = _complete_cmd_token("theme l", len("theme l"), ["a"], ["t1"])
+    assert b_comp == "theme light"
+
+    theme_file = tmp_path / "theme"
+    df = pl.DataFrame({"col_a": [1, 2]})
+
+    # Session 1: inspect current theme, switch to 'light', exit
+    keys1 = iter([":", *"theme", "enter", "enter", *"theme light", "enter", "enter", "esc", "Q"])
+    explore_dataframe(df, title="th1", input_fn=lambda: next(keys1), theme_path=theme_file)
+    out1 = capsys.readouterr().out
+    assert "Theme: 'default'" in out1
+    assert "Theme set to 'light' (saved)" in out1
+    assert _THEMES["light"].banner in out1
+    assert _THEMES["light"].header in out1
+    assert _THEMES["light"].prompt in out1
+
+    # Session 2: restarts with 'light' already loaded from disk
+    keys2 = iter(["Q"])
+    explore_dataframe(df, title="th2", input_fn=lambda: next(keys2), theme_path=theme_file)
+    out2 = capsys.readouterr().out
+    assert _THEMES["light"].banner in out2
+    assert _THEMES["light"].header in out2
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []
