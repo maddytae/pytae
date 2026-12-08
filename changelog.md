@@ -12,7 +12,7 @@ All notable changes to this project are documented in this file.
   - Added **`Ctrl+r`** reverse history search inside `:` across the 10,000-entry persisted history (`Enter` selects, `Ctrl+r`/`↑`/`↓` cycles matches, `Esc` cancels).
   - Added **`<` / `>`** horizontal page-scrolling for wide tables.
   - Expanded `:` command pane to a **50/50 split** with the table (`Esc` returns to 100% table view).
-  - Compacted top banner to show table alias or filename stem only (`sales`, never the full path), live column position `(n r x m c, size, col k/m)`, and `·` status separators (`· Sort: Natural Order`) so `|` is reserved exclusively for separating tabs.
+  - Compacted top banner to show table alias or filename stem only (`sales`, never the full path), live column position `(n r x m c, size, col k/m)`, and `· Sort: col(asc|desc)` only when sorted so `|` is reserved exclusively for separating tabs.
 
 ### Fixed
 - Fixed `_run_pipeline_cmd` in `src/pytae/explore.py` overwriting a user table named `data` with the active tab when running commands like `pytae[t]> t = data -pivot "..."`.

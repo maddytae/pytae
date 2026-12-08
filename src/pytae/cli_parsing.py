@@ -916,9 +916,9 @@ def normalize_git_bash_path(
     unquoted = _expand_user_and_vars(unquoted)
 
     if not is_windows and not is_wsl:
-        if "\\" in unquoted and not Path(unquoted).exists():
+        if "\\" in unquoted and not os.path.exists(unquoted):
             fwd = unquoted.replace("\\", "/")
-            if Path(fwd).exists():
+            if os.path.exists(fwd):
                 return _wrap(fwd)
         return _wrap(unquoted) if unquoted != stripped.strip("'\"") else path
 
@@ -974,7 +974,7 @@ def normalize_git_bash_path(
 
         # Git Bash / MSYS: /c/... or //c/... -> /mnt/c/... (only when not a real Linux path)
         m_msys = re.match(r"^/{1,2}([a-zA-Z])([/\\].*)$", unquoted)
-        if m_msys and not Path(unquoted).exists():
+        if m_msys and not os.path.exists(unquoted):
             drive = m_msys.group(1).lower()
             rest_path = m_msys.group(2).replace("\\", "/")
             return _wrap(f"/mnt/{drive}{rest_path}")
@@ -1037,7 +1037,7 @@ def resolve_input_path(
         if any(ch in cand for ch in "*?["):
             return bool(glob.glob(cand))
         try:
-            return Path(cand).exists()
+            return os.path.exists(cand)
         except OSError:
             return False
 
