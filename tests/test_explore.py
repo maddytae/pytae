@@ -22,7 +22,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     keys = iter(["down", "right", "s", "s", "s", "esc", "q", "Q"])
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
-    assert "PYTAE -i :: test_table" in captured.out
+    assert "PYTAE -i (default) :: test_table" in captured.out
     assert "5 rows x 3 cols" in captured.out
     assert "Press 'Q' (Shift+q) or Ctrl+C to exit" in captured.out
 
@@ -356,9 +356,9 @@ def test_explore_close_tab_with_X(capsys):
     keys = iter(["X", "X", "Q"])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "PYTAE -i :: t2 (2 rows x 1 cols," in out
+    assert "PYTAE -i (default) :: t2 (2 rows x 1 cols," in out
     assert "Closed 't2' (freed " in out
-    assert "PYTAE -i :: (no tables loaded)" in out
+    assert "PYTAE -i (default) :: (no tables loaded)" in out
 
 
 def test_explore_hist_and_freq_render_in_grid(capsys):
@@ -614,10 +614,10 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
     ])
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "PYTAE -i :: (no tables loaded)" in out
+    assert "PYTAE -i (default) :: (no tables loaded)" in out
     assert "PYTAE -i QUICK HELP" in out
     assert "Closed 't' (freed " in out
-    assert "PYTAE -i :: p (344 rows x 7 cols," in out
+    assert "PYTAE -i (default) :: p (344 rows x 7 cols," in out
 
 
 def test_explore_shift_tab_peek_preserves_locked_target(capsys):
@@ -721,12 +721,16 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     assert _THEMES["light"].header in out1
     assert _THEMES["light"].prompt in out1
 
-    # Session 2: restarts with 'light' already loaded from disk
-    keys2 = iter(["Q"])
+    # Session 2: restarts with 'light' already loaded from disk; also test custom themes via `theme init` -> `theme nord`
+    keys2 = iter([":", *"theme init", "enter", "enter", *"theme nord", "enter", "enter", "esc", "Q"])
     explore_dataframe(df, title="th2", input_fn=lambda: next(keys2), theme_path=theme_file)
     out2 = capsys.readouterr().out
+    assert "PYTAE -i (light) :: th2" in out2
     assert _THEMES["light"].banner in out2
-    assert _THEMES["light"].header in out2
+    assert (tmp_path / "themes.json").is_file()
+    assert "Theme set to 'nord' (saved)" in out2
+    assert "PYTAE -i (nord) :: th2" in out2
+    assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from starter nord theme
 
 
 def test_tui_browser_fallback_empty_table():
