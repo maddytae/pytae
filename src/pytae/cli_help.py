@@ -605,17 +605,20 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "- Persistent 50/50 `:` command pane: press ':' to run single/multi-line Pytae CLI pipelines (2xEnter or Ctrl+d runs; stays open for iteration; Esc returns to table and saves drafts), with locked target tab (`pytae[ord]>`), `Ctrl+p`/`Ctrl+n` to peek other tabs, `Tab` completion (flags, spaced column names, tabs, themes), `Ctrl+y` copy command, `Ctrl+r` reverse history search across 10,000-entry persistent history (`~/.pytae/history.json`), and `!shell` commands.\n"
             "- Quick find & cell peek: press '/' to search values in the focused column (`Tab` cycles: focused col -> anywhere -> jump to column; `n`/`N` cycles all matches), and `Enter` to inspect a cell's full untruncated value.\n"
             "- Full-UI themes: run `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or customize `~/.pytae/themes.json`).\n"
-            "- Column stats (`i`), live sort (`s`/`S`), range selection (`v` + arrows / `Shift+Arrows`), clipboard copy (`c`/`C`, `r`/`R`, `a`/`A`), `?` quick help, `x` close `[out]`, `X` close active tab & free RAM, and `Q` (`Shift+q`) / `Ctrl+C` exit."
+            "- Per-tab instant display formatting on the focused column: `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`-`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), and `0` universal reset (col -> tab).\n"
+            "- Column stats (`i`), live sort (`s`/`S`), range selection (`v` + arrows / `Shift+Arrows`) with live `Count`/`Sum`/`Avg` math, WYSIWYG clipboard copy (`c`/`C`, `r`/`R`, `a`/`A`), `Ctrl+l` live reload from disk, `?` quick help, `x` close `[out]`, `X` close active tab & free RAM, and `Q` (`Shift+q`) / `Ctrl+C` exit."
         ),
         options=[
             "Arrow keys / h,j,k,l / <,> : Move focused row and column (< / > page-scroll columns on wide tables).",
             "Tab / Shift+Tab / 1-9 : Switch between loaded table tabs.",
-            "Shift+Arrows / v : Select a rectangular cell range (Esc clears selection).",
+            "Ctrl+l : Reload active tab from its backing file on disk (or re-run [out]).",
+            "Shift+Arrows / v : Select a rectangular cell range with live Count/Sum/Avg on the status bar (Esc clears).",
             ": : Open persistent 50/50 multi-line Pytae CLI prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek tabs, Ctrl+y copy, Ctrl+r / Up/Down persistent history, Esc -> table).",
             "/ : Find in focused column (Tab cycles scope: col -> anywhere -> column name; n/N next/prev match).",
             "s / S : Toggle sort (ASC -> DESC -> None) or sort DESC on focused column.",
             "i : Toggle inline column statistics panel for focused column.",
-            "c / C, r / R, a / A : Copy cell/block, row, or table as TSV (lowercase = data, uppercase = with headers).",
+            ", / p / m / . / t / 0 : Per-tab focused-column formatting (commas, %/bps, K/M/B, 0-6dp, UPPER/lower/Proper + trim, 0 reset).",
+            "c / C, r / R, a / A : WYSIWYG copy of cell/block, row, or table as TSV (lowercase = data, uppercase = with headers).",
             "x / X : Close [out] tab (x) or close active tab & free RAM (X).",
             "? : Toggle quick-help keybinding drawer.",
             "theme [name] (inside ':') : Show or switch full-UI theme (persisted; customizable via ~/.pytae/themes.json).",

@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## [4.0.2] - 2026-12-09
+
+### Added
+- **Polars-Native Binning (`cut()` & `qcut()` in `src/pytae/engine/expr.py`)**:
+  - Added `cut(x, breaks, labels=None, left_closed=False)` for fixed-boundary binning and `qcut(x, quantiles, labels=None, left_closed=False, allow_duplicates=True)` for quantile/equal-frequency binning inside `mutate()` and `-mutate` (including `.by()` / `-by` grouped windowing, `NaN` → `null` handling, and clear validation errors).
+- **Interactive `-i` Formatting, WYSIWYG Copy, Live Selection Math & Live Reload (`src/pytae/explore.py`, `cli.py`, `cli_run.py`)**:
+  - **Per-tab, per-column instant display formatting** (all single-keystroke, isolated per tab):
+    - `,` — toggle thousands-comma grouping on focused numeric column
+    - `p` — cycle `raw → % (×100) → bps (×10,000) → raw` on focused numeric column
+    - `m` — cycle scale `raw → K → M → B → raw` on focused numeric column
+    - `.` — cycle decimal precision `raw → 0dp → 1dp → … → 6dp → raw` on focused numeric column
+    - `t` — cycle text case `raw → UPPER → lower → Proper → raw` (auto-trimmed when active; `raw` stays untrimmed to keep whitespace issues visible)
+    - `0` — universal format reset (1st tap resets focused column; 2nd tap or when focused column is already raw resets all columns in the active tab)
+  - **WYSIWYG clipboard copy (`c`/`C`, `r`/`R`, `a`/`A`):** Copies formatted values exactly as displayed on screen (zero-cost Rust fast path when unformatted; CLI `-o clip` remains raw).
+  - **Live selection math:** Selecting any range with `v` + Arrows or `Shift+Arrows` shows live `Selection: N cells | Count: K | Sum: ... | Avg: ...` on the bottom status bar.
+  - **`Ctrl+l` live reload:** Re-reads the active tab's backing file from disk (or re-runs `[out]` if active) without restarting `-i`.
+
 ## [4.0.1] - 2026-12-08
 
 ### Added & Improved

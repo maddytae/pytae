@@ -432,13 +432,14 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / 1-9 to
 
 **Inside `-i`:**
 - **`Arrows` / `h,j,k,l` / `<,>`**: Move focused row & column cursor (`<`/`>` pages wide columns, `Enter` peeks full untruncated cell)
-- **`Tab` / `Shift+Tab` / `1`–`9`**: Switch between loaded tables in multi-file mode (all aliases available in `:`)
-- **`Shift+Arrows` / `v`**: Select rectangular cell range (`Esc` clears)
+- **`Tab` / `Shift+Tab` / `1`–`9`**: Switch between loaded tables in multi-file mode (all aliases available in `:`); **`Ctrl+l`**: Reload active tab from disk (or re-run `[out]`)
+- **`Shift+Arrows` / `v`**: Select rectangular cell range with live **`Count` / `Sum` / `Avg`** on the status bar (`Esc` clears)
 - **`:`**: Persistent 50/50 multi-line `pytae>` prompt (runs any Pytae CLI pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>` against the locked source tab; `2xEnter`/`Ctrl+d` to execute; `Ctrl+p`/`Ctrl+n` to peek other tabs; `Ctrl+r` / `↑`/`↓` 10k persistent history; `Ctrl+y` to copy; `Esc` returns to table)
 - **`/`**: Find in focused column (`Tab` cycles scope: column → anywhere → jump to column; `n`/`N` next/prev match)
 - **`s` / `S`**: Sort ascending/descending on focused column
 - **`i`**: Toggle column statistics popup; **`?`**: Toggle quick-help drawer
-- **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/block, row, or entire active table as TSV (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
+- **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (col → tab)
+- **`c`/`C`, `r`/`R`, `a`/`A`**: WYSIWYG copy of cell/col/block, row, or entire active table as TSV (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
 - **`x` / `X`**: Close `[out]` tab (`x`) or close active tab & free RAM (`X`); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
 - **Themes**: `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or edit `~/.pytae/themes.json`)
 
