@@ -1670,6 +1670,7 @@ def _process_path(
             from pytae.explore import explore_dataframe
 
             is_last_op = idx == len(op_order) - 1
+            raw_sources = getattr(args, "_table_sources", None)
             if frames and len(frames) > 1 and pipeline._pldf is None and pipeline._df is None:
                 owned_frames = dict(frames)
                 if is_last_op:
@@ -1678,6 +1679,7 @@ def _process_path(
                     owned_frames,
                     title="multi-table",
                     output_fn=lambda msg: _output_text(msg, args),
+                    table_sources=dict(raw_sources) if isinstance(raw_sources, dict) else None,
                 )
             else:
                 if getattr(args, "_table_name", None):
@@ -1688,6 +1690,9 @@ def _process_path(
                     explore_title = str(path) if path is not None else "pipeline"
                 cur_frame = pipeline.current_frame()
                 owned_tables = dict(frames) if (frames and len(frames) > 1) else None
+                single_sources: dict[str, str] = dict(raw_sources) if isinstance(raw_sources, dict) else {}
+                if path is not None and str(path) not in ("-", "<memory>", "clip"):
+                    single_sources.setdefault(explore_title, str(path))
                 if is_last_op:
                     pipeline._pldf = None
                     pipeline._df = None
@@ -1698,6 +1703,7 @@ def _process_path(
                     title=explore_title,
                     output_fn=lambda msg: _output_text(msg, args),
                     tables=owned_tables,
+                    table_sources=single_sources or None,
                 )
         elif op == "glimpse":
             from pytae.other_utilities import format_glimpse

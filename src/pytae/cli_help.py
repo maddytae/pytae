@@ -120,6 +120,8 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "(starts_with=..., dtype=numeric) = expr : Apply an expression across columns matched by select() predicates.",
             "[col with spaces] : Target or reference column headers that contain spaces.",
             "-by <col> : Evaluate window aggregations (mean, sum, min, max, std, var, n) per group without collapsing rows.",
+            "cut(col, [b1, b2, ...], [labels], left_closed=False) : Fixed-break bucketing. k breaks define k+1 bins: (-inf, b1], (b1, b2], ..., (bk, +inf) (or left-closed [a, b) with left_closed=True).",
+            "qcut(col, q, [labels], left_closed=False, allow_duplicates=True) : Equal-count quantile bucketing (integer q >= 2 like 4/10, or probability list like [0.25, 0.75]).",
         ],
         examples=[
             'pytae penguins.parquet -mutate "mass_kg = body_mass_g / 1000" -head 3',
@@ -127,6 +129,8 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             'pytae penguins.parquet -mutate "(starts_with=bill_)_cm = _ / 10"',
             'pytae penguins.parquet -by species -mutate "(dtype=numeric) = (_ - mean(_)) / std(_)"',
             'pytae penguins.parquet -by species -mutate "avg_mass = mean(body_mass_g), diff = body_mass_g - avg_mass"',
+            "pytae penguins.parquet -mutate \"band = cut(body_mass_g, [3500, 4500], ['Light', 'Mid', 'Heavy'])\"",
+            "pytae penguins.parquet -mutate \"mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])\"",
             "pytae penguins.parquet -mutate \"source = '2024_survey'\"",
         ],
         see_also=["-agg", "-by", "-select"],

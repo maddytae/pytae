@@ -809,6 +809,137 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     assert "▸2:out (2 r x 12 c" in out
 
 
+def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
+    """Verify `,`, `p` (pct->bps->raw), `.` format active col, WYSIWYG copy works, and `v` shows live math."""
+    df = pl.DataFrame(
+        {
+            "year": [2024, 2025],
+            "amt": [142857392.45819, 100.0],
+            "rate": [0.004523, 0.125],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "right",  # move to 'amt' (leave 'year' unformatted!)
+        ",",  # comma ON for 'amt' -> 142,857,392.46
+        ".",  # 0dp for 'amt' -> 142,857,392
+        "c",  # WYSIWYG copy cell -> '142,857,392'
+        "right",  # move to 'rate'
+        "p",  # 1st p -> pct: 0.45%
+        "c",  # WYSIWYG copy -> '0.45%'
+        "p",  # 2nd p -> bps: 45.23 bps
+        "c",  # WYSIWYG copy -> '45.23 bps'
+        "r",  # WYSIWYG row copy -> '2024\t142,857,392\t45.23 bps'
+        "left",  # back to 'amt'
+        "m",  # K -> 142,857K (0dp still active!)
+        "m",  # M -> 143M
+        "c",  # WYSIWYG copy -> '143M'
+        "0",  # 1st '0' resets ONLY 'amt' back to raw
+        "0",  # 2nd '0' resets ALL remaining columns ('rate') back to raw
+        "r",  # raw row copy -> '2024\t142857392.45819\t0.004523'
+        "v",  # start visual range selection at (0, amt)
+        "down",  # select both rows of 'amt'
+        "esc",
+        "Q",
+    ])
+    explore_dataframe(df, title="fmt_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "2,024" not in out  # 'year' stays unformatted!
+    assert "142,857,392.46" in out
+    assert "0.45%" in out
+    assert "45.23 bps" in out
+    assert "143M" in out
+    assert "Reset format for 'amt' to raw" in out
+    assert "Reset all column formats to raw" in out
+    assert "Count: 2, Sum: 142,857,492.46, Avg: 71,428,746.23" in out
+    assert copied == [
+        "142,857,392",
+        "0.45%",
+        "45.23 bps",
+        "2024\t142,857,392\t45.23 bps",
+        "143M",
+        "2024\t142857392.45819\t0.004523",
+    ]
+
+
+def test_explore_per_tab_formats_and_ctrl_l_live_reload(tmp_path, capsys):
+    """Verify formatting is isolated per tab and `Ctrl+l` reloads the active file from disk."""
+    pq = tmp_path / "sales.parquet"
+    pl.DataFrame({"amt": [1_500_000.0, 2_000_000.0]}).write_parquet(pq)
+    fees_df = pl.DataFrame({"amt": [25.0, 50.0]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # Load sales (from pq) and fees; format 'amt' as M in sales -> switch to fees -> 'amt' must stay raw!
+    # Then overwrite pq on disk with 3 rows, switch back to sales, press Ctrl+l -> reloads 3 rows with M format preserved!
+    step = 0
+
+    def _keys():
+        nonlocal step
+        seq = [
+            "m",  # K
+            "m",  # M -> 1.50M on sales
+            "c",  # copies '1.50M'
+            "\t",  # switch to 'fees' tab
+            "c",  # 'amt' in fees must stay raw '25.0'!
+            "\t",  # switch back to 'sales'
+            "\x0c",  # Ctrl+l: reload sales.parquet from disk (now 3 rows!)
+            "Q",
+        ]
+        k = seq[step]
+        if k == "\x0c":
+            pl.DataFrame({"amt": [1_500_000.0, 2_000_000.0, 3_000_000.0]}).write_parquet(pq)
+        step += 1
+        return k
+
+    explore_dataframe(
+        {"sales": pl.read_parquet(pq), "fees": fees_df},
+        input_fn=_keys,
+        clipboard_fn=_mock_copy,
+        table_sources={"sales": str(pq)},
+    )
+    out = capsys.readouterr().out
+    assert copied == ["1.50M", "25.0"]
+    assert "Reloaded 'sales' (3 r x 1 c)" in out
+    assert "3.00M" in out
+
+
+def test_explore_text_case_toggle_t_with_trim_and_reset(capsys):
+    """Verify `t` cycles string columns through UPPER -> lower -> Proper (auto-trimmed) -> raw, with WYSIWYG copy."""
+    df = pl.DataFrame({"city": ["  new YORK  ", "san francisco"]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "c",  # raw: preserves dirty whitespace so you can spot it
+        "t",  # UPPER (trimmed)
+        "c",
+        "t",  # lower (trimmed)
+        "c",
+        "t",  # Proper (trimmed)
+        "c",
+        "0",  # reset back to raw
+        "c",
+        "Q",
+    ])
+    explore_dataframe(df, title="str_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "NEW YORK" in out
+    assert "New York" in out
+    assert copied == ["  new YORK  ", "NEW YORK", "new york", "New York", "  new YORK  "]
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []

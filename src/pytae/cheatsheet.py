@@ -52,6 +52,8 @@ CHEATSHEET_TEXT = """\
   pytae data.parquet -mutate "kg = body_mass_g / 1000, lbs = kg * 2.20462"
   pytae data.parquet -mutate "size = if_else(body_mass_g > 4000, 'Large', 'Small')"
   pytae data.parquet -mutate "tier = case_when(body_mass_g > 5000, 'H', body_mass_g > 3500, 'M', default='L')"
+  pytae data.parquet -mutate "band = cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)"
+  pytae data.parquet -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
   pytae data.parquet -mutate "is_gentoo = map(species, {'Gentoo': True}, default=False)"
   pytae data.parquet -mutate "region = map(island, {'Biscoe': 'South'}, default='Other')"
   pytae data.parquet -mutate "species_lower = species.str.lower()"

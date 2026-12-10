@@ -118,6 +118,20 @@ pytae data.parquet -mutate "size = if_else(body_mass_g > 4000, 'Large', 'Small')
 # Multi-condition branching: case_when
 pytae data.parquet -mutate "tier = case_when(body_mass_g > 5000, 'Heavy', body_mass_g > 3500, 'Medium', default='Light')"
 
+# Fixed-break bucketing: cut(col, [breaks], [labels], left_closed=False)
+# k breaks define k+1 bins:
+#   - left_closed=False (default): (-inf, 18], (18, 35], (35, 65], (65, +inf)
+#   - left_closed=True:            [-inf, 18), [18, 35), [35, 65), [65, +inf)
+pytae data.parquet -mutate "age_band = cut(age, [18, 35, 65])"
+pytae data.parquet -mutate "age_band = cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)"
+
+# Equal-count quantile bucketing: qcut(col, q, [labels], left_closed=False, allow_duplicates=True)
+#   - Integer q >= 2 (e.g. 4 = quartiles, 10 = deciles) requires q labels
+#   - Probability list (e.g. [0.25, 0.75]) requires len(probs)+1 labels
+pytae data.parquet -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
+pytae data.parquet -mutate "tier = qcut(body_mass_g, [0.25, 0.75], ['Low', 'Mid', 'High'])"
+pytae data.parquet -by species -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
+
 # Categorical mapping & recoding: map(col, {dict}, default=...)
 # (Strict boolean safety: mapping booleans preserves Boolean dtype)
 pytae data.parquet -mutate "is_heavy = map(species, {'Gentoo': True}, default=False)"

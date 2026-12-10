@@ -1395,6 +1395,7 @@ def main(argv: list[str] | None = None) -> int:
         if is_relational:
             global_opts, targeted_opts = parse_reader_opts(getattr(args, "opts", None))
             frames: dict[str, Any] = {}
+            frame_sources: dict[str, str] = {}
             aliases_seen: set[str] = set()
             for raw_tok in raw_paths:
                 try:
@@ -1453,6 +1454,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     else:
                         frames[alias] = reader.to_polars(nrows=args.nrows)
+                    frame_sources[alias] = str(entry_path)
                 except UnicodeError as exc:
                     parser.error(_encoding_error_message(entry_path, args.encoding, exc))
                 except Exception as exc:
@@ -1463,6 +1465,7 @@ def main(argv: list[str] | None = None) -> int:
                             )
                         )
                     parser.error(str(exc))
+            args._table_sources = frame_sources
             failed = _process_path(
                 None,
                 args,

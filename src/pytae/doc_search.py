@@ -138,17 +138,27 @@ def _extract_doc_chunks() -> list[dict[str, str]]:
             "title": "Python API: pt.mutate() / df.pt.mutate() — Column Creation",
             "category": "python_api",
             "syntax": "df.mutate(new_col='expr', ...) / pt.mutate(df, ...)",
-            "keywords": "mutate assign create column feature engineering transform with_columns calculation",
+            "keywords": "mutate assign create column feature engineering transform with_columns calculation cut qcut bin bucket quantile decile quartile",
             "content": (
                 "Create or overwrite columns with expressions or multi-column formulas.\n\n"
                 "### Single & Multi-Column Assignment\n"
                 "- Single assignment: df.mutate(mass_kg='body_mass_g / 1000')\n"
                 "- Multi-column placeholder '_': df.mutate('(c1, c2)_log'='log(_ + 1)')\n"
                 "- Prefix/suffix mapping: df.mutate('log_(c1, c2)'='log(_)')\n\n"
+                "### Bucketing with cut() and qcut()\n"
+                "- `cut(x, breaks, labels=None, left_closed=False)`: `k` breaks define `k+1` bins: "
+                "`(-inf, b1], (b1, b2], ..., (bk, +inf)` (or `[a, b)` when `left_closed=True`).\n"
+                "- `qcut(x, quantiles, labels=None, left_closed=False, allow_duplicates=True)`: "
+                "equal-count quantile bins (`quantiles=4` for quartiles, `10` for deciles, or `[0.25, 0.75]`).\n\n"
                 "### Examples\n"
                 "```python\n"
                 "df.mutate(ratio='bill_length_mm / bill_depth_mm')\n"
                 "df.mutate(is_heavy='body_mass_g > 4500')\n"
+                "# 3 breaks -> 4 bins: [-inf, 18), [18, 35), [35, 65), [65, +inf)\n"
+                "df.mutate(age_band=\"cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)\")\n"
+                "# Quartiles overall or per group:\n"
+                "df.mutate(mass_q=\"qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])\")\n"
+                "df.by('species').mutate(mass_q=\"qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])\")\n"
                 "```"
             ),
         },

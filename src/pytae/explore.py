@@ -6,6 +6,7 @@ import contextlib
 import gc
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -331,6 +333,134 @@ def _format_mem_size(n_bytes: int) -> str:
 def _df_to_tsv(df: pl.DataFrame, *, include_header: bool) -> str:
     """Serialize a Polars DataFrame to tab-separated text using Polars' native Rust writer."""
     return df.write_csv(separator="\t", include_header=include_header, null_value="").rstrip("\r\n")
+
+
+def _format_cell_display(
+    val: Any,
+    *,
+    fmt_commas: bool = False,
+    rate_mode: str | None = None,
+    scale_mode: str | None = None,
+    decimals: int | None = None,
+    str_mode: str | None = None,
+    null_as_empty: bool = False,
+) -> str:
+    """Format a single cell value for grid display or WYSIWYG copy (numeric & string formats)."""
+    if val is None:
+        return "" if null_as_empty else "null"
+    if isinstance(val, bool):
+        return str(val)
+    if isinstance(val, str) and str_mode is not None:
+        cleaned = val.strip()
+        if str_mode == "upper":
+            return cleaned.upper()
+        if str_mode == "lower":
+            return cleaned.lower()
+        if str_mode == "proper":
+            return cleaned.title()
+        return cleaned
+    if isinstance(val, (int, float, Decimal)):
+        if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
+            return str(val)
+        if rate_mode == "pct":
+            dp = 2 if decimals is None else decimals
+            comma = "," if fmt_commas else ""
+            return f"{float(val) * 100:{comma}.{dp}f}%"
+        if rate_mode == "bps":
+            dp = 2 if decimals is None else decimals
+            comma = "," if fmt_commas else ""
+            return f"{float(val) * 10_000:{comma}.{dp}f} bps"
+        if scale_mode in ("K", "M", "B"):
+            div = {"K": 1e3, "M": 1e6, "B": 1e9}[scale_mode]
+            dp = 2 if decimals is None else decimals
+            comma = "," if fmt_commas else ""
+            return f"{float(val) / div:{comma}.{dp}f}{scale_mode}"
+        if decimals is not None:
+            comma = "," if fmt_commas else ""
+            return f"{float(val):{comma}.{decimals}f}"
+        if fmt_commas:
+            if isinstance(val, int):
+                return f"{val:,}"
+            return f"{val:,.2f}"
+    return str(val)
+
+
+def _apply_display_format_for_copy(
+    df: pl.DataFrame,
+    fmt_comma_cols: set[str],
+    fmt_rate_cols: dict[str, str],
+    fmt_scale_cols: dict[str, str],
+    fmt_dec_cols: dict[str, int],
+    fmt_str_cols: dict[str, str],
+) -> pl.DataFrame:
+    """Apply active per-column display formats to *df* before TSV copy (no-op fast path if unformatted)."""
+    affected = [
+        c
+        for c in df.columns
+        if c in fmt_comma_cols
+        or c in fmt_rate_cols
+        or c in fmt_scale_cols
+        or c in fmt_dec_cols
+        or c in fmt_str_cols
+    ]
+    if not affected:
+        return df
+    new_cols: list[pl.Series] = []
+    for c in affected:
+        use_comma = c in fmt_comma_cols
+        r_mode = fmt_rate_cols.get(c)
+        s_mode = fmt_scale_cols.get(c)
+        dec = fmt_dec_cols.get(c)
+        st_mode = fmt_str_cols.get(c)
+        vals = [
+            _format_cell_display(
+                v,
+                fmt_commas=use_comma,
+                rate_mode=r_mode,
+                scale_mode=s_mode,
+                decimals=dec,
+                str_mode=st_mode,
+                null_as_empty=True,
+            )
+            for v in df[c].to_list()
+        ]
+        new_cols.append(pl.Series(c, vals, dtype=pl.String))
+    return df.with_columns(new_cols)
+
+
+def _selection_math_summary(
+    df: pl.DataFrame,
+    r0: int,
+    r1: int,
+    c0: int,
+    c1: int,
+) -> str:
+    """Compute compact Excel-style Count / Sum / Avg for a selected cell rectangle."""
+    n_r = r1 - r0 + 1
+    n_c = c1 - c0 + 1
+    if n_r * n_c > 100_000:
+        return ""
+    cols = df.columns[c0 : c1 + 1]
+    sub = df.slice(r0, n_r).select(cols)
+    num_cnt = 0
+    num_sum = 0.0
+    for cn in cols:
+        if sub.schema[cn].is_numeric():
+            s = sub[cn].cast(pl.Float64)
+            s = s.filter(s.is_not_null() & s.is_not_nan())
+            cnt_c = len(s)
+            if cnt_c > 0:
+                num_cnt += cnt_c
+                s_sum = s.sum()
+                if isinstance(s_sum, (int, float)):
+                    num_sum += float(s_sum)
+    if num_cnt > 0:
+        avg_v = num_sum / num_cnt
+        sum_txt = f"{int(num_sum):,}" if num_sum.is_integer() else f"{num_sum:,.2f}"
+        avg_txt = f"{int(avg_v):,}" if avg_v.is_integer() else f"{avg_v:,.2f}"
+        return f" (Count: {num_cnt:,}, Sum: {sum_txt}, Avg: {avg_txt})"
+    non_null = sum(int(sub[cn].len() - sub[cn].null_count()) for cn in cols)
+    return f" (Count: {non_null:,})"
 
 
 def _format_column_stats(df: pl.DataFrame, col_name: str) -> list[str]:
@@ -752,9 +882,9 @@ def _format_help_overlay() -> list[str]:
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
         " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   < / > page cols   g/G (top/end)   Mouse",
-        " Tabs:   Tab / Shift+Tab or 1-9 switch tab   x close out   X close tab (frees RAM)",
+        " Tabs:   Tab / Shift+Tab / 1-9 switch   Ctrl+l reload file   x close out   X close tab",
         " Find:   / find in col (Tab: col -> anywhere -> col name)   n / N next/prev",
-        " View:   s / S sort asc/desc   i column stats   Enter peek full cell value",
+        " View:   s/S sort   i stats   ,/p/m/. num   t text case   0 reset   Enter peek",
         " Select: v + Arrows (or Shift+Arrows) range select   Esc clear selection",
         " Copy:   c/C cell/col/block   r/R row   a/A table  (UPPER = with headers)",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc -> table)",
@@ -777,6 +907,7 @@ def explore_dataframe(
     allow_empty: bool = False,
     history_path: Path | None = None,
     theme_path: Path | None = None,
+    table_sources: dict[str, str] | None = None,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -874,9 +1005,11 @@ def explore_dataframe(
 
     copy_fn = clipboard_fn or _default_clipboard_copy
 
-    # Working copy and interactive view state (+ per-tab view persistence across `[` / `]`)
+    # Working copy and interactive view state (+ per-tab view & format persistence across tab switches)
     tab_views: dict[str, dict[str, Any]] = {}
     tab_cmds: dict[str, str] = {}
+    tab_sources: dict[str, str] = dict(table_sources) if table_sources else {}
+    tab_formats: dict[str, dict[str, Any]] = {}
     last_source_tab: str = title
     display_df = raw_df
     sort_col: str | None = None
@@ -1069,6 +1202,15 @@ def explore_dataframe(
                 mouse_enabled = want_mouse
 
             total_rows, total_cols = display_df.shape
+            cur_fmt_state = tab_formats.setdefault(
+                title,
+                {"comma": set(), "rate": {}, "scale": {}, "dec": {}, "str": {}},
+            )
+            fmt_comma_cols: set[str] = cur_fmt_state["comma"]
+            fmt_rate_cols: dict[str, str] = cur_fmt_state["rate"]
+            fmt_scale_cols: dict[str, str] = cur_fmt_state["scale"]
+            fmt_dec_cols: dict[str, int] = cur_fmt_state["dec"]
+            fmt_str_cols: dict[str, str] = cur_fmt_state["str"]
             term_size = shutil.get_terminal_size((80, 24))
             term_w = max(40, term_size.columns)
             term_h = max(10, term_size.lines)
@@ -1094,7 +1236,7 @@ def explore_dataframe(
             prompt_extra = 0
             if cmd_mode:
                 prompt_extra = max(4, min(term_h // 2, term_h - 10))
-            elif find_mode or notice_msg:
+            elif find_mode or notice_msg or sel_anchor is not None:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
             visible_data_rows = max(2, term_h - 7 - extra_rows)
@@ -1115,11 +1257,34 @@ def explore_dataframe(
             # Slice current visible viewport chunk first so column widths fit visible values (e.g. -hist bars)
             chunk = display_df.slice(row_offset, visible_data_rows)
 
-            def _calc_col_width(col_name: str, _chunk: pl.DataFrame = chunk, _rem_w: int = rem_w) -> int:
+            def _calc_col_width(
+                col_name: str,
+                _chunk: pl.DataFrame = chunk,
+                _rem_w: int = rem_w,
+                _fcols: set[str] = fmt_comma_cols,
+                _rcols: dict[str, str] = fmt_rate_cols,
+                _scols: dict[str, str] = fmt_scale_cols,
+                _dcols: dict[str, int] = fmt_dec_cols,
+                _stcols: dict[str, str] = fmt_str_cols,
+            ) -> int:
                 max_val_len = 0
+                use_comma = col_name in _fcols
+                r_mode = _rcols.get(col_name)
+                s_mode = _scols.get(col_name)
+                use_dec = _dcols.get(col_name)
+                st_mode = _stcols.get(col_name)
                 if _chunk.shape[0] > 0:
                     for v in _chunk[col_name].to_list():
-                        vl = 4 if v is None else len(str(v))
+                        vl = len(
+                            _format_cell_display(
+                                v,
+                                fmt_commas=use_comma,
+                                rate_mode=r_mode,
+                                scale_mode=s_mode,
+                                decimals=use_dec,
+                                str_mode=st_mode,
+                            )
+                        )
                         if vl > max_val_len:
                             max_val_len = vl
                 return min(max(len(col_name), max_val_len, 10) + 2, max(12, min(38, _rem_w)))
@@ -1163,7 +1328,10 @@ def explore_dataframe(
                     min(a_c, selected_col_idx),
                     max(a_c, selected_col_idx),
                 )
+                sel_math = _selection_math_summary(display_df, *sel_bounds)
                 sel_label = f" · Selected: {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}"
+                if not notice_msg and not cmd_mode and not find_mode and sel_math:
+                    notice_msg = f"Selected {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}{sel_math}"
 
             # Render Screen Buffer (hide cursor during redraw to avoid flicker)
             out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
@@ -1256,7 +1424,14 @@ def explore_dataframe(
                         c_name = col_names[c_idx]
                         cw = col_widths[i]
                         val = chunk[c_name][r_idx]
-                        val_str = "null" if val is None else str(val)
+                        val_str = _format_cell_display(
+                            val,
+                            fmt_commas=(c_name in fmt_comma_cols),
+                            rate_mode=fmt_rate_cols.get(c_name),
+                            scale_mode=fmt_scale_cols.get(c_name),
+                            decimals=fmt_dec_cols.get(c_name),
+                            str_mode=fmt_str_cols.get(c_name),
+                        )
                         disp_val = val_str.ljust(cw)[:cw]
                         in_sel = (
                             sel_bounds is not None
@@ -1633,8 +1808,12 @@ def explore_dataframe(
                                 # Source table is ALWAYS the locked target tab from when ':' opened (never a peeked tab)
                                 src_df = tab_frames.get(cmd_target_tab, raw_df) if cmd_target_tab else raw_df
                                 assign_m = _TAB_ASSIGN_RE.match(flat_expr)
+                                assigned_source_path: str | None = None
                                 if assign_m is not None:
                                     t_name, t_rhs = assign_m.group(1), assign_m.group(2)
+                                    rhs_s = t_rhs.strip()
+                                    if rhs_s and rhs_s not in tab_frames and not rhs_s.startswith("-") and " -" not in rhs_s:
+                                        assigned_source_path = rhs_s.strip("\"'")
                                     new_df, status_text = _load_or_eval_tab_rhs(src_df, t_rhs, tables=tab_frames)
                                     cmd_label_val = ""
                                 else:
@@ -1661,6 +1840,10 @@ def explore_dataframe(
                                         }
                                     tab_frames[t_name] = new_df
                                     tab_views.pop(t_name, None)
+                                    if assigned_source_path is not None:
+                                        tab_sources[t_name] = assigned_source_path
+                                    else:
+                                        tab_sources.pop(t_name, None)
                                     if cmd_label_val:
                                         tab_cmds[t_name] = cmd_label_val
                                     else:
@@ -2070,6 +2253,104 @@ def explore_dataframe(
                 cmd_draft = ""
             elif key in ("i", "I"):
                 show_stats = not show_stats
+            elif key == ",":
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    if not display_df.schema[target_c].is_numeric():
+                        notice_msg = f"Comma formatting applies to numeric columns ('{target_c}' is {display_df.schema[target_c]})"
+                    elif target_c in fmt_comma_cols:
+                        fmt_comma_cols.discard(target_c)
+                        notice_msg = f"Comma formatting OFF for '{target_c}'"
+                    else:
+                        fmt_comma_cols.add(target_c)
+                        notice_msg = f"Comma formatting ON for '{target_c}'"
+            elif key == "p":
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    if not display_df.schema[target_c].is_numeric():
+                        notice_msg = f"Percentage/bps formatting applies to numeric columns ('{target_c}' is {display_df.schema[target_c]})"
+                    else:
+                        cur_rm = fmt_rate_cols.get(target_c)
+                        next_rm = {None: "pct", "pct": "bps", "bps": None}.get(cur_rm, None)
+                        if next_rm is None:
+                            fmt_rate_cols.pop(target_c, None)
+                            notice_msg = f"Rate format for '{target_c}': raw"
+                        else:
+                            fmt_scale_cols.pop(target_c, None)
+                            fmt_rate_cols[target_c] = next_rm
+                            lbl_rm = "%" if next_rm == "pct" else "bps"
+                            notice_msg = f"Rate format for '{target_c}': {lbl_rm}"
+            elif key == "m":
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    if not display_df.schema[target_c].is_numeric():
+                        notice_msg = f"Scale formatting applies to numeric columns ('{target_c}' is {display_df.schema[target_c]})"
+                    else:
+                        cur_sc = fmt_scale_cols.get(target_c)
+                        next_sc = {None: "K", "K": "M", "M": "B", "B": None}.get(cur_sc, None)
+                        if next_sc is None:
+                            fmt_scale_cols.pop(target_c, None)
+                            notice_msg = f"Scale for '{target_c}': raw"
+                        else:
+                            fmt_rate_cols.pop(target_c, None)
+                            fmt_scale_cols[target_c] = next_sc
+                            notice_msg = f"Scale for '{target_c}': {next_sc}"
+            elif key == "t":
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    dt_c = display_df.schema[target_c]
+                    if dt_c not in (pl.String, pl.Utf8, pl.Categorical, pl.Enum):
+                        notice_msg = f"Text case formatting applies to string columns ('{target_c}' is {dt_c})"
+                    else:
+                        cur_st = fmt_str_cols.get(target_c)
+                        next_st = {None: "upper", "upper": "lower", "lower": "proper", "proper": None}.get(cur_st, None)
+                        if next_st is None:
+                            fmt_str_cols.pop(target_c, None)
+                            notice_msg = f"Text format for '{target_c}': raw"
+                        else:
+                            fmt_str_cols[target_c] = next_st
+                            lbl_st = {"upper": "UPPER", "lower": "lower", "proper": "Proper"}[next_st]
+                            notice_msg = f"Text format for '{target_c}': {lbl_st} (trimmed)"
+            elif key == "0":
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    had_col_fmt = (
+                        target_c in fmt_comma_cols
+                        or target_c in fmt_rate_cols
+                        or target_c in fmt_scale_cols
+                        or target_c in fmt_dec_cols
+                        or target_c in fmt_str_cols
+                    )
+                    if had_col_fmt:
+                        fmt_comma_cols.discard(target_c)
+                        fmt_rate_cols.pop(target_c, None)
+                        fmt_scale_cols.pop(target_c, None)
+                        fmt_dec_cols.pop(target_c, None)
+                        fmt_str_cols.pop(target_c, None)
+                        notice_msg = f"Reset format for '{target_c}' to raw"
+                    elif fmt_comma_cols or fmt_rate_cols or fmt_scale_cols or fmt_dec_cols or fmt_str_cols:
+                        fmt_comma_cols.clear()
+                        fmt_rate_cols.clear()
+                        fmt_scale_cols.clear()
+                        fmt_dec_cols.clear()
+                        fmt_str_cols.clear()
+                        notice_msg = "Reset all column formats to raw"
+                    else:
+                        notice_msg = "All columns already raw"
+            elif key == ".":
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    if not display_df.schema[target_c].is_numeric():
+                        notice_msg = f"Decimal precision applies to numeric columns ('{target_c}' is {display_df.schema[target_c]})"
+                    else:
+                        cur_dp = fmt_dec_cols.get(target_c)
+                        next_dp = {None: 0, 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: None}.get(cur_dp, None)
+                        if next_dp is None:
+                            fmt_dec_cols.pop(target_c, None)
+                            notice_msg = f"Decimal precision for '{target_c}': raw"
+                        else:
+                            fmt_dec_cols[target_c] = next_dp
+                            notice_msg = f"Decimal precision for '{target_c}': {next_dp}dp"
             elif key in ("c", "C"):
                 if total_rows > 0:
                     include_headers = key == "C"
@@ -2086,7 +2367,14 @@ def explore_dataframe(
                             )
                         else:
                             sel_cols = col_names[c0 : c1 + 1]
-                            sub_df = display_df.select(sel_cols).slice(r0, n_r)
+                            sub_df = _apply_display_format_for_copy(
+                                display_df.select(sel_cols).slice(r0, n_r),
+                                fmt_comma_cols,
+                                fmt_rate_cols,
+                                fmt_scale_cols,
+                                fmt_dec_cols,
+                                fmt_str_cols,
+                            )
                             text = _df_to_tsv(sub_df, include_header=include_headers)
                             if copy_fn(text):
                                 hdr_lbl = "with headers" if include_headers else "no headers"
@@ -2097,7 +2385,15 @@ def explore_dataframe(
                         sel_visual_mode = False
                     elif not include_headers:
                         val = display_df[cur_col_name][selected_row_idx]
-                        text = "" if val is None else str(val)
+                        text = _format_cell_display(
+                            val,
+                            fmt_commas=(cur_col_name in fmt_comma_cols),
+                            rate_mode=fmt_rate_cols.get(cur_col_name),
+                            scale_mode=fmt_scale_cols.get(cur_col_name),
+                            decimals=fmt_dec_cols.get(cur_col_name),
+                            str_mode=fmt_str_cols.get(cur_col_name),
+                            null_as_empty=True,
+                        )
                         if copy_fn(text):
                             preview = text if len(text) <= 40 else text[:37] + "..."
                             notice_msg = f"Copied cell '{cur_col_name}'[{selected_row_idx + 1}]: {preview!r}"
@@ -2111,7 +2407,15 @@ def explore_dataframe(
                                 "filter first or export with -o"
                             )
                         else:
-                            text = _df_to_tsv(display_df.select([cur_col_name]), include_header=True)
+                            col_df = _apply_display_format_for_copy(
+                                display_df.select([cur_col_name]),
+                                fmt_comma_cols,
+                                fmt_rate_cols,
+                                fmt_scale_cols,
+                                fmt_dec_cols,
+                                fmt_str_cols,
+                            )
+                            text = _df_to_tsv(col_df, include_header=True)
                             if copy_fn(text):
                                 notice_msg = f"Copied column '{cur_col_name}' ({total_rows:,} rows + header)"
                             else:
@@ -2127,7 +2431,15 @@ def explore_dataframe(
                             "filter first or export with -o"
                         )
                     else:
-                        text = _df_to_tsv(display_df, include_header=include_headers)
+                        all_df = _apply_display_format_for_copy(
+                            display_df,
+                            fmt_comma_cols,
+                            fmt_rate_cols,
+                            fmt_scale_cols,
+                            fmt_dec_cols,
+                            fmt_str_cols,
+                        )
+                        text = _df_to_tsv(all_df, include_header=include_headers)
                         if copy_fn(text):
                             hdr_lbl = "with headers" if include_headers else "no headers"
                             notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols, {hdr_lbl})"
@@ -2136,13 +2448,64 @@ def explore_dataframe(
             elif key in ("r", "R"):
                 if total_rows > 0:
                     include_headers = key == "R"
-                    row_df = display_df.slice(selected_row_idx, 1)
+                    row_df = _apply_display_format_for_copy(
+                        display_df.slice(selected_row_idx, 1),
+                        fmt_comma_cols,
+                        fmt_rate_cols,
+                        fmt_scale_cols,
+                        fmt_dec_cols,
+                        fmt_str_cols,
+                    )
                     text = _df_to_tsv(row_df, include_header=include_headers)
                     if copy_fn(text):
                         hdr_lbl = "with headers" if include_headers else "no headers"
                         notice_msg = f"Copied row #{selected_row_idx + 1} ({total_cols} cols, {hdr_lbl})"
                     else:
                         notice_msg = "Clipboard unavailable"
+            elif key == "\x0c":  # Ctrl-L: reload active tab from disk (or re-run [out])
+                if not tab_names:
+                    notice_msg = "No active table to reload"
+                elif title in tab_sources:
+                    try:
+                        reloaded_df, _ = _load_or_eval_tab_rhs(raw_df, tab_sources[title], tables=None)
+                        if reloaded_df is not None:
+                            tab_frames[title] = reloaded_df
+                            tab_views.pop(title, None)
+                            raw_df = reloaded_df
+                            if sort_col and sort_col in raw_df.columns:
+                                display_df = raw_df.sort(sort_col, descending=sort_descending)
+                            else:
+                                sort_col = None
+                                sort_descending = False
+                                display_df = raw_df
+                            chunk = pl.DataFrame()
+                            gc.collect()
+                            notice_msg = f"Reloaded '{title}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
+                    except Exception as exc:
+                        notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
+                elif title == "out" and title in tab_cmds:
+                    try:
+                        src_for_out = tab_frames.get(last_source_tab, raw_df)
+                        reloaded_df, _ = _apply_view(
+                            src_for_out,
+                            tab_cmds["out"],
+                            None,
+                            False,
+                            tables=tab_frames if multi_table else None,
+                        )
+                        if reloaded_df is not None:
+                            tab_frames["out"] = reloaded_df
+                            raw_df = reloaded_df
+                            display_df = (
+                                raw_df.sort(sort_col, descending=sort_descending)
+                                if (sort_col and sort_col in raw_df.columns)
+                                else raw_df
+                            )
+                            notice_msg = f"Re-ran '[out]' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
+                    except Exception as exc:
+                        notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
+                else:
+                    notice_msg = f"'{title}' has no backing file on disk to reload"
             elif key == "x":
                 # Safely close ONLY the ephemeral `[out]` tab (works from any tab, never closes real tables)
                 if "out" in tab_names and len(tab_names) > 1:
@@ -2152,6 +2515,8 @@ def explore_dataframe(
                     del freed_df
                     tab_views.pop("out", None)
                     tab_cmds.pop("out", None)
+                    tab_sources.pop("out", None)
+                    tab_formats.pop("out", None)
                     multi_table = len(tab_names) > 1
                     if title == "out":
                         title = last_source_tab if last_source_tab in tab_names else tab_names[0]
@@ -2192,6 +2557,8 @@ def explore_dataframe(
                     del freed_df
                     tab_views.pop(closed_name, None)
                     tab_cmds.pop(closed_name, None)
+                    tab_sources.pop(closed_name, None)
+                    tab_formats.pop(closed_name, None)
                     multi_table = len(tab_names) > 1
                     if tab_names:
                         active_tab_idx = min(active_tab_idx, len(tab_names) - 1)

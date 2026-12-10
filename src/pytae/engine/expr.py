@@ -645,6 +645,124 @@ def _ast_to_polars_expr(
             expr = pl.when(c).then(t).otherwise(f)
             return expr.over(by) if by else expr
 
+        # 6. cut(x, breaks, labels=None, left_closed=False) & qcut(x, quantiles, labels=None, left_closed=False, allow_duplicates=True)
+        if func_name in ("cut", "qcut"):
+            if len(node.args) < 1:
+                raise TypeError(f"{func_name}() requires at least 2 arguments (column, {'breaks' if func_name == 'cut' else 'quantiles'})")
+            target = _ast_to_polars_expr(node.args[0], col_names, col_map, by, schema, params)
+            if _is_float_or_numeric_expr(node.args[0], schema):
+                target = target.fill_nan(None)
+
+            def _eval_lit(arg_node: ast.AST, arg_name: str) -> Any:
+                try:
+                    return ast.literal_eval(arg_node)
+                except Exception as exc:
+                    raise ValueError(f"{func_name}(): '{arg_name}' must be a literal value") from exc
+
+            kw_map: dict[str, Any] = {}
+            valid_kws = (
+                {"breaks", "labels", "left_closed"}
+                if func_name == "cut"
+                else {"quantiles", "labels", "left_closed", "allow_duplicates"}
+            )
+            for kw in node.keywords:
+                if kw.arg not in valid_kws:
+                    raise TypeError(f"{func_name}() got an unexpected keyword argument '{kw.arg}'")
+                kw_map[kw.arg] = _eval_lit(kw.value, kw.arg)
+
+            pos_extra = node.args[1:]
+            if func_name == "cut":
+                if len(pos_extra) > 3:
+                    raise TypeError(f"cut() takes at most 4 positional arguments, got {len(node.args)}")
+                breaks_val = _eval_lit(pos_extra[0], "breaks") if len(pos_extra) >= 1 else kw_map.get("breaks")
+                labels_val = _eval_lit(pos_extra[1], "labels") if len(pos_extra) >= 2 else kw_map.get("labels")
+                left_closed_val = (
+                    _eval_lit(pos_extra[2], "left_closed")
+                    if len(pos_extra) >= 3
+                    else kw_map.get("left_closed", False)
+                )
+                if not isinstance(breaks_val, (list, tuple)) or not breaks_val:
+                    raise ValueError(
+                        "cut(): 'breaks' must be a non-empty list of numbers, e.g. cut(age, [18, 35, 65])"
+                    )
+                breaks_list: list[float] = []
+                for b in breaks_val:
+                    if isinstance(b, bool) or not isinstance(b, (int, float)):
+                        raise ValueError(f"cut(): all breaks must be numeric, got {b!r}")
+                    breaks_list.append(float(b))
+                if any(breaks_list[i] >= breaks_list[i + 1] for i in range(len(breaks_list) - 1)):
+                    raise ValueError(f"cut(): 'breaks' must be strictly increasing, got {breaks_list}")
+                labels_list: list[str] | None = None
+                if labels_val is not None:
+                    if not isinstance(labels_val, (list, tuple)):
+                        raise ValueError("cut(): 'labels' must be a list of strings")
+                    labels_list = [str(lb) for lb in labels_val]
+                    expected_n = len(breaks_list) + 1
+                    if len(labels_list) != expected_n:
+                        raise ValueError(
+                            f"cut(): expected {expected_n} labels for {len(breaks_list)} breaks "
+                            f"(k breaks define k+1 bins: (-inf, b1], ..., (bk, +inf)), got {len(labels_list)}"
+                        )
+                expr = target.cut(
+                    breaks_list,
+                    labels=labels_list,
+                    left_closed=bool(left_closed_val),
+                ).cast(pl.String)
+                return expr.over(by) if by else expr
+
+            # qcut
+            if len(pos_extra) > 4:
+                raise TypeError(f"qcut() takes at most 5 positional arguments, got {len(node.args)}")
+            q_val = _eval_lit(pos_extra[0], "quantiles") if len(pos_extra) >= 1 else kw_map.get("quantiles")
+            labels_val = _eval_lit(pos_extra[1], "labels") if len(pos_extra) >= 2 else kw_map.get("labels")
+            left_closed_val = (
+                _eval_lit(pos_extra[2], "left_closed")
+                if len(pos_extra) >= 3
+                else kw_map.get("left_closed", False)
+            )
+            allow_dups_val = (
+                _eval_lit(pos_extra[3], "allow_duplicates")
+                if len(pos_extra) >= 4
+                else kw_map.get("allow_duplicates", True)
+            )
+            q_arg: int | list[float]
+            expected_q_labels: int
+            if isinstance(q_val, int) and not isinstance(q_val, bool):
+                if q_val < 2:
+                    raise ValueError(f"qcut(): integer 'quantiles' must be >= 2, got {q_val}")
+                q_arg = q_val
+                expected_q_labels = q_val
+            elif isinstance(q_val, (list, tuple)) and q_val:
+                probs: list[float] = []
+                for p in q_val:
+                    if isinstance(p, bool) or not isinstance(p, (int, float)) or not (0.0 < float(p) < 1.0):
+                        raise ValueError(f"qcut(): quantile probabilities must be strictly between 0 and 1, got {p!r}")
+                    probs.append(float(p))
+                if any(probs[i] >= probs[i + 1] for i in range(len(probs) - 1)):
+                    raise ValueError(f"qcut(): quantile probabilities must be strictly increasing, got {probs}")
+                q_arg = probs
+                expected_q_labels = len(probs) + 1
+            else:
+                raise ValueError(
+                    "qcut(): 'quantiles' must be an integer >= 2 (e.g. 4) or a list of probabilities (e.g. [0.25, 0.5, 0.75])"
+                )
+            q_labels_list: list[str] | None = None
+            if labels_val is not None:
+                if not isinstance(labels_val, (list, tuple)):
+                    raise ValueError("qcut(): 'labels' must be a list of strings")
+                q_labels_list = [str(lb) for lb in labels_val]
+                if len(q_labels_list) != expected_q_labels:
+                    raise ValueError(
+                        f"qcut(): expected {expected_q_labels} labels for quantiles={q_val!r}, got {len(q_labels_list)}"
+                    )
+            expr = target.qcut(
+                q_arg,
+                labels=q_labels_list,
+                left_closed=bool(left_closed_val),
+                allow_duplicates=bool(allow_dups_val),
+            ).cast(pl.String)
+            return expr.over(by) if by else expr
+
         args = [_ast_to_polars_expr(a, col_names, col_map, by, schema, params) for a in node.args]
 
         agg_map = {
