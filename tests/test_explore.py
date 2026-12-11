@@ -940,6 +940,49 @@ def test_explore_text_case_toggle_t_with_trim_and_reset(capsys):
     assert copied == ["  new YORK  ", "NEW YORK", "new york", "New York", "  new YORK  "]
 
 
+def test_explore_find_column_jump_always_scrolls_into_view(capsys):
+    """Verify `/` Jump-to-column + `n`/`N` always brings the matched wide column on-screen."""
+    data: dict[str, list[object]] = {}
+    # 10 narrow columns first so initial visible_cols count is large (~6 cols)
+    for i in range(10):
+        data[f"c{i}"] = [i, i + 1]
+    # Followed by wide filler + wide matching columns (only ~2 fit per 80-col screen)
+    expected_hits: list[tuple[str, str]] = []
+    for k in range(1, 6):
+        data[f"wide_filler_{k:02d}_aaaaaaaaaaaa"] = [f"filler_val_{k:02d}_aaaaaaaaaa", "x"]
+        col_name = f"abc_wide_col_{k:02d}_target_xx"
+        cell_val = f"MATCH_VAL_{k:02d}"
+        data[col_name] = [cell_val, "y"]
+        expected_hits.append((col_name, cell_val))
+
+    df = pl.DataFrame(data)
+    keys = iter([
+        "/",
+        "\t",  # col -> all
+        "\t",  # all -> header (Jump to column)
+        "a",
+        "b",
+        "c",
+        "enter",  # match 1/5
+        "n",      # match 2/5
+        "n",      # match 3/5
+        "n",      # match 4/5
+        "n",      # match 5/5
+        "N",      # back to match 4/5
+        "Q",
+    ])
+    explore_dataframe(df, title="wide_tbl", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    frames = out.split("\x1b[H")
+    for idx, (col_name, cell_val) in enumerate(expected_hits, start=1):
+        # Find the frame where Column idx/5 is active
+        matching_frames = [f for f in frames if f"Column {idx}/5: '{col_name}'" in f]
+        assert matching_frames, f"Expected status for match {idx}/5 ({col_name})"
+        # The matched column's header and cell value must be visibly rendered in that exact frame
+        assert col_name[:18] in matching_frames[-1], f"Header '{col_name}' off-screen on match {idx}/5"
+        assert cell_val in matching_frames[-1], f"Cell '{cell_val}' off-screen on match {idx}/5"
+
+
 def test_tui_browser_fallback_empty_table():
     """Verify empty or None table exits with clear message."""
     outputs: list[str] = []

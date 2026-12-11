@@ -1303,7 +1303,18 @@ def explore_dataframe(
                 curr_w += space_needed
 
             if selected_col_idx >= col_offset + len(visible_cols) and visible_cols:
-                col_offset = selected_col_idx - len(visible_cols) + 1
+                # Walk backward from selected_col_idx using actual column widths so
+                # selected_col_idx is mathematically guaranteed to fit inside visible_cols
+                # even when jumping across columns of varying widths (e.g. `/` jump or `n`/`N`).
+                new_offset = selected_col_idx
+                used_w = _calc_col_width(col_names[selected_col_idx])
+                for c_idx in range(selected_col_idx - 1, -1, -1):
+                    cw = _calc_col_width(col_names[c_idx])
+                    if used_w + cw + 1 > rem_w:
+                        break
+                    used_w += cw + 1
+                    new_offset = c_idx
+                col_offset = new_offset
                 visible_cols = []
                 col_widths = []
                 curr_w = 0
