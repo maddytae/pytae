@@ -23,6 +23,8 @@ import polars as pl
 
 _EXCEL_MAX_ROWS = 1_048_576
 _DEFAULT_HISTORY_LIMIT = 10_000
+_OUTPUT_TAB = "[output]"
+_TOP_BANNER_STYLE = "\x1b[97;40m"  # crisp white text on black background across all themes
 
 
 @dataclass(frozen=True)
@@ -845,22 +847,35 @@ def _format_tab_bar_ansi(
     theme: _Theme,
     max_chars: int = 48,
 ) -> tuple[str, int]:
-    """Render a 1-row ANSI tab bar with the active tab highlighted in a contrasting pill.
+    """Render a 1-row ANSI tab bar with active tab pill and distinct color for ``[output]``.
 
     Returns ``(ansi_text, plain_visual_width)``.
     """
     if not tab_names:
         return "", 0
+    is_mono = theme.name == "mono"
+    out_active_style = "\x1b[1;4;7m" if is_mono else "\x1b[1;97;45m"
+    out_inactive_style = "\x1b[4;97;40m" if is_mono else "\x1b[1;35;40m"
+
+    def _style_tab(name: str, lbl: str, is_active: bool) -> str:
+        if name == _OUTPUT_TAB:
+            st = out_active_style if is_active else out_inactive_style
+            return f"{st}{lbl}\x1b[0m{_TOP_BANNER_STYLE}"
+        if is_active:
+            return f"{theme.header_sel}{lbl}\x1b[0m{_TOP_BANNER_STYLE}"
+        return lbl
+
     if len(tab_names) == 1:
         lbl = f" {tab_names[0]} "
-        return f"{theme.header_sel}{lbl}\x1b[0m{theme.banner}", len(lbl)
+        return _style_tab(tab_names[0], lbl, active_idx == 0), len(lbl)
 
     labels = [f" {name} " for name in tab_names]
 
-    # Window outward from active_idx so the active tab is always visible even with 10+ tabs
-    chosen: list[int] = [active_idx]
-    used_w = len(labels[active_idx])
-    li, ri = active_idx - 1, active_idx + 1
+    # Window outward from active_idx (or 0 if none active) so active tab is always visible
+    anchor_idx = active_idx if 0 <= active_idx < len(labels) else 0
+    chosen: list[int] = [anchor_idx]
+    used_w = len(labels[anchor_idx])
+    li, ri = anchor_idx - 1, anchor_idx + 1
     while li >= 0 or ri < len(labels):
         progressed = False
         if ri < len(labels) and used_w + 1 + len(labels[ri]) <= max_chars - 4:
@@ -888,10 +903,7 @@ def _format_tab_bar_ansi(
             parts_ansi.append("│")
             vis_w += 1
         lbl = labels[idx_t]
-        if idx_t == active_idx:
-            parts_ansi.append(f"{theme.header_sel}{lbl}\x1b[0m{theme.banner}")
-        else:
-            parts_ansi.append(lbl)
+        parts_ansi.append(_style_tab(tab_names[idx_t], lbl, idx_t == active_idx))
         vis_w += len(lbl)
     if has_right:
         parts_ansi.append("│…")
@@ -1016,62 +1028,70 @@ def _format_view_cli_notice(
     return f"{cmd}{suffix}"
 
 
-def _build_column_breakdown(df: pl.DataFrame, col_name: str) -> pl.DataFrame:
-    """Build a frequency breakdown (non-numeric or <=25 unique) or 10-bin decile breakdown (continuous numeric)."""
+def _build_column_breakdown(df: pl.DataFrame, col_name: str) -> tuple[pl.DataFrame, str]:
+    """Build a frequency table (non-numeric) or 10-bin histogram (numeric) with visual ASCII bars.
+
+    Returns ``(breakdown_df, kind)`` where ``kind`` is ``"hist"`` or ``"freq"``.
+    """
     n_total = df.height
     if n_total == 0 or col_name not in df.columns:
-        return pl.DataFrame({col_name: [], "count": [], "pct": [], "cum_pct": []})
+        return pl.DataFrame({col_name: [], "count": [], "pct": [], "cum_pct": [], "bar": []}), "freq"
 
     dtype = df.schema[col_name]
     is_num = dtype.is_numeric()
     is_float = dtype in (pl.Float32, pl.Float64)
 
-    use_bins = False
-    if is_num:
-        non_null = df[col_name].drop_nulls()
-        if is_float:
-            non_null = non_null.drop_nans()
-        use_bins = non_null.n_unique() > 25
+    def _add_bars(tbl: pl.DataFrame) -> pl.DataFrame:
+        counts = tbl["count"].to_list()
+        max_c = max(counts) if counts else 1
+        bars = ["█" * max(1, round(c / max_c * 20)) if c > 0 else "" for c in counts]
+        return tbl.with_columns(pl.Series("bar", bars, dtype=pl.String))
 
-    if not use_bins:
+    if not is_num:
         out = (
             df.group_by(col_name)
             .agg(pl.len().alias("count"))
             .sort(["count", col_name], descending=[True, False], nulls_last=True)
-            .with_columns(
-                (pl.col("count") / float(n_total) * 100.0).round(2).alias("pct"),
-            )
-            .with_columns(
-                pl.col("pct").cum_sum().round(2).alias("cum_pct"),
-            )
+            .with_columns((pl.col("count") / float(n_total) * 100.0).round(2).alias("pct"))
+            .with_columns(pl.col("pct").cum_sum().round(2).alias("cum_pct"))
         )
-        return out
+        return _add_bars(out), "freq"
 
-    # Continuous numeric (> 25 unique): 10-bin quantile breakdown + null/NaN row if any
+    # Numeric -> 10-bin equal-width histogram (+ null/NaN row if any)
     valid_mask = pl.col(col_name).is_not_null() & (~pl.col(col_name).is_nan() if is_float else pl.lit(True))
-    valid_df = df.filter(valid_mask)
-    n_missing = n_total - valid_df.height
-    binned = (
-        valid_df.with_columns(pl.col(col_name).qcut(10, allow_duplicates=True).cast(pl.String).alias("bin"))
-        .group_by("bin")
-        .agg(
-            pl.col(col_name).min().alias("min"),
-            pl.col(col_name).max().alias("max"),
-            pl.len().alias("count"),
-        )
-        .sort("min", descending=False, nulls_last=True)
-    )
+    valid_s = df.filter(valid_mask)[col_name].cast(pl.Float64)
+    n_missing = n_total - valid_s.len()
+    bins_labels: list[str] = []
+    bins_counts: list[int] = []
+    if valid_s.len() > 0:
+        vmin = float(valid_s.min())  # type: ignore[arg-type]
+        vmax = float(valid_s.max())  # type: ignore[arg-type]
+        if vmin == vmax:
+            bins_labels.append(f"[{vmin:g}]")
+            bins_counts.append(int(valid_s.len()))
+        else:
+            n_bins = 10
+            step = (vmax - vmin) / n_bins
+            edges = [vmin + step * i for i in range(n_bins + 1)]
+            # Assign each value to bin 0..n_bins-1 cleanly via Polars arithmetic
+            idx_s = ((valid_s - vmin) / step).floor().cast(pl.Int64).clip(0, n_bins - 1)
+            vc = dict(
+                idx_s.value_counts().iter_rows()
+            )
+            for bi in range(n_bins):
+                lo, hi = edges[bi], edges[bi + 1]
+                r_br = "]" if bi == n_bins - 1 else ")"
+                bins_labels.append(f"[{lo:.4g}, {hi:.4g}{r_br}")
+                bins_counts.append(int(vc.get(bi, 0)))
     if n_missing > 0:
-        missing_row = pl.DataFrame(
-            {"bin": ["(null/NaN)"], "min": [None], "max": [None], "count": [n_missing]},
-            schema=binned.schema,
-        )
-        binned = pl.concat([binned, missing_row], how="vertical")
-    return binned.with_columns(
-        (pl.col("count") / float(n_total) * 100.0).round(2).alias("pct"),
-    ).with_columns(
-        pl.col("pct").cum_sum().round(2).alias("cum_pct"),
+        bins_labels.append("(null/NaN)")
+        bins_counts.append(int(n_missing))
+    hist_df = (
+        pl.DataFrame({"bin": bins_labels, "count": bins_counts})
+        .with_columns((pl.col("count") / float(n_total) * 100.0).round(2).alias("pct"))
+        .with_columns(pl.col("pct").cum_sum().round(2).alias("cum_pct"))
     )
+    return _add_bars(hist_df), "hist"
 
 
 def _parse_jump_target(
@@ -1203,8 +1223,9 @@ def _run_py_magic(
     py_ns.setdefault("pt", _pt)
     py_ns.setdefault("pl", pl)
     for t_k, t_df in tab_frames.items():
-        py_ns[t_k] = _pt.DataFrame(t_df)
-    if active_tab and active_tab in tab_frames:
+        if t_k != _OUTPUT_TAB and t_k.isidentifier():
+            py_ns[t_k] = _pt.DataFrame(t_df)
+    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB:
         py_ns["df"] = _pt.DataFrame(tab_frames[active_tab])
 
     prev_ids: dict[str, int] = {k: id(v) for k, v in py_ns.items()}
@@ -1264,8 +1285,9 @@ def _run_sql_magic(
         raise ValueError("Empty %sql query")
     ctx = pl.SQLContext()
     for t_k, t_df in tab_frames.items():
-        ctx.register(t_k, t_df)
-    if active_tab and active_tab in tab_frames and "df" not in tab_frames:
+        if t_k != _OUTPUT_TAB and t_k.isidentifier():
+            ctx.register(t_k, t_df)
+    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
         ctx.register("df", tab_frames[active_tab])
     res = ctx.execute(sql_body, eager=True)
     return res if isinstance(res, pl.DataFrame) else res.collect()
@@ -1285,21 +1307,45 @@ def _format_cwd_compact(max_len: int = 38) -> str:
     return "…" + cwd_s[-(max_len - 1) :]
 
 
+def _text_to_output_df(text: str, cmd_hint: str = "", col_name: str = "output") -> pl.DataFrame:
+    """Convert text/inspect/shell/error output into a clean Polars DataFrame for the `[output]` tab."""
+    raw_lines = [ln.rstrip() for ln in (text or "").splitlines() if ln.rstrip()]
+    if not raw_lines:
+        return pl.DataFrame({col_name: ["(ok)"]})
+    hint_low = cmd_hint.lower()
+    if "-cols" in hint_low:
+        return pl.DataFrame({"column": raw_lines})
+    if "-dtype" in hint_low:
+        cols_d: list[str] = []
+        types_d: list[str] = []
+        parsed_ok = True
+        for ln in raw_lines:
+            parts = ln.rsplit(None, 1)
+            if len(parts) == 2:
+                cols_d.append(parts[0].strip())
+                types_d.append(parts[1].strip())
+            else:
+                parsed_ok = False
+                break
+        if parsed_ok and cols_d:
+            return pl.DataFrame({"column": cols_d, "dtype": types_d})
+    return pl.DataFrame({col_name: raw_lines})
+
+
 def _format_help_overlay() -> list[str]:
     """Build a compact quick-help drawer for `?` inside `pytae -i`."""
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
-        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   < / > page cols   # jump row,col   g corners",
-        " Tabs:   Tab / Shift+Tab switch   Ctrl+l reload file   x close out   X close tab",
+        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
+        " Tabs:   Tab / Shift+Tab switch tables   o toggle [output]   Ctrl+r reload   X close/clear",
         ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
-        " View:   s/S sort   f/F filter   b breakdown   i stats   z zoom col   Enter peek",
+        " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> tab)",
         " Select: v + Arrows (or Shift+Arrows) range select + live Count/Sum/Avg   Esc clear",
         " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   w save   Ctrl+y copy CLI",
-        " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Ctrl+w table/cmd, Esc close)",
-        "         Tab complete flags/cols/tabs   Ctrl+y copy   Ctrl+r history   !shell   theme",
-        "         Ctrl+r search history   Up/Down history   !ls / !pwd / !cd   theme [name]",
-        "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
+        " Cmd:    : 60/40 pytae> console  (2xEnter/Ctrl+d run, Ctrl+w table/cmd, Esc 100% table)",
+        "         PgUp/PgDn scroll log   Ctrl+l/clear clear log   Up/Down history   Ctrl+r search",
+        "         Tab complete/indent   !ls / !pwd / !cd   theme [name]   name = file | -filter ...",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
@@ -1318,6 +1364,7 @@ def explore_dataframe(
     history_path: Path | None = None,
     theme_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
+    start_in_cmd: bool = True,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -1411,7 +1458,21 @@ def explore_dataframe(
         output_fn(str(raw_df.head(50)))
         return
 
-    multi_table = len(tab_names) > 1
+    # Always keep the dedicated `[output]` scratchpad tab pinned at the far right
+    if _OUTPUT_TAB not in tab_frames:
+        tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+    if _OUTPUT_TAB not in tab_names:
+        tab_names.append(_OUTPUT_TAB)
+    if title == "empty":
+        title = _OUTPUT_TAB
+        active_tab_idx = tab_names.index(_OUTPUT_TAB)
+
+    def _add_real_tab(name: str) -> None:
+        if name not in tab_names:
+            out_pos = tab_names.index(_OUTPUT_TAB) if _OUTPUT_TAB in tab_names else len(tab_names)
+            tab_names.insert(out_pos, name)
+
+    real_tab_names = [t for t in tab_names if t != _OUTPUT_TAB]
 
     copy_fn = clipboard_fn or _default_clipboard_copy
 
@@ -1424,13 +1485,15 @@ def explore_dataframe(
     tab_sorts: dict[str, list[tuple[str, bool]]] = {}
     tab_zoom: dict[str, str | None] = {}
     py_ns: dict[str, Any] = {}
-    last_source_tab: str = title
+    last_source_tab: str = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
     display_df = raw_df
-    cmd_mode: bool = not tab_names
+    cmd_mode: bool = start_in_cmd or (not real_tab_names)
     cmd_pane_open: bool = cmd_mode
-    cmd_target_tab: str = last_source_tab if tab_names else ""
+    cmd_target_tab: str = last_source_tab if real_tab_names else ""
     cmd_buf: str = ""
     cmd_cursor: int = 0
+    cmd_transcript: list[str] = []
+    cmd_scroll_up: int = 0
     resolved_hist_path = history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
     resolved_theme_path = theme_path if theme_path is not None else (_default_theme_path() if input_fn is None else None)
     if resolved_theme_path is not None:
@@ -1456,7 +1519,7 @@ def explore_dataframe(
     save_buf: str = ""
     show_stats: bool = False
     shell_overlay: list[str] = []
-    notice_msg: str = "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls" if not tab_names else ""
+    notice_msg: str = "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls" if not real_tab_names else ""
 
     row_offset = 0
     selected_row_idx = 0
@@ -1464,7 +1527,7 @@ def explore_dataframe(
     selected_col_idx = 0
     sel_anchor: tuple[int, int] | None = None
     sel_visual_mode: bool = False
-    grid_cursor_visible: bool = True
+    grid_cursor_visible: bool = not cmd_mode
 
     # Character reading setup
     fd: int | None = None
@@ -1658,7 +1721,7 @@ def explore_dataframe(
             if find_mode or jump_mode or save_mode:
                 prompt_extra = 1
             elif cmd_mode or cmd_pane_open:
-                prompt_extra = max(4, min(term_h // 2, term_h - 10))
+                prompt_extra = max(4, min(int(term_h * 0.4), term_h - 10))
             elif notice_msg or sel_anchor is not None or cur_filters or cur_sorts:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
@@ -1690,6 +1753,7 @@ def explore_dataframe(
                 _dcols: dict[str, int] = fmt_dec_cols,
                 _stcols: dict[str, str] = fmt_str_cols,
                 _zcol: str | None = cur_zoom_col,
+                _full_single_out: bool = (title == _OUTPUT_TAB and total_cols == 1),
             ) -> int:
                 max_val_len = 0
                 use_comma = col_name in _fcols
@@ -1711,7 +1775,7 @@ def explore_dataframe(
                         )
                         if vl > max_val_len:
                             max_val_len = vl
-                cap_w = _rem_w if col_name == _zcol else min(38, _rem_w)
+                cap_w = _rem_w if (_full_single_out or col_name == _zcol) else min(38, _rem_w)
                 return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
 
             col_widths: list[int] = []
@@ -1781,40 +1845,48 @@ def explore_dataframe(
             # Render Screen Buffer (hide cursor during redraw to avoid flicker)
             out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
 
-            # 1. Header Banner (1-row highlighted tab bar + dimensions; Filter/Sort live on bottom CLI bar)
+            # 1. Header Banner: real tables + dims on left, `[output]` pill anchored flush-right
             active_cmd = tab_cmds.get(title, "")
             cmd_label = f" · {active_cmd}" if active_cmd else ""
             row_count_label = f"{total_rows:,} r"
             mem_label = _format_mem_size(int(display_df.estimated_size()))
             brand = " "
-            if not tab_names:
-                plain_banner = f"{brand}(no tables loaded)"
-                if len(plain_banner) > term_w:
-                    plain_banner = plain_banner[: term_w - 1] + "…"
-                out.append(f"\x1b[2K{theme.banner}{plain_banner.ljust(term_w)}\x1b[0m\n")
+            real_tabs = [t for t in tab_names if t != _OUTPUT_TAB]
+            out_pill_ansi, out_pill_w = _format_tab_bar_ansi([_OUTPUT_TAB], 0 if title == _OUTPUT_TAB else -1, theme)
+            right_seg_ansi = f"{out_pill_ansi} "
+            right_w = out_pill_w + 1
+            if not real_tabs and total_rows == 0 and total_cols == 0:
+                left_txt = f"{brand}(no tables loaded)"
+                pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
+                out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
             else:
                 col_pos_label = f", col {selected_col_idx + 1}/{total_cols}" if total_cols > 0 else ""
                 stats_tail = f" ({row_count_label} x {total_cols} c, {mem_label}{col_pos_label}){sel_label}"
-                tab_budget = max(16, term_w - len(brand) - len(stats_tail) - 1)
-                tabs_ansi, tabs_w = _format_tab_bar_ansi(tab_names, active_tab_idx, theme, max_chars=tab_budget)
+                if real_tabs:
+                    real_active_i = real_tabs.index(title) if title in real_tabs else -1
+                    tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
+                    tabs_ansi, tabs_w = _format_tab_bar_ansi(real_tabs, real_active_i, theme, max_chars=tab_budget)
+                else:
+                    tabs_ansi, tabs_w = "", 0
                 used_w = len(brand) + tabs_w + len(stats_tail)
                 extra_cmd = ""
                 if cmd_label:
-                    rem_b = term_w - used_w
+                    rem_b = term_w - used_w - right_w - 1
                     if rem_b >= len(cmd_label):
                         extra_cmd = cmd_label
                         used_w += len(cmd_label)
                     elif rem_b >= 12:
                         extra_cmd = cmd_label[: rem_b - 1] + "…"
                         used_w += len(extra_cmd)
-                if used_w > term_w:
-                    # Trim stats_tail if terminal is very narrow
-                    trim_allow = max(0, term_w - len(brand) - tabs_w)
+                if used_w + right_w + 1 > term_w:
+                    trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)
                     stats_tail = (stats_tail[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
                     extra_cmd = ""
                     used_w = len(brand) + tabs_w + len(stats_tail)
-                pad_banner = " " * max(0, term_w - used_w)
-                out.append(f"\x1b[2K{theme.banner}{brand}{tabs_ansi}{stats_tail}{extra_cmd}{pad_banner}\x1b[0m\n")
+                pad_mid = " " * max(1, term_w - used_w - right_w)
+                out.append(
+                    f"\x1b[2K{_TOP_BANNER_STYLE}{brand}{tabs_ansi}{stats_tail}{extra_cmd}{pad_mid}{right_seg_ansi}\x1b[0m\n"
+                )
 
             # 2. Sticky Header Columns
             idx_header = "#".rjust(idx_w)
@@ -1859,8 +1931,15 @@ def explore_dataframe(
                     "   df = path/to/file.parquet",
                     "   !ls",
                 ]
-                if not tab_names
-                else []
+                if not real_tabs
+                else (
+                    [
+                        " [output] is empty — run a command in ':' or press 'i' twice for freq/hist.",
+                        " Press 'o' (or Tab) to return to your table.",
+                    ]
+                    if (title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0)
+                    else []
+                )
             )
             for r_idx in range(visible_data_rows):
                 if r_idx < chunk_rows:
@@ -1925,8 +2004,9 @@ def explore_dataframe(
                         ("Tab", "Complete"),
                         ("Ctrl+w", "Table"),
                         ("Ctrl+r", "History"),
+                        ("PgUp/Dn", "Scroll"),
                     ])
-                    ribbon_tail = [("Esc", "Close")]
+                    ribbon_tail = [("Esc", "100% Table")]
             elif find_mode:
                 ribbon_items.extend([
                     ("Enter", "Jump"),
@@ -1941,23 +2021,22 @@ def explore_dataframe(
                 ribbon_tail = [("Esc", "Cancel")]
             else:
                 if cmd_pane_open:
-                    ribbon_items.append(("Ctrl+w", "Cmd"))
-                if multi_table:
-                    ribbon_items.append(("Tab", "Switch Tables"))
+                    ribbon_items.append(("Ctrl+w", "Terminal"))
+                if len(real_tabs) > 1:
+                    ribbon_items.append(("Tab", "Switch"))
+                if real_tabs:
+                    ribbon_items.append(("o", "Output"))
                 ribbon_items.extend([
-                    (":", "Cmd"),
+                    (":", "Terminal"),
                     ("/", "Find"),
                     ("v", "Sel"),
                     ("s/S", "Sort"),
                     ("f/F", "Filter"),
-                    ("b", "Break"),
                     ("i", "Stats"),
                     ("c/r/a", "Copy"),
                 ])
-                if "out" in tab_names and len(tab_names) > 1:
-                    ribbon_items.append(("x", "Out"))
-                if tab_names:
-                    ribbon_items.append(("X", "Close"))
+                if real_tabs or total_rows > 0:
+                    ribbon_items.append(("X", "Clear" if title == _OUTPUT_TAB else "Close"))
                 ribbon_tail = [("?", "Help"), ("Q", "Exit")]
             help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
             has_below = bool(stats_lines) or cmd_mode or cmd_pane_open or find_mode or jump_mode or save_mode or bool(notice_msg)
@@ -1966,8 +2045,8 @@ def explore_dataframe(
             if (cmd_mode or cmd_pane_open) and not (find_mode or jump_mode or save_mode):
                 rule_parts: list[str] = []
                 if not cmd_mode:
-                    rule_parts.append("TABLE FOCUS (Ctrl+w: cmd)")
-                if cmd_target_tab and cmd_target_tab in tab_frames:
+                    rule_parts.append("TABLE FOCUS (Ctrl+w: terminal)")
+                if cmd_target_tab and cmd_target_tab in tab_frames and title != cmd_target_tab:
                     rule_parts.append(f"target: {cmd_target_tab}")
                 left_seg = f"─── {' · '.join(rule_parts)} " if rule_parts else "───"
                 rem_for_cwd = term_w - len(left_seg) - 7  # reserve at least "── " + " ───"
@@ -2021,46 +2100,60 @@ def explore_dataframe(
             elif (cmd_mode or cmd_pane_open) and not (find_mode or jump_mode or save_mode):
                 cmd_cursor = max(0, min(cmd_cursor, len(cmd_buf)))
                 c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
-                pane_header_rows = 0
-                if notice_msg and prompt_extra >= 4:
-                    notice_style = theme.error if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:")) else theme.notice
-                    out.append("\x1b[2K\n")
-                    out.append(f"\x1b[2K{notice_style} {notice_msg[: term_w - 1]}\x1b[0m\n")
-                    out.append("\x1b[2K\n")
-                    pane_header_rows = 3
-                elif notice_msg and prompt_extra >= 2:
-                    notice_style = theme.error if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:")) else theme.notice
-                    out.append(f"\x1b[2K{notice_style} {notice_msg[: term_w - 1]}\x1b[0m\n")
-                    pane_header_rows = 1
-                elif prompt_extra >= 2:
-                    out.append("\x1b[2K\n")
-                    pane_header_rows = 1
-                max_vis_lines = max(1, prompt_extra - pane_header_rows)
-                line_win_start = 0
-                if cur_li >= max_vis_lines:
-                    line_win_start = cur_li - max_vis_lines + 1
-                vis_lines = c_lines[line_win_start : line_win_start + max_vis_lines]
-                cur_term_row: int | None = None
-                cur_term_col: int | None = None
                 first_prefix = " pytae> "
                 cont_prefix = " " * len(first_prefix)
-                pane_style = theme.prompt if cmd_mode else theme.idx
+                avail_line_w = max(10, term_w - len(first_prefix) - 1)
+                max_vis_lines = max(1, prompt_extra)
+
+                # Pin live `pytae>` at the TOP of the console pane, newest-first recent log underneath
+                live_win_start = 0
+                if cur_li >= max_vis_lines:
+                    live_win_start = cur_li - max_vis_lines + 1
+                vis_live = c_lines[live_win_start : live_win_start + max_vis_lines]
+
+                past_rows: list[tuple[str, str]] = []
+                for past_cmd in reversed(cmd_transcript):
+                    p_lines = past_cmd.splitlines() or [""]
+                    for pln in p_lines:
+                        past_rows.append(("  ", pln))
+
+                # Reserve 1 blank separator line between live prompt and recent log when both fit
+                rem_after_live = max(0, max_vis_lines - len(vis_live))
+                has_sep = bool(past_rows) and rem_after_live >= 2
+                past_slots = max(0, rem_after_live - (1 if has_sep else 0))
+                max_scroll = max(0, len(past_rows) - past_slots)
+                cmd_scroll_up = max(0, min(cmd_scroll_up, max_scroll))
+                vis_past = past_rows[cmd_scroll_up : cmd_scroll_up + past_slots]
+
+                rendered_rows: list[tuple[str, str, bool, int]] = []
+                for idx_l, bln in enumerate(vis_live):
+                    abs_li = live_win_start + idx_l
+                    rendered_rows.append((first_prefix if abs_li == 0 else cont_prefix, bln, True, abs_li))
+                if has_sep:
+                    rendered_rows.append(("", "", False, -1))
+                for p_pref, p_txt in vis_past:
+                    rendered_rows.append((p_pref, p_txt, False, -1))
+
+                cur_term_row: int | None = None
+                cur_term_col: int | None = None
+                live_style = theme.prompt if cmd_mode else theme.idx
                 for idx_v in range(max_vis_lines):
                     is_last_pane_row = idx_v == max_vis_lines - 1
-                    if idx_v < len(vis_lines):
-                        line_txt = vis_lines[idx_v]
-                        abs_li = line_win_start + idx_v
-                        prefix = first_prefix if abs_li == 0 else cont_prefix
-                        avail = max(10, term_w - len(prefix) - 1)
-                        if abs_li == cur_li:
-                            win_start = (cur_ci - avail + 1) if cur_ci >= avail else 0
-                            vis_txt = line_txt[win_start : win_start + avail]
-                            rel_cur = cur_ci - win_start
-                            cur_term_row = 1 + sum(seg.count("\n") for seg in out)
-                            cur_term_col = 1 + len(prefix) + rel_cur
+                    if idx_v < len(rendered_rows):
+                        prefix, line_txt, is_live, abs_li = rendered_rows[idx_v]
+                        if not prefix and not line_txt and not is_live:
+                            rendered = "\x1b[2K"
                         else:
-                            vis_txt = line_txt[:avail]
-                        rendered = f"\x1b[2K{pane_style}{prefix}{vis_txt}\x1b[0m"
+                            row_style = live_style if is_live else theme.idx
+                            if is_live and abs_li == cur_li:
+                                win_start = (cur_ci - avail_line_w + 1) if cur_ci >= avail_line_w else 0
+                                vis_txt = line_txt[win_start : win_start + avail_line_w]
+                                rel_cur = cur_ci - win_start
+                                cur_term_row = 1 + sum(seg.count("\n") for seg in out)
+                                cur_term_col = 1 + len(prefix) + rel_cur
+                            else:
+                                vis_txt = line_txt[:avail_line_w]
+                            rendered = f"\x1b[2K{row_style}{prefix}{vis_txt}\x1b[0m"
                     else:
                         rendered = "\x1b[2K"
                     out.append(rendered + ("" if is_last_pane_row else "\n"))
@@ -2329,6 +2422,7 @@ def explore_dataframe(
                 elif key == "\x17":  # Ctrl-W: switch focus to top table pane while keeping split & draft open
                     cmd_mode = False
                     cmd_pane_open = True
+                    grid_cursor_visible = False
                     notice_msg = ""
                 elif key in ("enter", "\x04"):  # Enter (double-Enter on blank last line) or Ctrl-D (run immediately)
                     c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
@@ -2357,33 +2451,96 @@ def explore_dataframe(
                     else:
                         expr = cmd_buf.strip()
                         cmd_hist_idx = None
+                        cmd_scroll_up = 0
                         if not expr:
                             notice_msg = ""
                         else:
                             try:
                                 flat_expr = _flatten_pipeline_cmd(expr)
+                                if flat_expr.lower() == "clear":
+                                    cmd_transcript.clear()
+                                    cmd_scroll_up = 0
+                                    cmd_buf = ""
+                                    cmd_cursor = 0
+                                    notice_msg = ""
+                                    continue
                                 if flat_expr.lower() == "theme" or flat_expr.lower().startswith("theme "):
                                     all_themes = _load_all_themes(resolved_theme_path)
                                     t_parts = flat_expr.split(None, 1)
                                     if len(t_parts) == 1:
                                         avail_t = ", ".join(all_themes)
-                                        notice_msg = f"Theme: '{theme.name}'  (available: {avail_t} — run: theme <name>)"
+                                        theme_msg = f"Theme: '{theme.name}'  (available: {avail_t} — run: theme <name>)"
                                     else:
                                         req_t = t_parts[1].strip().lower()
                                         if req_t not in all_themes:
                                             raise ValueError(f"Unknown theme '{req_t}'; choose: {', '.join(all_themes)}")
                                         theme = all_themes[req_t]
                                         _save_theme(theme.name, resolved_theme_path)
-                                        notice_msg = f"Theme set to '{theme.name}' (saved)"
+                                        theme_msg = f"Theme set to '{theme.name}' (saved)"
+                                    if not cmd_history or cmd_history[-1] != expr:
+                                        cmd_history.append(expr)
+                                    cmd_transcript.append(expr)
+                                    out_tdf = _text_to_output_df(theme_msg, col_name="output")
+                                    if title in tab_frames:
+                                        tab_views[title] = {
+                                            "display_df": display_df,
+                                            "selected_row_idx": selected_row_idx,
+                                            "row_offset": row_offset,
+                                            "selected_col_idx": selected_col_idx,
+                                            "col_offset": col_offset,
+                                        }
+                                    tab_frames[_OUTPUT_TAB] = out_tdf
+                                    tab_views.pop(_OUTPUT_TAB, None)
+                                    tab_filters.pop(_OUTPUT_TAB, None)
+                                    tab_sorts.pop(_OUTPUT_TAB, None)
+                                    tab_zoom.pop(_OUTPUT_TAB, None)
+                                    tab_sources.pop(_OUTPUT_TAB, None)
+                                    tab_cmds[_OUTPUT_TAB] = flat_expr
+                                    active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                                    title = _OUTPUT_TAB
+                                    raw_df = out_tdf
+                                    display_df = out_tdf
+                                    selected_row_idx = 0
+                                    row_offset = 0
+                                    selected_col_idx = 0
+                                    col_offset = 0
+                                    notice_msg = ""
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
                                 if flat_expr.startswith("!"):
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
-                                    shell_overlay, notice_msg = _run_shell_cmd(flat_expr)
-                                    if shell_overlay:
-                                        cmd_mode = False
+                                    sh_lines, sh_notice = _run_shell_cmd(flat_expr)
+                                    cmd_transcript.append(expr)
+                                    sh_body = "\n".join(
+                                        ln.lstrip() for ln in sh_lines if not ln.strip().startswith("[Press Esc")
+                                    ) if sh_lines else sh_notice
+                                    sh_df = _text_to_output_df(sh_body or "(ok)", col_name="output")
+                                    if title in tab_frames:
+                                        tab_views[title] = {
+                                            "display_df": display_df,
+                                            "selected_row_idx": selected_row_idx,
+                                            "row_offset": row_offset,
+                                            "selected_col_idx": selected_col_idx,
+                                            "col_offset": col_offset,
+                                        }
+                                    tab_frames[_OUTPUT_TAB] = sh_df
+                                    tab_views.pop(_OUTPUT_TAB, None)
+                                    tab_filters.pop(_OUTPUT_TAB, None)
+                                    tab_sorts.pop(_OUTPUT_TAB, None)
+                                    tab_zoom.pop(_OUTPUT_TAB, None)
+                                    tab_sources.pop(_OUTPUT_TAB, None)
+                                    tab_cmds[_OUTPUT_TAB] = flat_expr
+                                    active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                                    title = _OUTPUT_TAB
+                                    raw_df = sh_df
+                                    display_df = sh_df
+                                    selected_row_idx = 0
+                                    row_offset = 0
+                                    selected_col_idx = 0
+                                    col_offset = 0
+                                    notice_msg = ""
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
@@ -2394,7 +2551,10 @@ def explore_dataframe(
                                     )
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
+                                    cmd_transcript.append(expr)
                                     focus_tab: str | None = None
+                                    if py_out_df is None and py_text:
+                                        py_out_df = _text_to_output_df(py_text, col_name="output")
                                     if assigned_tabs or py_out_df is not None:
                                         if title in tab_frames:
                                             tab_views[title] = {
@@ -2412,25 +2572,21 @@ def explore_dataframe(
                                             tab_zoom.pop(t_k, None)
                                             tab_sources.pop(t_k, None)
                                             tab_cmds.pop(t_k, None)
-                                            if t_k not in tab_names:
-                                                tab_names.append(t_k)
+                                            _add_real_tab(t_k)
                                             focus_tab = t_k
                                         if py_out_df is not None:
-                                            tab_frames["out"] = py_out_df
-                                            tab_views.pop("out", None)
-                                            tab_filters.pop("out", None)
-                                            tab_sorts.pop("out", None)
-                                            tab_zoom.pop("out", None)
-                                            tab_sources.pop("out", None)
-                                            tab_cmds["out"] = "%py"
-                                            if "out" not in tab_names:
-                                                tab_names.append("out")
-                                            focus_tab = "out"
+                                            tab_frames[_OUTPUT_TAB] = py_out_df
+                                            tab_views.pop(_OUTPUT_TAB, None)
+                                            tab_filters.pop(_OUTPUT_TAB, None)
+                                            tab_sorts.pop(_OUTPUT_TAB, None)
+                                            tab_zoom.pop(_OUTPUT_TAB, None)
+                                            tab_sources.pop(_OUTPUT_TAB, None)
+                                            tab_cmds[_OUTPUT_TAB] = "%py"
+                                            focus_tab = _OUTPUT_TAB
                                         if focus_tab is not None:
-                                            multi_table = len(tab_names) > 1
                                             active_tab_idx = tab_names.index(focus_tab)
                                             title = focus_tab
-                                            if title != "out":
+                                            if title != _OUTPUT_TAB:
                                                 last_source_tab = title
                                                 cmd_target_tab = title
                                             raw_df = tab_frames[title]
@@ -2439,25 +2595,7 @@ def explore_dataframe(
                                             row_offset = 0
                                             selected_col_idx = 0
                                             col_offset = 0
-                                    if py_text:
-                                        py_lines = [ln.rstrip() for ln in py_text.splitlines() if ln.rstrip()]
-                                        if len(py_lines) > 1:
-                                            max_drawer = max(6, term_h - 10)
-                                            shell_overlay = [f" {ln}" for ln in py_lines[:max_drawer]]
-                                            if len(py_lines) > max_drawer:
-                                                shell_overlay.append(f" ... ({len(py_lines) - max_drawer} more lines)")
-                                            shell_overlay.append(" [Press Esc / Enter to close]")
-                                            cmd_mode = False
-                                            notice_msg = ""
-                                        else:
-                                            notice_msg = py_lines[0] if py_lines else ""
-                                    elif assigned_tabs:
-                                        names_str = ", ".join(k for k, _ in assigned_tabs)
-                                        notice_msg = f"%py updated tab(s): {names_str}"
-                                    elif py_out_df is not None:
-                                        notice_msg = ""
-                                    else:
-                                        notice_msg = "%py ok"
+                                    notice_msg = ""
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
@@ -2467,11 +2605,12 @@ def explore_dataframe(
                                     flags=re.IGNORECASE,
                                 )
                                 if sql_m is not None:
-                                    sql_target = sql_m.group(1) or "out"
+                                    sql_target = sql_m.group(1) or _OUTPUT_TAB
                                     sql_body = expr[sql_m.end() :].strip()
                                     sql_df = _run_sql_magic(sql_body, tab_frames, cmd_target_tab or title)
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
+                                    cmd_transcript.append(expr)
                                     if title in tab_frames:
                                         tab_views[title] = {
                                             "display_df": display_df,
@@ -2486,16 +2625,14 @@ def explore_dataframe(
                                     tab_sorts.pop(sql_target, None)
                                     tab_zoom.pop(sql_target, None)
                                     tab_sources.pop(sql_target, None)
-                                    if sql_target == "out":
-                                        tab_cmds["out"] = "%sql"
+                                    if sql_target == _OUTPUT_TAB:
+                                        tab_cmds[_OUTPUT_TAB] = "%sql"
                                     else:
                                         tab_cmds.pop(sql_target, None)
-                                    if sql_target not in tab_names:
-                                        tab_names.append(sql_target)
-                                    multi_table = len(tab_names) > 1
+                                        _add_real_tab(sql_target)
                                     active_tab_idx = tab_names.index(sql_target)
                                     title = sql_target
-                                    if title != "out":
+                                    if title != _OUTPUT_TAB:
                                         last_source_tab = title
                                         cmd_target_tab = title
                                     raw_df = sql_df
@@ -2504,11 +2641,11 @@ def explore_dataframe(
                                     row_offset = 0
                                     selected_col_idx = 0
                                     col_offset = 0
-                                    notice_msg = f"%sql -> '{sql_target}' ({sql_df.shape[0]:,} r x {sql_df.shape[1]} c)"
+                                    notice_msg = ""
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
-                                # Source table is ALWAYS the locked target tab from when ':' opened (never a peeked tab)
+                                # Source table is ALWAYS the locked target tab from when ':' opened
                                 src_df = tab_frames.get(cmd_target_tab, raw_df) if cmd_target_tab else raw_df
                                 assign_m = _TAB_ASSIGN_RE.match(flat_expr)
                                 assigned_source_path: str | None = None
@@ -2520,74 +2657,98 @@ def explore_dataframe(
                                     new_df, status_text = _load_or_eval_tab_rhs(src_df, t_rhs, tables=tab_frames)
                                     cmd_label_val = ""
                                 else:
-                                    if not tab_names:
+                                    if not real_tabs:
                                         raise ValueError("No table loaded yet — load one first, e.g. p = sample:penguins")
-                                    t_name = "out"
+                                    t_name = _OUTPUT_TAB
+                                    real_tab_map = {k: v for k, v in tab_frames.items() if k != _OUTPUT_TAB}
                                     new_df, status_text = _apply_view(
-                                        src_df, expr, None, False, tables=tab_frames if multi_table else None
+                                        src_df, expr, None, False, tables=real_tab_map if len(real_tab_map) > 1 else None
                                     )
                                     cmd_label_val = flat_expr
                                 if not cmd_history or cmd_history[-1] != expr:
                                     cmd_history.append(expr)
-                                if new_df is not None:
-                                    # Save current tab's sort & cursor before switching to target tab
-                                    if title in tab_frames:
-                                        tab_views[title] = {
-                                            "display_df": display_df,
-                                            "selected_row_idx": selected_row_idx,
-                                            "row_offset": row_offset,
-                                            "selected_col_idx": selected_col_idx,
-                                            "col_offset": col_offset,
-                                        }
-                                    tab_frames[t_name] = new_df
-                                    tab_views.pop(t_name, None)
-                                    tab_filters.pop(t_name, None)
-                                    tab_sorts.pop(t_name, None)
-                                    if assigned_source_path is not None:
-                                        tab_sources[t_name] = assigned_source_path
-                                    else:
-                                        tab_sources.pop(t_name, None)
-                                    if cmd_label_val:
-                                        tab_cmds[t_name] = cmd_label_val
-                                    else:
-                                        tab_cmds.pop(t_name, None)
-                                    if t_name not in tab_names:
-                                        tab_names.append(t_name)
-                                    multi_table = len(tab_names) > 1
-                                    active_tab_idx = tab_names.index(t_name)
-                                    title = t_name
-                                    if title != "out":
-                                        last_source_tab = title
-                                        cmd_target_tab = title
-                                    raw_df = new_df
-                                    display_df = new_df
-                                    selected_row_idx = 0
-                                    row_offset = 0
-                                    selected_col_idx = 0
-                                    col_offset = 0
-                                    notice_msg = ""
+                                cmd_transcript.append(expr)
+                                if new_df is None:
+                                    t_name = _OUTPUT_TAB
+                                    new_df = _text_to_output_df(status_text or "(ok)", cmd_hint=flat_expr, col_name="output")
+                                    cmd_label_val = flat_expr
+                                # Save current tab's view & cursor before switching to target tab
+                                if title in tab_frames:
+                                    tab_views[title] = {
+                                        "display_df": display_df,
+                                        "selected_row_idx": selected_row_idx,
+                                        "row_offset": row_offset,
+                                        "selected_col_idx": selected_col_idx,
+                                        "col_offset": col_offset,
+                                    }
+                                tab_frames[t_name] = new_df
+                                tab_views.pop(t_name, None)
+                                tab_filters.pop(t_name, None)
+                                tab_sorts.pop(t_name, None)
+                                tab_zoom.pop(t_name, None)
+                                if assigned_source_path is not None:
+                                    tab_sources[t_name] = assigned_source_path
                                 else:
-                                    text_lines = [ln.rstrip() for ln in (status_text or "").splitlines() if ln.rstrip()]
-                                    if len(text_lines) > 1:
-                                        max_drawer = max(6, term_h - 10)
-                                        shell_overlay = [f" {ln}" for ln in text_lines[:max_drawer]]
-                                        if len(text_lines) > max_drawer:
-                                            shell_overlay.append(f" ... ({len(text_lines) - max_drawer} more lines)")
-                                        shell_overlay.append(" [Press Esc / Enter to close]")
-                                        cmd_mode = False
-                                        notice_msg = ""
-                                    else:
-                                        notice_msg = text_lines[0] if text_lines else ""
+                                    tab_sources.pop(t_name, None)
+                                if cmd_label_val:
+                                    tab_cmds[t_name] = cmd_label_val
+                                else:
+                                    tab_cmds.pop(t_name, None)
+                                if t_name != _OUTPUT_TAB:
+                                    _add_real_tab(t_name)
+                                active_tab_idx = tab_names.index(t_name)
+                                title = t_name
+                                if title != _OUTPUT_TAB:
+                                    last_source_tab = title
+                                    cmd_target_tab = title
+                                raw_df = new_df
+                                display_df = new_df
+                                selected_row_idx = 0
+                                row_offset = 0
+                                selected_col_idx = 0
+                                col_offset = 0
+                                notice_msg = ""
                             except Exception as exc:
                                 if not cmd_history or cmd_history[-1] != expr:
                                     cmd_history.append(expr)
+                                err_df = _text_to_output_df(str(exc), col_name="error")
+                                if title in tab_frames:
+                                    tab_views[title] = {
+                                        "display_df": display_df,
+                                        "selected_row_idx": selected_row_idx,
+                                        "row_offset": row_offset,
+                                        "selected_col_idx": selected_col_idx,
+                                        "col_offset": col_offset,
+                                    }
+                                tab_frames[_OUTPUT_TAB] = err_df
+                                tab_views.pop(_OUTPUT_TAB, None)
+                                tab_filters.pop(_OUTPUT_TAB, None)
+                                tab_sorts.pop(_OUTPUT_TAB, None)
+                                tab_zoom.pop(_OUTPUT_TAB, None)
+                                tab_sources.pop(_OUTPUT_TAB, None)
+                                tab_cmds[_OUTPUT_TAB] = "error"
+                                active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                                title = _OUTPUT_TAB
+                                raw_df = err_df
+                                display_df = err_df
+                                selected_row_idx = 0
+                                row_offset = 0
+                                selected_col_idx = 0
+                                col_offset = 0
                                 cmd_mode = True
                                 cmd_buf = expr
                                 cmd_cursor = len(cmd_buf)
-                                notice_msg = f"Command error: {str(exc).splitlines()[0]}"
+                                notice_msg = ""
                                 continue
                         cmd_buf = ""
                         cmd_cursor = 0
+                elif key in ("page_down", "mouse_down"):
+                    cmd_scroll_up += 3
+                elif key in ("page_up", "mouse_up"):
+                    cmd_scroll_up = max(0, cmd_scroll_up - 3)
+                elif key == "\x0c":  # Ctrl-L inside console: clear visible transcript
+                    cmd_transcript.clear()
+                    cmd_scroll_up = 0
                 elif key == "up":
                     c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
                     if cur_li > 0:
@@ -2665,6 +2826,7 @@ def explore_dataframe(
                     c_lines[cur_li] = c_lines[cur_li][:cur_ci]
                     cmd_buf = "\n".join(c_lines)
                 elif len(key) == 1 and key.isprintable():
+                    cmd_scroll_up = 0
                     cmd_buf = cmd_buf[:cmd_cursor] + key + cmd_buf[cmd_cursor:]
                     cmd_cursor += 1
                 continue
@@ -2681,7 +2843,7 @@ def explore_dataframe(
                 shell_overlay = _format_help_overlay()
                 continue
 
-            if show_stats and key in ("i", "I", "esc", "enter"):
+            if show_stats and key in ("esc", "enter"):
                 show_stats = False
                 continue
 
@@ -2690,7 +2852,7 @@ def explore_dataframe(
                 sel_visual_mode = False
                 continue
 
-            if key not in ("\t", "shift_tab", "[", "]", "", "esc", "Q", "ctrl_c", ":", "\x17", "?"):
+            if key not in ("\t", "shift_tab", "o", "", "esc", "Q", "ctrl_c", ":", "\x17", "?"):
                 grid_cursor_visible = True
             if key in ("Q", "ctrl_c"):
                 break
@@ -2763,16 +2925,16 @@ def explore_dataframe(
                 else:
                     sel_anchor = (selected_row_idx, selected_col_idx)
                     sel_visual_mode = True
-            elif key in ("down", "j", "J"):
+            elif key in ("down", "j"):
                 if not sel_visual_mode:
                     sel_anchor = None
                 if total_rows > 0:
                     selected_row_idx = min(total_rows - 1, selected_row_idx + 1)
-            elif key in ("up", "k", "K"):
+            elif key in ("up", "k"):
                 if not sel_visual_mode:
                     sel_anchor = None
                 selected_row_idx = max(0, selected_row_idx - 1)
-            elif key in ("page_down", " ", "d"):
+            elif key in ("page_down", "d"):
                 if not sel_visual_mode:
                     sel_anchor = None
                 if total_rows > 0:
@@ -2803,35 +2965,35 @@ def explore_dataframe(
                     row_offset = 0 if next_r == 0 else max(0, total_rows - visible_data_rows)
                     if next_c == 0:
                         col_offset = 0
-            elif key in ("end", "G"):
+            elif key == "end":
                 if not sel_visual_mode:
                     sel_anchor = None
                 selected_row_idx = max(0, total_rows - 1)
                 row_offset = max_row_offset
-            elif key in ("right", "l", "L"):
+            elif key in ("right", "l"):
                 if not sel_visual_mode:
                     sel_anchor = None
                 if selected_col_idx < total_cols - 1:
                     selected_col_idx += 1
-            elif key in ("left", "h", "H"):
+            elif key in ("left", "h"):
                 if not sel_visual_mode:
                     sel_anchor = None
                 if selected_col_idx > 0:
                     selected_col_idx -= 1
-            elif key == ">":
+            elif key == "]":
                 if not sel_visual_mode:
                     sel_anchor = None
                 if total_cols > 0:
                     step_c = max(1, len(visible_cols))
                     selected_col_idx = min(total_cols - 1, selected_col_idx + step_c)
-            elif key == "<":
+            elif key == "[":
                 if not sel_visual_mode:
                     sel_anchor = None
                 if total_cols > 0:
                     step_c = max(1, len(visible_cols))
                     selected_col_idx = max(0, selected_col_idx - step_c)
-            elif key in ("\t", "shift_tab", "[", "]") and multi_table:
-                # Persist current tab's view and cursor before switching
+            elif key in ("\t", "shift_tab") and real_tabs:
+                # Cycle ONLY through real loaded tables (never detour into `[output]`)
                 tab_views[title] = {
                     "display_df": display_df,
                     "selected_row_idx": selected_row_idx,
@@ -2839,12 +3001,18 @@ def explore_dataframe(
                     "selected_col_idx": selected_col_idx,
                     "col_offset": col_offset,
                 }
-                delta = -1 if key in ("shift_tab", "[") else 1
-                active_tab_idx = (active_tab_idx + delta) % len(tab_names)
-                title = tab_names[active_tab_idx]
-                if title != "out":
-                    last_source_tab = title
-                    cmd_target_tab = title
+                if title == _OUTPUT_TAB:
+                    next_real = last_source_tab if last_source_tab in real_tabs else real_tabs[0]
+                elif len(real_tabs) > 1:
+                    r_idx_t = real_tabs.index(title)
+                    delta = -1 if key == "shift_tab" else 1
+                    next_real = real_tabs[(r_idx_t + delta) % len(real_tabs)]
+                else:
+                    next_real = title
+                title = next_real
+                active_tab_idx = tab_names.index(title)
+                last_source_tab = title
+                cmd_target_tab = title
                 raw_df = tab_frames[title]
                 saved = tab_views.get(title)
                 if saved is not None:
@@ -2862,6 +3030,64 @@ def explore_dataframe(
                 sel_anchor = None
                 sel_visual_mode = False
                 grid_cursor_visible = False
+            elif key == "o":
+                # Dedicated toggle between current real table and `[output]` scratchpad
+                if title == _OUTPUT_TAB:
+                    if real_tabs:
+                        tab_views[title] = {
+                            "display_df": display_df,
+                            "selected_row_idx": selected_row_idx,
+                            "row_offset": row_offset,
+                            "selected_col_idx": selected_col_idx,
+                            "col_offset": col_offset,
+                        }
+                        title = last_source_tab if last_source_tab in real_tabs else real_tabs[0]
+                        active_tab_idx = tab_names.index(title)
+                        raw_df = tab_frames[title]
+                        saved = tab_views.get(title)
+                        if saved is not None:
+                            display_df = saved["display_df"]
+                            selected_row_idx = saved["selected_row_idx"]
+                            row_offset = saved["row_offset"]
+                            selected_col_idx = saved["selected_col_idx"]
+                            col_offset = saved["col_offset"]
+                        else:
+                            display_df = raw_df
+                            selected_row_idx = 0
+                            row_offset = 0
+                            selected_col_idx = 0
+                            col_offset = 0
+                        sel_anchor = None
+                        sel_visual_mode = False
+                        grid_cursor_visible = False
+                else:
+                    tab_views[title] = {
+                        "display_df": display_df,
+                        "selected_row_idx": selected_row_idx,
+                        "row_offset": row_offset,
+                        "selected_col_idx": selected_col_idx,
+                        "col_offset": col_offset,
+                    }
+                    last_source_tab = title
+                    title = _OUTPUT_TAB
+                    active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                    raw_df = tab_frames[_OUTPUT_TAB]
+                    saved = tab_views.get(_OUTPUT_TAB)
+                    if saved is not None:
+                        display_df = saved["display_df"]
+                        selected_row_idx = saved["selected_row_idx"]
+                        row_offset = saved["row_offset"]
+                        selected_col_idx = saved["selected_col_idx"]
+                        col_offset = saved["col_offset"]
+                    else:
+                        display_df = raw_df
+                        selected_row_idx = 0
+                        row_offset = 0
+                        selected_col_idx = 0
+                        col_offset = 0
+                    sel_anchor = None
+                    sel_visual_mode = False
+                    grid_cursor_visible = False
             elif key == "s":
                 # Cumulative multi-column sort toggle on focused column: asc -> desc -> remove
                 if total_cols > 0:
@@ -3004,19 +3230,23 @@ def explore_dataframe(
                 cmd_mode = True
                 if not cmd_pane_open:
                     cmd_pane_open = True
-                    cmd_target_tab = (last_source_tab if title == "out" else title) if tab_names else ""
+                    cmd_target_tab = (last_source_tab if title == _OUTPUT_TAB else title) if real_tabs else ""
                     cmd_buf = ""
                     cmd_cursor = 0
                     cmd_hist_idx = None
                     cmd_draft = ""
-            elif key in ("i", "I"):
-                show_stats = not show_stats
-            elif key == "b":
-                # Instant column breakdown (frequency or 10-bin deciles for continuous numeric) -> [out] tab
-                if total_cols > 0 and total_rows > 0:
+            elif key == "i":
+                if not show_stats:
+                    show_stats = True
+                    if total_cols > 0:
+                        k_lbl = "hist" if display_df.schema[col_names[selected_col_idx]].is_numeric() else "freq"
+                        notice_msg = f"Press 'i' again for full {k_lbl} table, or Esc to close"
+                elif total_cols > 0 and total_rows > 0:
+                    # 2nd tap `i`: promote to full freq (non-numeric) or hist (numeric) in 'result' tab
                     target_c = col_names[selected_col_idx]
+                    show_stats = False
                     try:
-                        bd_df = _build_column_breakdown(display_df, target_c)
+                        bd_df, bd_kind = _build_column_breakdown(display_df, target_c)
                         if title in tab_frames:
                             tab_views[title] = {
                                 "display_df": display_df,
@@ -3025,18 +3255,15 @@ def explore_dataframe(
                                 "selected_col_idx": selected_col_idx,
                                 "col_offset": col_offset,
                             }
-                        tab_frames["out"] = bd_df
-                        tab_views.pop("out", None)
-                        tab_filters.pop("out", None)
-                        tab_sorts.pop("out", None)
-                        tab_zoom.pop("out", None)
-                        tab_sources.pop("out", None)
-                        tab_cmds["out"] = f"breakdown({target_c})"
-                        if "out" not in tab_names:
-                            tab_names.append("out")
-                        multi_table = len(tab_names) > 1
-                        active_tab_idx = tab_names.index("out")
-                        title = "out"
+                        tab_frames[_OUTPUT_TAB] = bd_df
+                        tab_views.pop(_OUTPUT_TAB, None)
+                        tab_filters.pop(_OUTPUT_TAB, None)
+                        tab_sorts.pop(_OUTPUT_TAB, None)
+                        tab_zoom.pop(_OUTPUT_TAB, None)
+                        tab_sources.pop(_OUTPUT_TAB, None)
+                        tab_cmds[_OUTPUT_TAB] = f"{bd_kind}({target_c})"
+                        active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                        title = _OUTPUT_TAB
                         raw_df = bd_df
                         display_df = bd_df
                         selected_row_idx = 0
@@ -3045,10 +3272,11 @@ def explore_dataframe(
                         col_offset = 0
                         sel_anchor = None
                         sel_visual_mode = False
-                        show_stats = False
-                        notice_msg = f"Breakdown of '{target_c}' ({bd_df.shape[0]:,} groups from {total_rows:,} r)"
+                        notice_msg = f"{bd_kind.title()} of '{target_c}' ({bd_df.shape[0]:,} rows from {total_rows:,} r)"
                     except Exception as exc:
-                        notice_msg = f"Breakdown error on '{target_c}': {str(exc).splitlines()[0]}"
+                        notice_msg = f"Stats error on '{target_c}': {str(exc).splitlines()[0]}"
+                else:
+                    show_stats = False
             elif key == "z":
                 # Toggle zoom on focused column (expand past 38-char cap to full terminal width)
                 if total_cols > 0:
@@ -3059,7 +3287,7 @@ def explore_dataframe(
                     else:
                         tab_zoom[title] = target_c
                         notice_msg = f"Zoomed '{target_c}' to full width"
-            elif key == "#":
+            elif key == "G":
                 # Jump to specific row and/or column
                 if total_cols > 0:
                     sel_anchor = None
@@ -3284,7 +3512,7 @@ def explore_dataframe(
                         notice_msg = f"Copied row #{selected_row_idx + 1} ({total_cols} cols, {hdr_lbl})"
                     else:
                         notice_msg = "Clipboard unavailable"
-            elif key == "\x0c":  # Ctrl-L: reload active tab from disk (or re-run [out])
+            elif key == "\x12":  # Ctrl-R in table mode: reload active tab from disk (or re-run [out])
                 if not tab_names:
                     notice_msg = "No active table to reload"
                 elif title in tab_sources:
@@ -3303,45 +3531,44 @@ def explore_dataframe(
                             notice_msg = f"Reloaded '{title}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
                     except Exception as exc:
                         notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
-                elif title == "out" and title in tab_cmds:
+                elif title == _OUTPUT_TAB and title in tab_cmds:
                     try:
                         src_for_out = tab_frames.get(last_source_tab, raw_df)
+                        real_tab_map = {k: v for k, v in tab_frames.items() if k != _OUTPUT_TAB}
                         reloaded_df, _ = _apply_view(
                             src_for_out,
-                            tab_cmds["out"],
+                            tab_cmds[_OUTPUT_TAB],
                             None,
                             False,
-                            tables=tab_frames if multi_table else None,
+                            tables=real_tab_map if len(real_tab_map) > 1 else None,
                         )
                         if reloaded_df is not None:
-                            tab_frames["out"] = reloaded_df
+                            tab_frames[_OUTPUT_TAB] = reloaded_df
                             raw_df = reloaded_df
                             for fc in [c for c in cur_filters if c not in raw_df.columns]:
                                 cur_filters.pop(fc, None)
                             cur_sorts[:] = [(c, d) for c, d in cur_sorts if c in raw_df.columns]
                             display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
-                            notice_msg = f"Re-ran '[out]' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
+                            notice_msg = f"Re-ran '{_OUTPUT_TAB}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
                     except Exception as exc:
                         notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
                 else:
                     notice_msg = f"'{title}' has no backing file on disk to reload"
-            elif key == "x":
-                # Safely close ONLY the ephemeral `[out]` tab (works from any tab, never closes real tables)
-                if "out" in tab_names and len(tab_names) > 1:
-                    tab_names.remove("out")
-                    freed_df = tab_frames.pop("out", None)
+            elif key == "X":
+                # Clear `[output]` (keeping it pinned) OR close active real table and release its RAM
+                if title == _OUTPUT_TAB:
+                    freed_df = tab_frames.get(_OUTPUT_TAB)
                     freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
-                    del freed_df
-                    tab_views.pop("out", None)
-                    tab_cmds.pop("out", None)
-                    tab_sources.pop("out", None)
-                    tab_formats.pop("out", None)
-                    tab_filters.pop("out", None)
-                    tab_sorts.pop("out", None)
-                    tab_zoom.pop("out", None)
-                    multi_table = len(tab_names) > 1
-                    if title == "out":
-                        title = last_source_tab if last_source_tab in tab_names else tab_names[0]
+                    tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+                    tab_views.pop(_OUTPUT_TAB, None)
+                    tab_cmds.pop(_OUTPUT_TAB, None)
+                    tab_sources.pop(_OUTPUT_TAB, None)
+                    tab_formats.pop(_OUTPUT_TAB, None)
+                    tab_filters.pop(_OUTPUT_TAB, None)
+                    tab_sorts.pop(_OUTPUT_TAB, None)
+                    tab_zoom.pop(_OUTPUT_TAB, None)
+                    if real_tabs:
+                        title = last_source_tab if last_source_tab in real_tabs else real_tabs[0]
                         active_tab_idx = tab_names.index(title)
                         raw_df = tab_frames[title]
                         saved = tab_views.get(title)
@@ -3357,17 +3584,18 @@ def explore_dataframe(
                             row_offset = 0
                             selected_col_idx = 0
                             col_offset = 0
-                        sel_anchor = None
-                        sel_visual_mode = False
                     else:
-                        active_tab_idx = tab_names.index(title)
+                        raw_df = tab_frames[_OUTPUT_TAB]
+                        display_df = raw_df
+                        selected_row_idx = 0
+                        row_offset = 0
+                        selected_col_idx = 0
+                        col_offset = 0
+                    sel_anchor = None
+                    sel_visual_mode = False
                     chunk = pl.DataFrame()
                     gc.collect()
-                    notice_msg = f"Closed '[out]' (freed {_format_mem_size(freed_bytes)})"
-            elif key == "X":
-                # Close active tab (including the last remaining table) and immediately release its RAM
-                if not tab_names:
-                    notice_msg = "No open tables (press ':' to load or 'Q' to exit)"
+                    notice_msg = f"Cleared '{_OUTPUT_TAB}' (freed {_format_mem_size(freed_bytes)})"
                 else:
                     closed_name = tab_names.pop(active_tab_idx)
                     freed_df = tab_frames.pop(closed_name, None)
@@ -3380,12 +3608,13 @@ def explore_dataframe(
                     tab_filters.pop(closed_name, None)
                     tab_sorts.pop(closed_name, None)
                     tab_zoom.pop(closed_name, None)
-                    multi_table = len(tab_names) > 1
-                    if tab_names:
-                        active_tab_idx = min(active_tab_idx, len(tab_names) - 1)
-                        title = tab_names[active_tab_idx]
-                        if title != "out":
-                            last_source_tab = title
+                    rem_real = [t for t in tab_names if t != _OUTPUT_TAB]
+                    if rem_real:
+                        next_t = rem_real[min(active_tab_idx, len(rem_real) - 1)]
+                        title = next_t
+                        active_tab_idx = tab_names.index(title)
+                        last_source_tab = title
+                        cmd_target_tab = title
                         raw_df = tab_frames[title]
                         saved = tab_views.get(title)
                         if saved is not None:
@@ -3401,10 +3630,11 @@ def explore_dataframe(
                             selected_col_idx = 0
                             col_offset = 0
                     else:
-                        active_tab_idx = 0
-                        title = "empty"
-                        last_source_tab = "empty"
-                        raw_df = pl.DataFrame()
+                        title = _OUTPUT_TAB
+                        active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                        last_source_tab = _OUTPUT_TAB
+                        cmd_target_tab = ""
+                        raw_df = tab_frames[_OUTPUT_TAB]
                         display_df = raw_df
                         selected_row_idx = 0
                         row_offset = 0

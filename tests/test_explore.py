@@ -7,7 +7,12 @@ import re
 import polars as pl
 import pytest
 
-from pytae.explore import explore_dataframe
+from pytae.explore import explore_dataframe as _raw_explore_dataframe
+
+
+def explore_dataframe(*args, start_in_cmd: bool = False, **kwargs):
+    """Default existing table-mode unit tests to start_in_cmd=False unless explicitly testing default 60/40 launch."""
+    return _raw_explore_dataframe(*args, start_in_cmd=start_in_cmd, **kwargs)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -31,6 +36,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table  (5 r x 3 c," in _strip_ansi(captured.out)
+    assert "\x1b[1;35;40m [output] \x1b[0m" in captured.out
     assert "5 r x 3 c" in captured.out
     assert "col 1/3)" in captured.out
     assert "Press 'Q' (Shift+q) or Ctrl+C to exit" in captured.out
@@ -81,10 +87,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     explore_dataframe(df, title="cmd_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
-    assert " out  (3 r x 3 c" in plain_out
-    assert " out  (2 r x 1 c" in plain_out
+    assert " (3 r x 3 c" in plain_out
+    assert " (2 r x 1 c" in plain_out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test  (5 r x 3 c," in plain_out
+    assert "\x1b[1;97;45m [output] \x1b[0m" in out
     assert "Q\x1b[0;90m Exit" in out
 
 
@@ -97,8 +104,8 @@ def test_tui_browser_column_stats_overlay(capsys):
         }
     )
 
-    # Open stats on numeric col 'val', close with 'i', move right to 'cat', open stats, close with 'esc', quit
-    keys = iter(["i", "i", "right", "i", "esc", "Q"])
+    # Open stats on numeric col 'val', close with 'esc', move right to 'cat', open stats, close with 'esc', quit
+    keys = iter(["i", "esc", "right", "i", "esc", "Q"])
     explore_dataframe(df, title="stats_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "Column Stats :: 'val'" in out
@@ -205,7 +212,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     explore_dataframe(df, title="cursor_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
-    assert " out  (2 r x 2 c" in _strip_ansi(out)
+    assert " (2 r x 2 c" in _strip_ansi(out)
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -267,8 +274,8 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
 
     # Start on [ord], switch right to [cust] with ']', switch back with '[', run cross-table -join, copy all ('A'), quit
     keys = iter([
-        "]",
-        "[",
+        "\t",
+        "shift_tab",
         ":",
         *'-join "left=ord, right=cust, on=cid, how=left"',
         "enter",
@@ -290,7 +297,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     assert f"{hdr_sel} ord \x1b[0m" in out
     assert " ord │ cust " in plain_out
     assert f"{hdr_sel} cust \x1b[0m" in out
-    assert " out  (2 r x 4 c" in plain_out
+    assert " (2 r x 4 c" in plain_out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -397,9 +404,9 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
-    assert " out  (10 r x 3 c" in plain_out
+    assert " (10 r x 3 c" in plain_out
     assert "Distribution" in out
-    assert " out  (3 r x 3 c" in plain_out
+    assert " (3 r x 3 c" in plain_out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -467,7 +474,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert "Press Esc / Enter to close" in out
+    assert "\x1b[1;97;45m [output] \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -489,16 +496,14 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "enter",
         "enter",
         "esc",
-        "[",
-        "[",
-        "A",
-        "]",
-        "]",
-        "A",
-        "[",
-        "[",
-        "x",
-        "A",
+        "o",      # return from [output] to t1
+        "A",      # copy t1 (full 3 rows)
+        "\t",     # Tab cycles real tables only (t1 -> t2, skipping [output]!)
+        "\t",     # t2 -> t1
+        "o",      # jump back to [output] (still retained: 2 filtered rows!)
+        "A",      # copy [output]
+        "X",      # clear [output] (frees RAM, stays pinned, returns to t1)
+        "A",      # copy t1 (full 3 rows)
         "Q",
     ])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -567,7 +572,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert " out  (2 r x 4 c" in _strip_ansi(out)
+    assert " (2 r x 4 c" in _strip_ansi(out)
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -662,8 +667,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
     ])
     explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "target: ord" in out
-    assert "target: cust" in out
+    assert "target: cust" in out  # shown when viewing [out] while target remains 'cust'
     assert " pytae> " in out
     assert copied == ["cid\tname\n2\tBob"]
 
@@ -685,7 +689,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "Q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert " out  (2 r x 1 c" in _strip_ansi(out)
+    assert " (2 r x 1 c" in _strip_ansi(out)
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -737,7 +741,7 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     out1 = capsys.readouterr().out
     assert "Theme: 'default'" in out1
     assert "Theme set to 'light' (saved)" in out1
-    assert _THEMES["light"].banner in out1
+    assert _THEMES["light"].header_sel in out1
     assert _THEMES["light"].header in out1
     assert _THEMES["light"].prompt in out1
 
@@ -747,7 +751,7 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     out2 = capsys.readouterr().out
     plain_out2 = _strip_ansi(out2)
     assert " th2  (" in plain_out2
-    assert _THEMES["light"].banner in out2
+    assert _THEMES["light"].header_sel in out2
     assert (tmp_path / "themes.json").is_file()
     assert "Theme set to 'nord' (saved)" in out2
     assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from bundled nord theme
@@ -811,8 +815,8 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     # Wide table with 12 columns so `<` / `>` page-scroll across columns
     wide_df = pl.DataFrame({f"c{i}": [i, i + 10] for i in range(1, 13)})
     keys = iter([
-        ">",  # page right across columns
-        "<",  # page back to col 1
+        "]",  # page right across columns
+        "[",  # page back to col 1
         ":",
         "\x12",  # Ctrl+r: enter history search
         *"filt",  # matches `-filter "c1 > 0"`
@@ -825,7 +829,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert " out  (2 r x 12 c" in _strip_ansi(out)
+    assert " (2 r x 12 c" in _strip_ansi(out)
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -910,11 +914,11 @@ def test_explore_per_tab_formats_and_ctrl_l_live_reload(tmp_path, capsys):
             "\t",  # switch to 'fees' tab
             "c",  # 'amt' in fees must stay raw '25.0'!
             "\t",  # switch back to 'sales'
-            "\x0c",  # Ctrl+l: reload sales.parquet from disk (now 3 rows!)
+            "\x12",  # Ctrl+r: reload sales.parquet from disk (now 3 rows!)
             "Q",
         ]
         k = seq[step]
-        if k == "\x0c":
+        if k == "\x12":
             pl.DataFrame({"amt": [1_500_000.0, 2_000_000.0, 3_000_000.0]}).write_parquet(pq)
         step += 1
         return k
@@ -1103,8 +1107,8 @@ def test_explore_cumulative_sort_s_and_clear_S(capsys):
     assert copied[2] == "B\t10\nA\t20\nB\t30\nA\t5"
 
 
-def test_explore_breakdown_b_categorical_and_continuous_numeric(capsys):
-    """Verify `b` produces frequency breakdown for strings and 10-bin deciles for continuous numeric cols."""
+def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
+    """Verify `i` opens inline stats drawer and 2nd tap `i` opens freq (non-numeric) or hist (numeric) in 'result'."""
     df = pl.DataFrame(
         {
             "grp": ["A", "B", "A", "A", "C"] * 20,
@@ -1118,26 +1122,28 @@ def test_explore_breakdown_b_categorical_and_continuous_numeric(capsys):
         return True
 
     keys = iter([
-        "b",      # breakdown on 'grp' (categorical) -> opens [out]
-        "A",      # copy [out] with headers
-        "x",      # close [out], back to main tab
-        "right",  # focus 'score' (96 unique floats + 4 nulls)
-        "b",      # breakdown on 'score' (continuous numeric -> 10 bins + null row)
-        "A",      # copy [out] with headers
+        "i",      # 1st tap on 'grp' -> inline stats drawer
+        "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
+        "A",      # copy 'result' with headers
+        "X",      # close 'result', back to main tab
+        "right",  # focus 'score' (numeric)
+        "i",      # 1st tap on 'score' -> inline stats drawer
+        "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
+        "A",      # copy 'result' with headers
         "Q",
     ])
     explore_dataframe(df, title="bd_tbl", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "Breakdown of 'grp' (3 groups from 100 r)" in out
-    assert "Breakdown of 'score'" in out
-    # Categorical breakdown: header + A(60, 60.0%), B(20), C(20)
+    assert "Freq of 'grp' (3 rows from 100 r)" in out
+    assert "Hist of 'score' (11 rows from 100 r)" in out
+    # Non-numeric freq: header + A(60, 60.0%), B(20), C(20)
     cat_lines = copied[0].splitlines()
-    assert cat_lines[0] == "grp\tcount\tpct\tcum_pct"
-    assert cat_lines[1].startswith("A\t60\t60.0\t60.0")
-    # Continuous numeric breakdown: header + 10 bins + (null/NaN) row
+    assert cat_lines[0] == "grp\tcount\tpct\tcum_pct\tbar"
+    assert cat_lines[1].startswith("A\t60\t60.0\t60.0\t")
+    # Numeric hist: header + 10 equal-width bins + (null/NaN) row
     num_lines = copied[1].splitlines()
-    assert num_lines[0] == "bin\tmin\tmax\tcount\tpct\tcum_pct"
-    assert any("(null/NaN)\t\t\t4\t4.0" in ln for ln in num_lines)
+    assert num_lines[0] == "bin\tcount\tpct\tcum_pct\tbar"
+    assert any("(null/NaN)\t4\t4.0\t" in ln for ln in num_lines)
 
 
 def test_explore_zoom_z_jump_hash_and_save_w(tmp_path, capsys):
@@ -1158,7 +1164,7 @@ def test_explore_zoom_z_jump_hash_and_save_w(tmp_path, capsys):
         "right",  # focus 'notes' (col 3)
         "z",      # zoom 'notes' -> full 56-char string visible
         "z",      # unzoom 'notes'
-        "#",
+        "G",
         *list("50,tag"),
         "enter",  # jump to row 50, col 'tag' (value 'keep')
         "f",      # filter tag == 'keep' (30 rows)
@@ -1261,9 +1267,10 @@ def test_explore_py_and_sql_magics_persistent_ns_and_auto_tabs(capsys):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "%py ok" in out
-    assert "%py updated tab(s): foo" in out
-    assert "%sql -> 'agg_sql' (2 r x 2 c)" in out
+    plain = _strip_ansi(out)
+    assert "  %py" in plain
+    assert " foo " in plain
+    assert " agg_sql " in plain
     assert copied[0] == "grp\tval\tscaled\nA\t10\t100\nB\t20\t200\nA\t30\t300"
     assert copied[1] == "grp\ttot\nA\t400\nB\t200"
 
@@ -1320,7 +1327,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "TABLE FOCUS (Ctrl+w: cmd) · target: sales" in out
+    assert "TABLE FOCUS (Ctrl+w: terminal)" in out
     assert copied[0] == "A\t30\nA\t10"
     assert copied[1] == "B\t20"
 
@@ -1346,6 +1353,47 @@ def test_explore_g_cycles_four_corners_clockwise(capsys):
     ])
     explore_dataframe(df, title="corners", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     assert copied == ["TL", "TR", "BR", "BL", "TL"]
+
+
+def test_explore_default_60_40_workbench_transcript_and_output_routing(capsys):
+    """Verify default launch starts in 60/40 split with `pytae>` active, keeps transcript, and routes all outputs to [output]."""
+    df = pl.DataFrame({"grp": ["A", "B", "A"], "val": [10, 20, 30]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    # Uses _raw_explore_dataframe directly (default start_in_cmd=True -> NO ':' needed!)
+    keys = iter([
+        *list("-head 2"),
+        "\x04",          # runs immediately -> [output] highlighted, '-head 2' stays in transcript
+        *list('k = -filter "val > 15"'),
+        "\x04",          # creates tab 'k' and highlights 'k', stays in transcript
+        *list("-dtype"),
+        "\x04",          # routes (column, dtype) table to [output] — no popup drawer!
+        "page_up",
+        "page_down",
+        *list('-filter "bad_col > 1"'),
+        "\x04",          # error routed to [output] ('error' col) while keeping failed cmd in pytae>
+        "\x15",          # Ctrl+u clear failed cmd
+        *list("clear"),
+        "\x04",          # clear transcript
+        "esc",           # collapse 60/40 split to 100% table view
+        "o",             # ensure on [output] (or already on [output]; 'o' -> 'k')
+        "A",             # copy 'k' tab (2 rows: B/20, A/30)
+        "Q",
+    ])
+    _raw_explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    plain = _strip_ansi(out)
+    assert "  -head 2" in plain
+    assert '  k = -filter "val > 15"' in plain
+    assert "  -dtype" in plain
+    assert "\x1b[1;97;45m [output] \x1b[0m" in out
+    assert "column" in plain and "dtype" in plain
+    assert "unknown column(s): 'bad_col'" in plain
+    assert copied == ["grp\tval\nB\t20\nA\t30"]
 
 
 def test_tui_browser_fallback_empty_table():
