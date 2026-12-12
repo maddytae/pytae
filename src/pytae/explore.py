@@ -2103,7 +2103,16 @@ def explore_dataframe(
                 first_prefix = " pytae> "
                 cont_prefix = " " * len(first_prefix)
                 avail_line_w = max(10, term_w - len(first_prefix) - 1)
-                max_vis_lines = max(1, prompt_extra)
+                notice_rows = 0
+                if (not cmd_mode) and notice_msg and prompt_extra >= 2:
+                    n_style = (
+                        theme.error
+                        if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
+                        else theme.notice
+                    )
+                    out.append(f"\x1b[2K{n_style} {notice_msg.ljust(term_w - 1)[: term_w - 1]}\x1b[0m\n")
+                    notice_rows = 1
+                max_vis_lines = max(1, prompt_extra - notice_rows)
 
                 # Pin live `pytae>` at the TOP of the console pane, newest-first recent log underneath
                 live_win_start = 0

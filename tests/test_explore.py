@@ -1328,6 +1328,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     assert "TABLE FOCUS (Ctrl+w: terminal)" in out
+    assert "-filter \"grp == 'A'\" -arrange \"val desc\" (2 r · Ctrl+y copy)" in out
     assert copied[0] == "A\t30\nA\t10"
     assert copied[1] == "B\t20"
 
