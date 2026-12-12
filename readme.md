@@ -171,11 +171,13 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / 1-9 to
 ```
 
 Inside `-i`:
-- **`Arrows` / `h,j,k,l` / `<,>`**: Move cell cursor (`<`/`>` pages wide columns, `Enter` peeks full cell); **`Tab` / `Shift+Tab` / `1`–`9`**: Switch table tabs; **`Shift+Arrows`** or **`v`** + arrows to select a rectangular range
+- **`Arrows` / `h,j,k,l` / `<,>`**: Move cell cursor (`<`/`>` pages wide columns, `Enter` peeks full cell); **`Tab` / `Shift+Tab` / `1`–`9`**: Switch table tabs; **`Ctrl+l`**: Reload active tab from disk
+- **`Shift+Arrows` / `v`**: Select a rectangular range with live Excel-style **`Count` / `Sum` / `Avg`** on the status bar (`Esc` clears)
 - **`:`**: Persistent 50/50 multi-line `pytae>` prompt (run `-filter`, `-select`, `-mutate`, `-by`/`-agg`, `-join`, `-sql`, `-o`, `!shell`, `name = ...`, or `theme <name>`; `2xEnter`/`Ctrl+d` runs; `Ctrl+p`/`Ctrl+n` peeks other tabs; `Ctrl+r` searches 10k history; `Ctrl+y` copies; `Esc` returns to table)
 - **`/`**: Find in focused column (`Tab` cycles scope: column → anywhere → jump to column; `n`/`N` next/prev match)
 - **`s` / `S`**: Sort ascending/descending on focused column; **`i`**: Column stats popup; **`?`**: Quick-help drawer
-- **`c`/`C`, `r`/`R`, `a`/`A`**: Copy cell/col/selection, row, or entire active table (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
+- **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (col → tab)
+- **`c`/`C`, `r`/`R`, `a`/`A`**: WYSIWYG copy of cell/col/selection, row, or entire active table (lowercase = data only, uppercase = with headers, up to Excel's 1,048,576-row limit)
 - **`x` / `X`**: Close `[out]` tab (`x`) or close active tab & free RAM (`X`); **`Q`** (`Shift+q` or `Ctrl+C`): Exit
 - **Themes:** Run `: theme <name>` (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`, or customize `~/.pytae/themes.json`)
 

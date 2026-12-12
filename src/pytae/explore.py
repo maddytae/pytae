@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import gc
 import io
@@ -877,20 +878,391 @@ def _format_help_ribbon(
     return " " + sep_ansi.join(all_parts) + th.ribbon_lbl + pad + "\x1b[0m"
 
 
+def _apply_quick_filters_and_sort(
+    base_df: pl.DataFrame,
+    quick_filters: dict[str, tuple[str, Any]],
+    sorts: list[tuple[str, bool]],
+) -> pl.DataFrame:
+    """Apply per-tab quick filters (AND-combined) and multi-column sort to base_df."""
+    out = base_df
+    for col_name, (op, val) in quick_filters.items():
+        if col_name not in out.columns:
+            continue
+        col_expr = pl.col(col_name)
+        if val is None:
+            expr = col_expr.is_null() if op == "==" else col_expr.is_not_null()
+        elif isinstance(val, float) and math.isnan(val):
+            expr = col_expr.is_nan() if op == "==" else col_expr.is_not_nan()
+        else:
+            lit_val = pl.lit(val)
+            if op == "==":
+                expr = col_expr.eq(lit_val).fill_null(False)
+            else:
+                expr = col_expr.ne(lit_val).fill_null(True)
+        out = out.filter(expr)
+    valid_sorts = [(c, d) for c, d in sorts if c in out.columns]
+    if valid_sorts:
+        out = out.sort(
+            [c for c, _ in valid_sorts],
+            descending=[d for _, d in valid_sorts],
+        )
+    return out
+
+
+def _format_sort_banner(sorts: list[tuple[str, bool]]) -> str:
+    """Format active per-tab sorts for the top banner."""
+    if not sorts:
+        return ""
+    summary = ", ".join(f"{c}({'desc' if d else 'asc'})" for c, d in sorts)
+    if len(summary) > 48:
+        return f" · Sort ({len(sorts)}): {summary[:45]}..."
+    return f" · Sort: {summary}"
+
+
+def _quote_filter_col(col_name: str) -> str:
+    """Backtick-quote column name for Pytae -filter DSL if it is not a simple identifier."""
+    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", col_name):
+        return col_name
+    return f"`{col_name}`"
+
+
+def _build_pytae_view_cli(
+    quick_filters: dict[str, tuple[str, Any]],
+    sorts: list[tuple[str, bool]],
+) -> str:
+    """Build a runnable Pytae CLI snippet (`-filter ... -arrange ...`) for active quick filters & sorts."""
+    parts: list[str] = []
+    if quick_filters:
+        f_clauses: list[str] = []
+        for col_name, (op, val) in quick_filters.items():
+            c_ref = _quote_filter_col(col_name)
+            if val is None or (isinstance(val, float) and math.isnan(val)):
+                f_clauses.append(f"{c_ref}.isna()" if op == "==" else f"{c_ref}.notna()")
+            elif isinstance(val, str):
+                escaped = val.replace("\\", "\\\\").replace("'", "\\'")
+                f_clauses.append(f"{c_ref} {op} '{escaped}'")
+            else:
+                f_clauses.append(f"{c_ref} {op} {val}")
+        parts.append(f'-filter "{" and ".join(f_clauses)}"')
+    if sorts:
+        s_clauses = [f"{c} desc" if is_desc else c for c, is_desc in sorts]
+        parts.append(f'-arrange "{", ".join(s_clauses)}"')
+    return " ".join(parts)
+
+
+def _format_view_cli_notice(
+    quick_filters: dict[str, tuple[str, Any]],
+    sorts: list[tuple[str, bool]],
+    row_count: int,
+    max_width: int = 120,
+    *,
+    cleared_kind: str = "filter",
+) -> str:
+    """Format active quick filters & sorts as copyable Pytae CLI code for the bottom status bar."""
+    cmd = _build_pytae_view_cli(quick_filters, sorts)
+    if not cmd:
+        if cleared_kind == "sort":
+            return "Cleared all sorts"
+        return f"Cleared all filters ({row_count:,} r)"
+    suffix = f" ({row_count:,} r)" if quick_filters else ""
+    avail = max(16, max_width - len(suffix) - 2)
+    if len(cmd) > avail:
+        cmd = cmd[: avail - 1] + "…"
+    return f"{cmd}{suffix}"
+
+
+def _format_quick_filter_banner(quick_filters: dict[str, tuple[str, Any]]) -> str:
+    """Format active per-tab quick filters for the top banner."""
+    if not quick_filters:
+        return ""
+    parts: list[str] = []
+    for col_name, (op, val) in quick_filters.items():
+        if val is None:
+            parts.append(f"{col_name} {'is null' if op == '==' else 'not null'}")
+        elif isinstance(val, float) and math.isnan(val):
+            parts.append(f"{col_name} {'is NaN' if op == '==' else 'not NaN'}")
+        elif isinstance(val, str):
+            v_disp = val if len(val) <= 18 else val[:15] + "..."
+            parts.append(f"{col_name}{op}{v_disp!r}")
+        else:
+            parts.append(f"{col_name}{op}{val}")
+    summary = " & ".join(parts)
+    if len(summary) > 48:
+        return f" · Filter ({len(quick_filters)}): {summary[:45]}..."
+    return f" · Filter: {summary}"
+
+
+def _build_column_breakdown(df: pl.DataFrame, col_name: str) -> pl.DataFrame:
+    """Build a frequency breakdown (non-numeric or <=25 unique) or 10-bin decile breakdown (continuous numeric)."""
+    n_total = df.height
+    if n_total == 0 or col_name not in df.columns:
+        return pl.DataFrame({col_name: [], "count": [], "pct": [], "cum_pct": []})
+
+    dtype = df.schema[col_name]
+    is_num = dtype.is_numeric()
+    is_float = dtype in (pl.Float32, pl.Float64)
+
+    use_bins = False
+    if is_num:
+        non_null = df[col_name].drop_nulls()
+        if is_float:
+            non_null = non_null.drop_nans()
+        use_bins = non_null.n_unique() > 25
+
+    if not use_bins:
+        out = (
+            df.group_by(col_name)
+            .agg(pl.len().alias("count"))
+            .sort(["count", col_name], descending=[True, False], nulls_last=True)
+            .with_columns(
+                (pl.col("count") / float(n_total) * 100.0).round(2).alias("pct"),
+            )
+            .with_columns(
+                pl.col("pct").cum_sum().round(2).alias("cum_pct"),
+            )
+        )
+        return out
+
+    # Continuous numeric (> 25 unique): 10-bin quantile breakdown + null/NaN row if any
+    valid_mask = pl.col(col_name).is_not_null() & (~pl.col(col_name).is_nan() if is_float else pl.lit(True))
+    valid_df = df.filter(valid_mask)
+    n_missing = n_total - valid_df.height
+    binned = (
+        valid_df.with_columns(pl.col(col_name).qcut(10, allow_duplicates=True).cast(pl.String).alias("bin"))
+        .group_by("bin")
+        .agg(
+            pl.col(col_name).min().alias("min"),
+            pl.col(col_name).max().alias("max"),
+            pl.len().alias("count"),
+        )
+        .sort("min", descending=False, nulls_last=True)
+    )
+    if n_missing > 0:
+        missing_row = pl.DataFrame(
+            {"bin": ["(null/NaN)"], "min": [None], "max": [None], "count": [n_missing]},
+            schema=binned.schema,
+        )
+        binned = pl.concat([binned, missing_row], how="vertical")
+    return binned.with_columns(
+        (pl.col("count") / float(n_total) * 100.0).round(2).alias("pct"),
+    ).with_columns(
+        pl.col("pct").cum_sum().round(2).alias("cum_pct"),
+    )
+
+
+def _parse_jump_target(
+    spec: str,
+    col_names: list[str],
+    total_rows: int,
+) -> tuple[int | None, int | None, str | None]:
+    """Parse `#` jump target: `row`, `,col`, `col_name`, `row,col`, or `row col_name` (1-based)."""
+    s = spec.strip()
+    if not s:
+        return None, None, None
+
+    total_cols = len(col_names)
+
+    def _resolve_col(tok: str) -> tuple[int | None, str | None]:
+        t = tok.strip()
+        if not t:
+            return None, None
+        if t.isdigit():
+            c_idx = max(1, min(int(t), max(1, total_cols))) - 1
+            return (c_idx if total_cols > 0 else None), None
+        t_low = t.lower()
+        exact = next((i for i, cn in enumerate(col_names) if cn.lower() == t_low), None)
+        if exact is not None:
+            return exact, None
+        sub = next((i for i, cn in enumerate(col_names) if t_low in cn.lower()), None)
+        if sub is not None:
+            return sub, None
+        if t_low.startswith("c") and t_low[1:].isdigit():
+            c_idx = max(1, min(int(t_low[1:]), max(1, total_cols))) - 1
+            return (c_idx if total_cols > 0 else None), None
+        return None, f"No column matching '{t}'"
+
+    def _resolve_row(tok: str) -> tuple[int | None, str | None]:
+        t = tok.strip().replace(",", "")
+        if not t:
+            return None, None
+        if t.isdigit():
+            r_idx = max(1, min(int(t), max(1, total_rows))) - 1
+            return (r_idx if total_rows > 0 else None), None
+        return None, f"Invalid row number '{t}'"
+
+    if "," in s:
+        r_part, c_part = s.split(",", 1)
+        r_idx, r_err = _resolve_row(r_part)
+        if r_err:
+            return None, None, r_err
+        c_idx, c_err = _resolve_col(c_part)
+        if c_err:
+            return None, None, c_err
+        return r_idx, c_idx, None
+
+    parts = s.split(None, 1)
+    if len(parts) == 2:
+        r_idx, r_err = _resolve_row(parts[0])
+        if r_err:
+            return None, None, r_err
+        c_idx, c_err = _resolve_col(parts[1])
+        if c_err:
+            return None, None, c_err
+        return r_idx, c_idx, None
+
+    # Single token: integer -> row; otherwise -> column name or c<N>
+    if s.isdigit():
+        r_idx, r_err = _resolve_row(s)
+        return r_idx, None, r_err
+    c_idx, c_err = _resolve_col(s)
+    return None, c_idx, c_err
+
+
+def _parse_find_query(raw: str) -> tuple[str, str, re.Pattern[str] | None, str | None]:
+    """Parse `/` search query: `abc` (ci sub), `\"abc\"` (ci exact), or `~pattern` (case-sensitive regex)."""
+    if raw.startswith("~"):
+        pat = raw[1:]
+        if not pat:
+            return "regex", "", None, "Invalid regex: empty pattern"
+        try:
+            return "regex", pat, re.compile(pat), None
+        except re.error as exc:
+            return "regex", pat, None, f"Invalid regex: {exc}"
+    if len(raw) >= 2 and raw.startswith('"') and raw.endswith('"'):
+        return "exact", raw[1:-1].lower(), None, None
+    return "sub", raw.lower(), None, None
+
+
+def _match_series_find(series: pl.Series, mode: str, needle: str) -> pl.Series:
+    """Apply parsed `/` query to a Polars Series, returning a boolean mask."""
+    s_str = series.cast(pl.String)
+    if mode == "exact":
+        mask = (s_str.str.to_lowercase() == needle).fill_null(False)
+        return (mask | series.is_null()) if needle == "null" else mask
+    if mode == "regex":
+        return s_str.str.contains(needle, literal=False).fill_null(False)
+    mask = s_str.str.to_lowercase().str.contains(needle, literal=True).fill_null(False)
+    return (mask | series.is_null()) if needle == "null" else mask
+
+
+def _maybe_extract_polars(obj: Any) -> pl.DataFrame | None:
+    """Return an eager ``pl.DataFrame`` if *obj* is a Polars, Pytae, or Pandas DataFrame; else None."""
+    if isinstance(obj, pl.DataFrame):
+        return obj
+    if isinstance(obj, pl.LazyFrame):
+        return obj.collect()
+    inner = getattr(obj, "_df", None)
+    if isinstance(inner, pl.DataFrame):
+        return inner
+    if isinstance(inner, pl.LazyFrame):
+        return inner.collect()
+    obj_cls = type(obj)
+    if obj_cls.__module__.startswith("pandas") and obj_cls.__name__ == "DataFrame":
+        return pl.from_pandas(obj)
+    return None
+
+
+def _run_py_magic(
+    code: str,
+    py_ns: dict[str, Any],
+    tab_frames: dict[str, pl.DataFrame],
+    active_tab: str,
+) -> tuple[list[tuple[str, pl.DataFrame]], pl.DataFrame | None, str]:
+    """Execute persistent Python code inside `pytae -i` (`%py`).
+
+    Returns ``(assigned_tabs, last_expr_df, text_output)``.
+    Any newly created/reassigned DataFrame variable (e.g. ``foo = ...``) is returned in
+    ``assigned_tabs`` so it auto-creates/updates tab ``foo``.
+    """
+    import pytae as _pt
+
+    py_ns.setdefault("pt", _pt)
+    py_ns.setdefault("pl", pl)
+    for t_k, t_df in tab_frames.items():
+        py_ns[t_k] = _pt.DataFrame(t_df)
+    if active_tab and active_tab in tab_frames:
+        py_ns["df"] = _pt.DataFrame(tab_frames[active_tab])
+
+    prev_ids: dict[str, int] = {k: id(v) for k, v in py_ns.items()}
+    tree = ast.parse(code, mode="exec")
+
+    # Track top-level assigned variable order so the last assigned DataFrame tab gets focus
+    assigned_order: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    assigned_order.append(tgt.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assigned_order.append(node.target.id)
+
+    buf = io.StringIO()
+    last_val: Any = None
+    with contextlib.redirect_stdout(buf):
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last_expr = ast.Expression(body=tree.body[-1].value)
+            exec_mod = ast.Module(body=tree.body[:-1], type_ignores=[])
+            if exec_mod.body:
+                exec(compile(exec_mod, "<%py>", "exec"), py_ns)
+            last_val = eval(compile(last_expr, "<%py>", "eval"), py_ns)
+        else:
+            exec(compile(tree, "<%py>", "exec"), py_ns)
+
+    skip_names = {"df", "pt", "pl", "__builtins__"}
+    assigned_tabs: list[tuple[str, pl.DataFrame]] = []
+    seen_tab_k: set[str] = set()
+    # Preserve assignment order first, then any remaining new/updated DataFrame variables
+    ordered_keys = list(dict.fromkeys(assigned_order + list(py_ns.keys())))
+    for k in ordered_keys:
+        if k in skip_names or k.startswith("_") or k in seen_tab_k or k not in py_ns:
+            continue
+        if k not in prev_ids or id(py_ns[k]) != prev_ids[k]:
+            maybe_df = _maybe_extract_polars(py_ns[k])
+            if maybe_df is not None:
+                assigned_tabs.append((k, maybe_df))
+                seen_tab_k.add(k)
+
+    out_df = _maybe_extract_polars(last_val) if last_val is not None else None
+    text_out = buf.getvalue().rstrip()
+    if out_df is None and last_val is not None:
+        val_repr = repr(last_val)
+        text_out = f"{text_out}\n{val_repr}".strip() if text_out else val_repr
+    return assigned_tabs, out_df, text_out
+
+
+def _run_sql_magic(
+    sql_body: str,
+    tab_frames: dict[str, pl.DataFrame],
+    active_tab: str,
+) -> pl.DataFrame:
+    """Execute multi-line SQL (`%sql`) across all loaded tabs via Polars SQLContext."""
+    if not sql_body.strip():
+        raise ValueError("Empty %sql query")
+    ctx = pl.SQLContext()
+    for t_k, t_df in tab_frames.items():
+        ctx.register(t_k, t_df)
+    if active_tab and active_tab in tab_frames and "df" not in tab_frames:
+        ctx.register("df", tab_frames[active_tab])
+    res = ctx.execute(sql_body, eager=True)
+    return res if isinstance(res, pl.DataFrame) else res.collect()
+
+
 def _format_help_overlay() -> list[str]:
     """Build a compact quick-help drawer for `?` inside `pytae -i`."""
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
-        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   < / > page cols   g/G (top/end)   Mouse",
+        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   < / > page cols   # jump row,col   g/G",
         " Tabs:   Tab / Shift+Tab / 1-9 switch   Ctrl+l reload file   x close out   X close tab",
-        " Find:   / find in col (Tab: col -> anywhere -> col name)   n / N next/prev",
-        " View:   s/S sort   i stats   ,/p/m/. num (,/pct-bps/KMB/dp)   t case   0 reset   Enter peek",
+        ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
+        " View:   s/S sort   f/F filter   b breakdown   i stats   z zoom col   Enter peek",
+        " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> tab)",
         " Select: v + Arrows (or Shift+Arrows) range select + live Count/Sum/Avg   Esc clear",
-        " Copy:   c/C cell/col/block   r/R row   a/A table  (WYSIWYG; UPPER = with headers)",
+        " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   w save   Ctrl+y copy CLI",
         " Cmd:    : live multi-line pytae> prompt  (2xEnter/Ctrl+d run, Esc -> table)",
         "         Tab complete flags/cols/tabs   Ctrl+p/n peek other tabs   Ctrl+y copy",
         "         Ctrl+r search history   Up/Down history   !ls / !pwd / !cd   theme [name]",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
+        "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
 
@@ -1010,10 +1382,12 @@ def explore_dataframe(
     tab_cmds: dict[str, str] = {}
     tab_sources: dict[str, str] = dict(table_sources) if table_sources else {}
     tab_formats: dict[str, dict[str, Any]] = {}
+    tab_filters: dict[str, dict[str, tuple[str, Any]]] = {}
+    tab_sorts: dict[str, list[tuple[str, bool]]] = {}
+    tab_zoom: dict[str, str | None] = {}
+    py_ns: dict[str, Any] = {}
     last_source_tab: str = title
     display_df = raw_df
-    sort_col: str | None = None
-    sort_descending: bool = False
     cmd_mode: bool = not tab_names
     cmd_target_tab: str = last_source_tab if tab_names else ""
     cmd_buf: str = ""
@@ -1037,6 +1411,10 @@ def explore_dataframe(
     find_scope: str = "col"  # "col" (focused col values) -> "all" (anywhere) -> "header" (col name)
     find_matches: list[tuple[int, int]] = []
     find_match_pos: int = 0
+    jump_mode: bool = False
+    jump_buf: str = ""
+    save_mode: bool = False
+    save_buf: str = ""
     show_stats: bool = False
     shell_overlay: list[str] = []
     notice_msg: str = "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls" if not tab_names else ""
@@ -1211,6 +1589,9 @@ def explore_dataframe(
             fmt_scale_cols: dict[str, str] = cur_fmt_state["scale"]
             fmt_dec_cols: dict[str, int] = cur_fmt_state["dec"]
             fmt_str_cols: dict[str, str] = cur_fmt_state["str"]
+            cur_filters: dict[str, tuple[str, Any]] = tab_filters.setdefault(title, {})
+            cur_sorts: list[tuple[str, bool]] = tab_sorts.setdefault(title, [])
+            cur_zoom_col: str | None = tab_zoom.get(title)
             term_size = shutil.get_terminal_size((80, 24))
             term_w = max(40, term_size.columns)
             term_h = max(10, term_size.lines)
@@ -1236,7 +1617,7 @@ def explore_dataframe(
             prompt_extra = 0
             if cmd_mode:
                 prompt_extra = max(4, min(term_h // 2, term_h - 10))
-            elif find_mode or notice_msg or sel_anchor is not None:
+            elif find_mode or jump_mode or save_mode or notice_msg or sel_anchor is not None:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
             visible_data_rows = max(2, term_h - 7 - extra_rows)
@@ -1266,6 +1647,7 @@ def explore_dataframe(
                 _scols: dict[str, str] = fmt_scale_cols,
                 _dcols: dict[str, int] = fmt_dec_cols,
                 _stcols: dict[str, str] = fmt_str_cols,
+                _zcol: str | None = cur_zoom_col,
             ) -> int:
                 max_val_len = 0
                 use_comma = col_name in _fcols
@@ -1287,7 +1669,8 @@ def explore_dataframe(
                         )
                         if vl > max_val_len:
                             max_val_len = vl
-                return min(max(len(col_name), max_val_len, 10) + 2, max(12, min(38, _rem_w)))
+                cap_w = _rem_w if col_name == _zcol else min(38, _rem_w)
+                return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
 
             col_widths: list[int] = []
             visible_cols: list[int] = []
@@ -1349,11 +1732,8 @@ def explore_dataframe(
 
             # 1. Header Banner
             active_cmd = tab_cmds.get(title, "")
-            sort_label = (
-                f" · Sort: {sort_col}({'desc' if sort_descending else 'asc'})"
-                if sort_col
-                else ""
-            )
+            sort_label = _format_sort_banner(cur_sorts)
+            filter_label = _format_quick_filter_banner(cur_filters)
             cmd_label = f" · {active_cmd}" if active_cmd else ""
             row_count_label = f"{total_rows:,} r"
             mem_label = _format_mem_size(int(display_df.estimated_size()))
@@ -1365,7 +1745,7 @@ def explore_dataframe(
                 col_pos_label = f", col {selected_col_idx + 1}/{total_cols}" if total_cols > 0 else ""
                 base_banner = (
                     f"{brand} {title_display} ({row_count_label} x {total_cols} c, {mem_label}{col_pos_label})"
-                    f"{sel_label}{sort_label}"
+                    f"{sel_label}{filter_label}{sort_label}"
                 )
             if cmd_label:
                 rem_banner = term_w - len(base_banner)
@@ -1386,14 +1766,19 @@ def explore_dataframe(
             header_parts = [f"{theme.idx}{idx_header}\x1b[0m"]
             dtype_parts = [f"{theme.idx}{''.rjust(idx_w)}\x1b[0m"]
 
+            sort_rank: dict[str, tuple[int, bool]] = {
+                c: (idx + 1, is_desc) for idx, (c, is_desc) in enumerate(cur_sorts)
+            }
             for i, c_idx in enumerate(visible_cols):
                 c_name = col_names[c_idx]
                 c_dtype = str(display_df.schema[c_name])
                 cw = col_widths[i]
                 is_selected = c_idx == selected_col_idx
                 sort_mark = ""
-                if c_name == sort_col:
-                    sort_mark = "▼" if sort_descending else "▲"
+                if c_name in sort_rank:
+                    s_rank, s_desc = sort_rank[c_name]
+                    s_arrow = "▼" if s_desc else "▲"
+                    sort_mark = f"{s_arrow}{s_rank}" if len(cur_sorts) > 1 else s_arrow
 
                 disp_name = (c_name + sort_mark).ljust(cw)[:cw]
                 disp_dtype = f"({c_dtype})".ljust(cw)[:cw]
@@ -1496,6 +1881,12 @@ def explore_dataframe(
                     ("Tab", "Cycle Scope"),
                 ])
                 ribbon_tail = [("Esc", "Cancel")]
+            elif jump_mode:
+                ribbon_items.append(("Enter", "Jump (row, col)"))
+                ribbon_tail = [("Esc", "Cancel")]
+            elif save_mode:
+                ribbon_items.append(("Enter", "Save View"))
+                ribbon_tail = [("Esc", "Cancel")]
             else:
                 if multi_table:
                     ribbon_items.append(("Tab", "Switch Tables"))
@@ -1504,6 +1895,8 @@ def explore_dataframe(
                     ("/", "Find"),
                     ("v", "Sel"),
                     ("s/S", "Sort"),
+                    ("f/F", "Filter"),
+                    ("b", "Break"),
                     ("i", "Stats"),
                     ("c/r/a", "Copy"),
                 ])
@@ -1513,13 +1906,21 @@ def explore_dataframe(
                     ribbon_items.append(("X", "Close"))
                 ribbon_tail = [("?", "Help"), ("Q", "Exit")]
             help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
-            has_below = bool(stats_lines) or cmd_mode or find_mode or bool(notice_msg)
+            has_below = bool(stats_lines) or cmd_mode or find_mode or jump_mode or save_mode or bool(notice_msg)
             out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
             out.append(f"\x1b[2K{help_rendered}\n")
-            out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
+            if cmd_mode and cmd_target_tab and cmd_target_tab in tab_frames:
+                if title != cmd_target_tab:
+                    rule_tag = f" target: {cmd_target_tab} (peeking: {title}) "
+                else:
+                    rule_tag = f" target: {cmd_target_tab} "
+                bottom_rule = f"───{rule_tag}{'─' * max(0, term_w - 3 - len(rule_tag))}"[:term_w]
+            else:
+                bottom_rule = "─" * term_w
+            out.append(f"\x1b[2K{theme.rule}{bottom_rule}\x1b[0m" + ("\n" if has_below else ""))
 
             if stats_lines:
-                has_after_stats = cmd_mode or find_mode or bool(notice_msg)
+                has_after_stats = cmd_mode or find_mode or jump_mode or save_mode or bool(notice_msg)
                 drawer_style = theme.drawer_text if shell_overlay else theme.drawer_stats
                 for idx_s, s_line in enumerate(stats_lines):
                     is_last_s = idx_s == len(stats_lines) - 1
@@ -1576,11 +1977,7 @@ def explore_dataframe(
                 vis_lines = c_lines[line_win_start : line_win_start + max_vis_lines]
                 cur_term_row: int | None = None
                 cur_term_col: int | None = None
-                first_prefix = (
-                    f" pytae[{cmd_target_tab}]> "
-                    if (multi_table and cmd_target_tab in tab_frames)
-                    else " pytae> "
-                )
+                first_prefix = " pytae> "
                 cont_prefix = " " * len(first_prefix)
                 for idx_v in range(max_vis_lines):
                     is_last_pane_row = idx_v == max_vis_lines - 1
@@ -1610,7 +2007,7 @@ def explore_dataframe(
                     f_prefix = " Find anywhere [Tab: scope]> "
                 else:
                     f_prefix = " Jump to column [Tab: scope]> "
-                f_suffix = "  (Enter: jump, Esc: cancel)"
+                f_suffix = '  ("exact" | ~regex | Esc: cancel)'
                 f_avail = max(8, term_w - len(f_prefix) - len(f_suffix) - 1)
                 f_vis = find_buf[-f_avail:] if len(find_buf) > f_avail else find_buf
                 f_pad = max(0, term_w - len(f_prefix) - len(f_vis) - 1 - len(f_suffix))
@@ -1618,8 +2015,32 @@ def explore_dataframe(
                     f"\x1b[2K{theme.prompt}{f_prefix}{f_vis}\x1b[7m \x1b[27m"
                     f"{theme.ribbon_lbl}{' ' * f_pad}{f_suffix}\x1b[0m"
                 )
+            elif jump_mode:
+                j_prefix = " Jump (row, col)> "
+                j_suffix = "  (e.g. 500 | ,12 | 500,revenue)"
+                j_avail = max(8, term_w - len(j_prefix) - len(j_suffix) - 1)
+                j_vis = jump_buf[-j_avail:] if len(jump_buf) > j_avail else jump_buf
+                j_pad = max(0, term_w - len(j_prefix) - len(j_vis) - 1 - len(j_suffix))
+                out.append(
+                    f"\x1b[2K{theme.prompt}{j_prefix}{j_vis}\x1b[7m \x1b[27m"
+                    f"{theme.ribbon_lbl}{' ' * j_pad}{j_suffix}\x1b[0m"
+                )
+            elif save_mode:
+                w_prefix = " Save view> "
+                w_suffix = "  (e.g. out.parquet | path/to/out.csv)"
+                w_avail = max(8, term_w - len(w_prefix) - len(w_suffix) - 1)
+                w_vis = save_buf[-w_avail:] if len(save_buf) > w_avail else save_buf
+                w_pad = max(0, term_w - len(w_prefix) - len(w_vis) - 1 - len(w_suffix))
+                out.append(
+                    f"\x1b[2K{theme.prompt}{w_prefix}{w_vis}\x1b[7m \x1b[27m"
+                    f"{theme.ribbon_lbl}{' ' * w_pad}{w_suffix}\x1b[0m"
+                )
             elif notice_msg:
-                n_style = theme.error if notice_msg.startswith("Command error:") else theme.notice
+                n_style = (
+                    theme.error
+                    if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
+                    else theme.notice
+                )
                 out.append(f"\x1b[2K{n_style} {notice_msg.ljust(term_w - 1)[:term_w - 1]}\x1b[0m")
 
             sys.stdout.write("".join(out))
@@ -1627,6 +2048,63 @@ def explore_dataframe(
 
             # Handle Keyboard Input
             key = get_key()
+
+            if jump_mode:
+                if key in ("esc", "ctrl_c"):
+                    jump_mode = False
+                    jump_buf = ""
+                elif key == "enter":
+                    spec = jump_buf.strip()
+                    jump_mode = False
+                    jump_buf = ""
+                    if spec:
+                        r_t, c_t, j_err = _parse_jump_target(spec, col_names, total_rows)
+                        if j_err:
+                            notice_msg = j_err
+                        else:
+                            if r_t is not None:
+                                selected_row_idx = r_t
+                                row_offset = max(0, min(r_t - visible_data_rows // 2, max(0, total_rows - visible_data_rows)))
+                            if c_t is not None:
+                                selected_col_idx = c_t
+                            sel_anchor = None
+                            sel_visual_mode = False
+                            if total_cols > 0:
+                                notice_msg = (
+                                    f"Jumped to row {selected_row_idx + 1:,}, "
+                                    f"col {selected_col_idx + 1}/{total_cols} ('{col_names[selected_col_idx]}')"
+                                )
+                elif key in ("backspace", "\x7f", "\b"):
+                    jump_buf = jump_buf[:-1]
+                elif len(key) == 1 and ord(key) >= 32:
+                    jump_buf += key
+                continue
+
+            if save_mode:
+                if key in ("esc", "ctrl_c"):
+                    save_mode = False
+                    save_buf = ""
+                elif key == "enter":
+                    raw_target = save_buf.strip()
+                    save_mode = False
+                    save_buf = ""
+                    if raw_target:
+                        try:
+                            from .cli_parsing import resolve_input_path
+                            from .dataframe import DataFrame as _PytaeDF
+
+                            resolved_out = resolve_input_path(raw_target)
+                            if not resolved_out.startswith(("s3://", "gs://", "az://", "http://", "https://")):
+                                Path(resolved_out).parent.mkdir(parents=True, exist_ok=True)
+                            _PytaeDF(display_df).to(resolved_out)
+                            notice_msg = f"Saved {display_df.shape[0]:,} r x {display_df.shape[1]} c -> {resolved_out}"
+                        except Exception as exc:
+                            notice_msg = f"Save error: {str(exc).splitlines()[0]}"
+                elif key in ("backspace", "\x7f", "\b"):
+                    save_buf = save_buf[:-1]
+                elif len(key) == 1 and ord(key) >= 32:
+                    save_buf += key
+                continue
 
             if find_mode:
                 if key in ("esc", "ctrl_c"):
@@ -1639,17 +2117,27 @@ def explore_dataframe(
                     find_mode = False
                     find_buf = ""
                     if query and total_cols > 0:
-                        q_low = query.lower()
-                        if find_scope == "header":
+                        f_mode, f_needle, f_regex, f_err = _parse_find_query(query)
+                        if f_err:
+                            find_matches = []
+                            notice_msg = f_err
+                        elif find_scope == "header":
                             # Collect all matching column names so n/N cycles through e.g. col_a -> col_a_x
-                            col_hits = [
-                                (-1, idx_c) for idx_c, cn in enumerate(col_names) if q_low in cn.lower()
-                            ]
+                            if f_mode == "exact":
+                                col_hits = [(-1, idx_c) for idx_c, cn in enumerate(col_names) if cn.lower() == f_needle]
+                            elif f_mode == "regex" and f_regex is not None:
+                                col_hits = [(-1, idx_c) for idx_c, cn in enumerate(col_names) if f_regex.search(cn) is not None]
+                            else:
+                                col_hits = [(-1, idx_c) for idx_c, cn in enumerate(col_names) if f_needle in cn.lower()]
                             if col_hits:
                                 find_matches = col_hits
-                                exact_i = next(
-                                    (i for i, (_, c_i) in enumerate(col_hits) if col_names[c_i].lower() == q_low),
-                                    None,
+                                exact_i = (
+                                    next(
+                                        (i for i, (_, c_i) in enumerate(col_hits) if col_names[c_i].lower() == f_needle),
+                                        None,
+                                    )
+                                    if f_mode == "sub"
+                                    else None
                                 )
                                 if exact_i is not None:
                                     find_match_pos = exact_i
@@ -1671,13 +2159,12 @@ def explore_dataframe(
                                 notice_msg = f"No column matching '{query}'"
                         elif find_scope == "col" and total_rows > 0:
                             # Search values in focused column only
-                            mask_s = (
-                                display_df[cur_col_name]
-                                .cast(pl.String)
-                                .str.to_lowercase()
-                                .str.contains(q_low, literal=True)
-                                .fill_null(False)
-                            )
+                            try:
+                                mask_s = _match_series_find(display_df[cur_col_name], f_mode, f_needle)
+                            except Exception as exc:
+                                find_matches = []
+                                notice_msg = f"Invalid regex: {str(exc).splitlines()[0]}"
+                                continue
                             find_matches = [(r, selected_col_idx) for r in mask_s.arg_true().to_list()]
                             if find_matches:
                                 next_i = next(
@@ -1694,16 +2181,15 @@ def explore_dataframe(
                         elif find_scope == "all" and total_rows > 0:
                             # Search values across ALL columns (row-major order)
                             hits: list[tuple[int, int]] = []
-                            for c_i, cn in enumerate(col_names):
-                                mask_c = (
-                                    display_df[cn]
-                                    .cast(pl.String)
-                                    .str.to_lowercase()
-                                    .str.contains(q_low, literal=True)
-                                    .fill_null(False)
-                                )
-                                for r_i in mask_c.arg_true().to_list():
-                                    hits.append((r_i, c_i))
+                            try:
+                                for c_i, cn in enumerate(col_names):
+                                    mask_c = _match_series_find(display_df[cn], f_mode, f_needle)
+                                    for r_i in mask_c.arg_true().to_list():
+                                        hits.append((r_i, c_i))
+                            except Exception as exc:
+                                find_matches = []
+                                notice_msg = f"Invalid regex: {str(exc).splitlines()[0]}"
+                                continue
                             hits.sort()
                             find_matches = hits
                             if find_matches:
@@ -1781,8 +2267,22 @@ def explore_dataframe(
                         or (cur_li == len(c_lines) - 1 and c_lines[cur_li].strip() == "")
                     )
                     if not should_exec:
-                        cmd_buf = cmd_buf[:cmd_cursor] + "\n" + cmd_buf[cmd_cursor:]
-                        cmd_cursor += 1
+                        insert_nl = "\n"
+                        if re.match(r"^%py(?:\s|$)", cmd_buf.lstrip()):
+                            cur_before = c_lines[cur_li][:cur_ci]
+                            cur_indent = len(cur_before) - len(cur_before.lstrip(" "))
+                            stripped_before = cur_before.strip()
+                            if stripped_before.endswith(":"):
+                                next_indent = cur_indent + 4
+                            elif stripped_before in ("return", "break", "continue", "pass", "raise") or stripped_before.startswith(
+                                ("return ", "raise ")
+                            ):
+                                next_indent = max(0, cur_indent - 4)
+                            else:
+                                next_indent = cur_indent
+                            insert_nl = "\n" + (" " * next_indent)
+                        cmd_buf = cmd_buf[:cmd_cursor] + insert_nl + cmd_buf[cmd_cursor:]
+                        cmd_cursor += len(insert_nl)
                     else:
                         expr = cmd_buf.strip()
                         cmd_hist_idx = None
@@ -1816,6 +2316,127 @@ def explore_dataframe(
                                     cmd_buf = ""
                                     cmd_cursor = 0
                                     continue
+                                if re.match(r"^%py(?:\s|$)", expr):
+                                    py_code = re.sub(r"^%py[ \t]*\r?\n?", "", expr, count=1)
+                                    assigned_tabs, py_out_df, py_text = _run_py_magic(
+                                        py_code, py_ns, tab_frames, cmd_target_tab or title
+                                    )
+                                    if not cmd_history or cmd_history[-1] != expr:
+                                        cmd_history.append(expr)
+                                    focus_tab: str | None = None
+                                    if assigned_tabs or py_out_df is not None:
+                                        if title in tab_frames:
+                                            tab_views[title] = {
+                                                "display_df": display_df,
+                                                "selected_row_idx": selected_row_idx,
+                                                "row_offset": row_offset,
+                                                "selected_col_idx": selected_col_idx,
+                                                "col_offset": col_offset,
+                                            }
+                                        for t_k, py_tab_df in assigned_tabs:
+                                            tab_frames[t_k] = py_tab_df
+                                            tab_views.pop(t_k, None)
+                                            tab_filters.pop(t_k, None)
+                                            tab_sorts.pop(t_k, None)
+                                            tab_zoom.pop(t_k, None)
+                                            tab_sources.pop(t_k, None)
+                                            tab_cmds.pop(t_k, None)
+                                            if t_k not in tab_names:
+                                                tab_names.append(t_k)
+                                            focus_tab = t_k
+                                        if py_out_df is not None:
+                                            tab_frames["out"] = py_out_df
+                                            tab_views.pop("out", None)
+                                            tab_filters.pop("out", None)
+                                            tab_sorts.pop("out", None)
+                                            tab_zoom.pop("out", None)
+                                            tab_sources.pop("out", None)
+                                            tab_cmds["out"] = "%py"
+                                            if "out" not in tab_names:
+                                                tab_names.append("out")
+                                            focus_tab = "out"
+                                        if focus_tab is not None:
+                                            multi_table = len(tab_names) > 1
+                                            active_tab_idx = tab_names.index(focus_tab)
+                                            title = focus_tab
+                                            if title != "out":
+                                                last_source_tab = title
+                                                cmd_target_tab = title
+                                            raw_df = tab_frames[title]
+                                            display_df = raw_df
+                                            selected_row_idx = 0
+                                            row_offset = 0
+                                            selected_col_idx = 0
+                                            col_offset = 0
+                                    if py_text:
+                                        py_lines = [ln.rstrip() for ln in py_text.splitlines() if ln.rstrip()]
+                                        if len(py_lines) > 1:
+                                            max_drawer = max(6, term_h - 10)
+                                            shell_overlay = [f" {ln}" for ln in py_lines[:max_drawer]]
+                                            if len(py_lines) > max_drawer:
+                                                shell_overlay.append(f" ... ({len(py_lines) - max_drawer} more lines)")
+                                            shell_overlay.append(" [Press Esc / Enter to close]")
+                                            cmd_mode = False
+                                            notice_msg = ""
+                                        else:
+                                            notice_msg = py_lines[0] if py_lines else ""
+                                    elif assigned_tabs:
+                                        names_str = ", ".join(k for k, _ in assigned_tabs)
+                                        notice_msg = f"%py updated tab(s): {names_str}"
+                                    elif py_out_df is not None:
+                                        notice_msg = ""
+                                    else:
+                                        notice_msg = "%py ok"
+                                    cmd_buf = ""
+                                    cmd_cursor = 0
+                                    continue
+                                sql_m = re.match(
+                                    r"^(?:([A-Za-z_][A-Za-z0-9_]*)\s*=\s*)?%sql(?:\s|$)",
+                                    expr,
+                                    flags=re.IGNORECASE,
+                                )
+                                if sql_m is not None:
+                                    sql_target = sql_m.group(1) or "out"
+                                    sql_body = expr[sql_m.end() :].strip()
+                                    sql_df = _run_sql_magic(sql_body, tab_frames, cmd_target_tab or title)
+                                    if not cmd_history or cmd_history[-1] != expr:
+                                        cmd_history.append(expr)
+                                    if title in tab_frames:
+                                        tab_views[title] = {
+                                            "display_df": display_df,
+                                            "selected_row_idx": selected_row_idx,
+                                            "row_offset": row_offset,
+                                            "selected_col_idx": selected_col_idx,
+                                            "col_offset": col_offset,
+                                        }
+                                    tab_frames[sql_target] = sql_df
+                                    tab_views.pop(sql_target, None)
+                                    tab_filters.pop(sql_target, None)
+                                    tab_sorts.pop(sql_target, None)
+                                    tab_zoom.pop(sql_target, None)
+                                    tab_sources.pop(sql_target, None)
+                                    if sql_target == "out":
+                                        tab_cmds["out"] = "%sql"
+                                    else:
+                                        tab_cmds.pop(sql_target, None)
+                                    if sql_target not in tab_names:
+                                        tab_names.append(sql_target)
+                                    multi_table = len(tab_names) > 1
+                                    active_tab_idx = tab_names.index(sql_target)
+                                    title = sql_target
+                                    if title != "out":
+                                        last_source_tab = title
+                                        cmd_target_tab = title
+                                    raw_df = sql_df
+                                    display_df = sql_df
+                                    selected_row_idx = 0
+                                    row_offset = 0
+                                    selected_col_idx = 0
+                                    col_offset = 0
+                                    notice_msg = f"%sql -> '{sql_target}' ({sql_df.shape[0]:,} r x {sql_df.shape[1]} c)"
+                                    cmd_buf = ""
+                                    cmd_cursor = 0
+                                    continue
                                 # Source table is ALWAYS the locked target tab from when ':' opened (never a peeked tab)
                                 src_df = tab_frames.get(cmd_target_tab, raw_df) if cmd_target_tab else raw_df
                                 assign_m = _TAB_ASSIGN_RE.match(flat_expr)
@@ -1842,8 +2463,6 @@ def explore_dataframe(
                                     if title in tab_frames:
                                         tab_views[title] = {
                                             "display_df": display_df,
-                                            "sort_col": sort_col,
-                                            "sort_descending": sort_descending,
                                             "selected_row_idx": selected_row_idx,
                                             "row_offset": row_offset,
                                             "selected_col_idx": selected_col_idx,
@@ -1851,6 +2470,8 @@ def explore_dataframe(
                                         }
                                     tab_frames[t_name] = new_df
                                     tab_views.pop(t_name, None)
+                                    tab_filters.pop(t_name, None)
+                                    tab_sorts.pop(t_name, None)
                                     if assigned_source_path is not None:
                                         tab_sources[t_name] = assigned_source_path
                                     else:
@@ -1869,8 +2490,6 @@ def explore_dataframe(
                                         cmd_target_tab = title
                                     raw_df = new_df
                                     display_df = new_df
-                                    sort_col = None
-                                    sort_descending = False
                                     selected_row_idx = 0
                                     row_offset = 0
                                     selected_col_idx = 0
@@ -1934,8 +2553,13 @@ def explore_dataframe(
                     cmd_cursor = _line_col_to_cursor(c_lines, cur_li, len(c_lines[cur_li]))
                 elif key in ("backspace", "\x7f", "\b"):
                     if cmd_cursor > 0:
-                        cmd_buf = cmd_buf[: cmd_cursor - 1] + cmd_buf[cmd_cursor:]
-                        cmd_cursor -= 1
+                        del_n = 1
+                        if re.match(r"^%py(?:\s|$)", cmd_buf.lstrip()):
+                            c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
+                            if cur_ci >= 4 and c_lines[cur_li][:cur_ci] == " " * cur_ci and cur_ci % 4 == 0:
+                                del_n = 4
+                        cmd_buf = cmd_buf[: cmd_cursor - del_n] + cmd_buf[cmd_cursor:]
+                        cmd_cursor -= del_n
                 elif key == "\x12":  # Ctrl-R: reverse history search
                     hist_search_mode = True
                     hist_search_buf = ""
@@ -1949,8 +2573,6 @@ def explore_dataframe(
                     if title in tab_frames:
                         tab_views[title] = {
                             "display_df": display_df,
-                            "sort_col": sort_col,
-                            "sort_descending": sort_descending,
                             "selected_row_idx": selected_row_idx,
                             "row_offset": row_offset,
                             "selected_col_idx": selected_col_idx,
@@ -1963,32 +2585,33 @@ def explore_dataframe(
                     saved = tab_views.get(title)
                     if saved is not None:
                         display_df = saved["display_df"]
-                        sort_col = saved["sort_col"]
-                        sort_descending = saved["sort_descending"]
                         selected_row_idx = saved["selected_row_idx"]
                         row_offset = saved["row_offset"]
                         selected_col_idx = saved["selected_col_idx"]
                         col_offset = saved["col_offset"]
                     else:
                         display_df = raw_df
-                        sort_col = None
-                        sort_descending = False
                         selected_row_idx = 0
                         row_offset = 0
                         selected_col_idx = 0
                         col_offset = 0
                     if cmd_target_tab and title != cmd_target_tab:
                         notice_msg = f"Peeking '{title}' (running on '{cmd_target_tab}')"
-                elif key == "\t":  # Tab completion for CLI flags, column names (target + peeked tab), and tab aliases
-                    comp_cols: list[str] = []
-                    for t_df in (tab_frames.get(cmd_target_tab), tab_frames.get(title)):
-                        if t_df is not None:
-                            for col_c in t_df.columns:
-                                if col_c not in comp_cols:
-                                    comp_cols.append(col_c)
-                    cmd_buf, cmd_cursor, notice_msg = _complete_cmd_token(
-                        cmd_buf, cmd_cursor, comp_cols or list(raw_df.columns), tab_names, list(all_themes)
-                    )
+                elif key == "\t":  # Tab completion (or 4-space indent in %py leading whitespace)
+                    c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
+                    if re.match(r"^%py(?:\s|$)", cmd_buf.lstrip()) and c_lines[cur_li][:cur_ci].strip() == "":
+                        cmd_buf = cmd_buf[:cmd_cursor] + "    " + cmd_buf[cmd_cursor:]
+                        cmd_cursor += 4
+                    else:
+                        comp_cols: list[str] = []
+                        for t_df in (tab_frames.get(cmd_target_tab), tab_frames.get(title)):
+                            if t_df is not None:
+                                for col_c in t_df.columns:
+                                    if col_c not in comp_cols:
+                                        comp_cols.append(col_c)
+                        cmd_buf, cmd_cursor, notice_msg = _complete_cmd_token(
+                            cmd_buf, cmd_cursor, comp_cols or list(raw_df.columns), tab_names, list(all_themes)
+                        )
                 elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
                     if cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(cmd_buf)):
                         notice_msg = "Copied command to clipboard"
@@ -2141,11 +2764,9 @@ def explore_dataframe(
                 key in ("\t", "shift_tab", "[", "]")
                 or (len(key) == 1 and "1" <= key <= "9" and int(key) <= len(tab_names))
             ) and multi_table:
-                # Persist current tab's sort and cursor before switching
+                # Persist current tab's view and cursor before switching
                 tab_views[title] = {
                     "display_df": display_df,
-                    "sort_col": sort_col,
-                    "sort_descending": sort_descending,
                     "selected_row_idx": selected_row_idx,
                     "row_offset": row_offset,
                     "selected_col_idx": selected_col_idx,
@@ -2163,16 +2784,12 @@ def explore_dataframe(
                 saved = tab_views.get(title)
                 if saved is not None:
                     display_df = saved["display_df"]
-                    sort_col = saved["sort_col"]
-                    sort_descending = saved["sort_descending"]
                     selected_row_idx = saved["selected_row_idx"]
                     row_offset = saved["row_offset"]
                     selected_col_idx = saved["selected_col_idx"]
                     col_offset = saved["col_offset"]
                 else:
                     display_df = raw_df
-                    sort_col = None
-                    sort_descending = False
                     selected_row_idx = 0
                     row_offset = 0
                     selected_col_idx = 0
@@ -2180,33 +2797,88 @@ def explore_dataframe(
                 sel_anchor = None
                 sel_visual_mode = False
             elif key == "s":
-                # Sort toggle: asc -> desc -> natural order
+                # Cumulative multi-column sort toggle on focused column: asc -> desc -> remove
                 if total_cols > 0:
                     sel_anchor = None
                     sel_visual_mode = False
                     target_col = col_names[selected_col_idx]
-                    if sort_col == target_col:
-                        if not sort_descending:
-                            sort_descending = True
-                        else:
-                            sort_col = None
-                            sort_descending = False
+                    existing_i = next((i for i, (c, _) in enumerate(cur_sorts) if c == target_col), None)
+                    if existing_i is None:
+                        cur_sorts.append((target_col, False))
+                    elif not cur_sorts[existing_i][1]:
+                        cur_sorts[existing_i] = (target_col, True)
                     else:
-                        sort_col = target_col
-                        sort_descending = False
-                    display_df = raw_df.sort(sort_col, descending=sort_descending) if sort_col else raw_df
+                        cur_sorts.pop(existing_i)
+                    display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
                     selected_row_idx = 0
                     row_offset = 0
+                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="sort")
             elif key == "S":
-                # Direct sort descending on focused column
-                if total_cols > 0:
+                # Clear all sorts on active tab immediately
+                if cur_sorts:
+                    cur_sorts.clear()
+                    display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
                     sel_anchor = None
                     sel_visual_mode = False
-                    sort_col = col_names[selected_col_idx]
-                    sort_descending = True
-                    display_df = raw_df.sort(sort_col, descending=True)
                     selected_row_idx = 0
                     row_offset = 0
+                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="sort")
+                else:
+                    notice_msg = "No active sorts"
+            elif key == "f":
+                # Quick cell filter cycle on focused column: == -> != -> remove (AND-stacked per tab)
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    prev_entry = cur_filters.get(target_c)
+                    changed = False
+                    if prev_entry is not None:
+                        prev_op, prev_val = prev_entry
+                        if prev_op == "==":
+                            cur_filters[target_c] = ("!=", prev_val)
+                        else:
+                            cur_filters.pop(target_c, None)
+                        changed = True
+                    elif total_rows == 0:
+                        notice_msg = "No rows to filter on (press F to clear active filters)"
+                    else:
+                        cell_val = display_df[target_c][selected_row_idx]
+                        cur_filters[target_c] = ("==", cell_val)
+                        changed = True
+                    if changed:
+                        try:
+                            display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
+                            sel_anchor = None
+                            sel_visual_mode = False
+                            selected_row_idx = 0
+                            row_offset = 0
+                            notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="filter")
+                        except Exception as exc:
+                            if prev_entry is None:
+                                cur_filters.pop(target_c, None)
+                            else:
+                                cur_filters[target_c] = prev_entry
+                            notice_msg = f"Cannot filter '{target_c}': {str(exc).splitlines()[0]}"
+            elif key == "F":
+                # Clear all quick filters on active tab
+                if cur_filters:
+                    cur_filters.clear()
+                    display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
+                    sel_anchor = None
+                    sel_visual_mode = False
+                    selected_row_idx = 0
+                    row_offset = 0
+                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="filter")
+                else:
+                    notice_msg = "No active quick filters"
+            elif key == "\x19":
+                # Ctrl+y in table mode: copy runnable Pytae CLI snippet for active quick filters & sorts
+                cli_snippet = _build_pytae_view_cli(cur_filters, cur_sorts)
+                if not cli_snippet:
+                    notice_msg = "No active filters or sorts to copy"
+                elif copy_fn(cli_snippet):
+                    notice_msg = f"Copied CLI: {cli_snippet}"
+                else:
+                    notice_msg = "Clipboard unavailable"
             elif key == "enter":
                 # Peek full untruncated cell value in bottom drawer
                 if total_rows > 0 and total_cols > 0:
@@ -2264,6 +2936,70 @@ def explore_dataframe(
                 cmd_draft = ""
             elif key in ("i", "I"):
                 show_stats = not show_stats
+            elif key == "b":
+                # Instant column breakdown (frequency or 10-bin deciles for continuous numeric) -> [out] tab
+                if total_cols > 0 and total_rows > 0:
+                    target_c = col_names[selected_col_idx]
+                    try:
+                        bd_df = _build_column_breakdown(display_df, target_c)
+                        if title in tab_frames:
+                            tab_views[title] = {
+                                "display_df": display_df,
+                                "selected_row_idx": selected_row_idx,
+                                "row_offset": row_offset,
+                                "selected_col_idx": selected_col_idx,
+                                "col_offset": col_offset,
+                            }
+                        tab_frames["out"] = bd_df
+                        tab_views.pop("out", None)
+                        tab_filters.pop("out", None)
+                        tab_sorts.pop("out", None)
+                        tab_zoom.pop("out", None)
+                        tab_sources.pop("out", None)
+                        tab_cmds["out"] = f"breakdown({target_c})"
+                        if "out" not in tab_names:
+                            tab_names.append("out")
+                        multi_table = len(tab_names) > 1
+                        active_tab_idx = tab_names.index("out")
+                        title = "out"
+                        raw_df = bd_df
+                        display_df = bd_df
+                        selected_row_idx = 0
+                        row_offset = 0
+                        selected_col_idx = 0
+                        col_offset = 0
+                        sel_anchor = None
+                        sel_visual_mode = False
+                        show_stats = False
+                        notice_msg = f"Breakdown of '{target_c}' ({bd_df.shape[0]:,} groups from {total_rows:,} r)"
+                    except Exception as exc:
+                        notice_msg = f"Breakdown error on '{target_c}': {str(exc).splitlines()[0]}"
+            elif key == "z":
+                # Toggle zoom on focused column (expand past 38-char cap to full terminal width)
+                if total_cols > 0:
+                    target_c = col_names[selected_col_idx]
+                    if tab_zoom.get(title) == target_c:
+                        tab_zoom[title] = None
+                        notice_msg = f"Unzoomed '{target_c}'"
+                    else:
+                        tab_zoom[title] = target_c
+                        notice_msg = f"Zoomed '{target_c}' to full width"
+            elif key == "#":
+                # Jump to specific row and/or column
+                if total_cols > 0:
+                    sel_anchor = None
+                    sel_visual_mode = False
+                    show_stats = False
+                    shell_overlay = []
+                    jump_mode = True
+                    jump_buf = ""
+            elif key == "w":
+                # Save active filtered/sorted view to parquet/csv/xlsx/etc.
+                if total_cols > 0:
+                    show_stats = False
+                    shell_overlay = []
+                    save_mode = True
+                    save_buf = ""
             elif key == ",":
                 if total_cols > 0:
                     target_c = col_names[selected_col_idx]
@@ -2483,12 +3219,10 @@ def explore_dataframe(
                             tab_frames[title] = reloaded_df
                             tab_views.pop(title, None)
                             raw_df = reloaded_df
-                            if sort_col and sort_col in raw_df.columns:
-                                display_df = raw_df.sort(sort_col, descending=sort_descending)
-                            else:
-                                sort_col = None
-                                sort_descending = False
-                                display_df = raw_df
+                            for fc in [c for c in cur_filters if c not in raw_df.columns]:
+                                cur_filters.pop(fc, None)
+                            cur_sorts[:] = [(c, d) for c, d in cur_sorts if c in raw_df.columns]
+                            display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
                             chunk = pl.DataFrame()
                             gc.collect()
                             notice_msg = f"Reloaded '{title}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
@@ -2507,11 +3241,10 @@ def explore_dataframe(
                         if reloaded_df is not None:
                             tab_frames["out"] = reloaded_df
                             raw_df = reloaded_df
-                            display_df = (
-                                raw_df.sort(sort_col, descending=sort_descending)
-                                if (sort_col and sort_col in raw_df.columns)
-                                else raw_df
-                            )
+                            for fc in [c for c in cur_filters if c not in raw_df.columns]:
+                                cur_filters.pop(fc, None)
+                            cur_sorts[:] = [(c, d) for c, d in cur_sorts if c in raw_df.columns]
+                            display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
                             notice_msg = f"Re-ran '[out]' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
                     except Exception as exc:
                         notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
@@ -2528,6 +3261,9 @@ def explore_dataframe(
                     tab_cmds.pop("out", None)
                     tab_sources.pop("out", None)
                     tab_formats.pop("out", None)
+                    tab_filters.pop("out", None)
+                    tab_sorts.pop("out", None)
+                    tab_zoom.pop("out", None)
                     multi_table = len(tab_names) > 1
                     if title == "out":
                         title = last_source_tab if last_source_tab in tab_names else tab_names[0]
@@ -2536,16 +3272,12 @@ def explore_dataframe(
                         saved = tab_views.get(title)
                         if saved is not None:
                             display_df = saved["display_df"]
-                            sort_col = saved["sort_col"]
-                            sort_descending = saved["sort_descending"]
                             selected_row_idx = saved["selected_row_idx"]
                             row_offset = saved["row_offset"]
                             selected_col_idx = saved["selected_col_idx"]
                             col_offset = saved["col_offset"]
                         else:
                             display_df = raw_df
-                            sort_col = None
-                            sort_descending = False
                             selected_row_idx = 0
                             row_offset = 0
                             selected_col_idx = 0
@@ -2570,6 +3302,9 @@ def explore_dataframe(
                     tab_cmds.pop(closed_name, None)
                     tab_sources.pop(closed_name, None)
                     tab_formats.pop(closed_name, None)
+                    tab_filters.pop(closed_name, None)
+                    tab_sorts.pop(closed_name, None)
+                    tab_zoom.pop(closed_name, None)
                     multi_table = len(tab_names) > 1
                     if tab_names:
                         active_tab_idx = min(active_tab_idx, len(tab_names) - 1)
@@ -2580,16 +3315,12 @@ def explore_dataframe(
                         saved = tab_views.get(title)
                         if saved is not None:
                             display_df = saved["display_df"]
-                            sort_col = saved["sort_col"]
-                            sort_descending = saved["sort_descending"]
                             selected_row_idx = saved["selected_row_idx"]
                             row_offset = saved["row_offset"]
                             selected_col_idx = saved["selected_col_idx"]
                             col_offset = saved["col_offset"]
                         else:
                             display_df = raw_df
-                            sort_col = None
-                            sort_descending = False
                             selected_row_idx = 0
                             row_offset = 0
                             selected_col_idx = 0
@@ -2600,8 +3331,6 @@ def explore_dataframe(
                         last_source_tab = "empty"
                         raw_df = pl.DataFrame()
                         display_df = raw_df
-                        sort_col = None
-                        sort_descending = False
                         selected_row_idx = 0
                         row_offset = 0
                         selected_col_idx = 0

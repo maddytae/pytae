@@ -644,7 +644,8 @@ def test_explore_shift_tab_peek_preserves_locked_target(capsys):
     ])
     explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "pytae[ord]> " in out
+    assert "target: ord (peeking: cust)" in out
+    assert " pytae> " in out
     assert "Peeking 'cust' (running on 'ord')" in out
     assert copied == ["order_id\tamt\n2\t50"]
 
@@ -981,6 +982,297 @@ def test_explore_find_column_jump_always_scrolls_into_view(capsys):
         # The matched column's header and cell value must be visibly rendered in that exact frame
         assert col_name[:18] in matching_frames[-1], f"Header '{col_name}' off-screen on match {idx}/5"
         assert cell_val in matching_frames[-1], f"Cell '{cell_val}' off-screen on match {idx}/5"
+
+
+def test_explore_quick_filter_f_cycle_stack_nulls_and_clear_F(capsys):
+    """Verify `f` cycles == -> != (keeping nulls) -> clear, stacks across cols, handles nulls, and `F` clears all."""
+    df = pl.DataFrame(
+        {
+            "species": ["Adelie", "Gentoo", "Gentoo", None],
+            "island": ["Torgersen", "Biscoe", "Dream", "Biscoe"],
+            "mass": [3700, 5000, 4800, 4200],
+        }
+    )
+    other = pl.DataFrame({"species": ["Chinstrap"], "island": ["Dream"], "mass": [3900]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "down",   # row 1: species='Gentoo', island='Biscoe'
+        "f",      # 1st f on species: species == 'Gentoo' (2 rows)
+        "a",      # copy filtered table (2 rows)
+        "right",  # move to island ('Biscoe')
+        "f",      # stack island == 'Biscoe' (1 row: Gentoo + Biscoe)
+        "a",      # copy stacked table (1 row)
+        "left",   # back to species
+        "f",      # 2nd f on species: flip to species != 'Gentoo' (with island=='Biscoe' -> keeps None/Biscoe row!)
+        "a",      # copy (1 row: None, Biscoe, 4200)
+        "\t",     # switch to tab 2 ('other'): must NOT be filtered
+        "a",      # copy tab 2 (1 row: Chinstrap)
+        "\t",     # back to tab 1: filters must still be active
+        "F",      # clear all quick filters (back to 4 rows)
+        "a",      # copy all 4 rows
+        "down",
+        "down",
+        "down",   # row 3: species=None
+        "f",      # 1st f on null: species is null (1 row)
+        "a",
+        "f",      # 2nd f on null: species not null (3 rows)
+        "a",
+        "f",      # 3rd f on null: clear (4 rows)
+        "Q",
+    ])
+    explore_dataframe(
+        df,
+        title="penguins",
+        tables={"penguins": df, "other": other},
+        input_fn=lambda: next(keys),
+        clipboard_fn=_mock_copy,
+    )
+    out = capsys.readouterr().out
+    assert "-filter \"species == 'Gentoo'\" (2 r)" in out
+    assert "-filter \"species == 'Gentoo' and island == 'Biscoe'\" (1 r)" in out
+    assert "-filter \"species != 'Gentoo' and island == 'Biscoe'\" (1 r)" in out
+    assert "Cleared all filters (4 r)" in out
+    assert '-filter "species.isna()" (1 r)' in out
+    assert '-filter "species.notna()" (3 r)' in out
+    # Verify exact row counts copied at each stage
+    assert [len(c.splitlines()) for c in copied] == [2, 1, 1, 1, 4, 1, 3]
+    # Verify species != 'Gentoo' kept the null row!
+    assert copied[2] == "\tBiscoe\t4200"
+
+
+def test_explore_cumulative_sort_s_and_clear_S(capsys):
+    """Verify `s` cycles asc->desc->remove cumulatively across cols, shows priority marks, and `S` clears all."""
+    df = pl.DataFrame(
+        {
+            "grp": ["B", "A", "B", "A"],
+            "val": [10, 20, 30, 5],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "s",      # 1st tap on grp -> grp (asc)
+        "right",  # move to val
+        "s",      # 1st tap on val -> grp (asc), val (asc)
+        "s",      # 2nd tap on val -> grp (asc), val (desc)
+        "\x19",   # Ctrl+y copies runnable -arrange snippet
+        "a",      # copy sorted table: A/20, A/5, B/30, B/10
+        "s",      # 3rd tap on val -> remove val; grp (asc) remains
+        "s",      # add val (asc) again
+        "S",      # clear all sorts -> original order B/10, A/20, B/30, A/5
+        "a",      # copy original order
+        "Q",
+    ])
+    explore_dataframe(df, title="sort_tbl", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert '-arrange "grp"' in out
+    assert '-arrange "grp, val"' in out
+    assert '-arrange "grp, val desc"' in out
+    assert "▲1" in out
+    assert "▼2" in out
+    assert "Cleared all sorts" in out
+    assert copied[0] == '-arrange "grp, val desc"'
+    assert copied[1] == "A\t20\nA\t5\nB\t30\nB\t10"
+    assert copied[2] == "B\t10\nA\t20\nB\t30\nA\t5"
+
+
+def test_explore_breakdown_b_categorical_and_continuous_numeric(capsys):
+    """Verify `b` produces frequency breakdown for strings and 10-bin deciles for continuous numeric cols."""
+    df = pl.DataFrame(
+        {
+            "grp": ["A", "B", "A", "A", "C"] * 20,
+            "score": [float(i) if i % 25 != 0 else None for i in range(100)],
+        }
+    )
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "b",      # breakdown on 'grp' (categorical) -> opens [out]
+        "A",      # copy [out] with headers
+        "x",      # close [out], back to main tab
+        "right",  # focus 'score' (96 unique floats + 4 nulls)
+        "b",      # breakdown on 'score' (continuous numeric -> 10 bins + null row)
+        "A",      # copy [out] with headers
+        "Q",
+    ])
+    explore_dataframe(df, title="bd_tbl", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "Breakdown of 'grp' (3 groups from 100 r)" in out
+    assert "Breakdown of 'score'" in out
+    # Categorical breakdown: header + A(60, 60.0%), B(20), C(20)
+    cat_lines = copied[0].splitlines()
+    assert cat_lines[0] == "grp\tcount\tpct\tcum_pct"
+    assert cat_lines[1].startswith("A\t60\t60.0\t60.0")
+    # Continuous numeric breakdown: header + 10 bins + (null/NaN) row
+    num_lines = copied[1].splitlines()
+    assert num_lines[0] == "bin\tmin\tmax\tcount\tpct\tcum_pct"
+    assert any("(null/NaN)\t\t\t4\t4.0" in ln for ln in num_lines)
+
+
+def test_explore_zoom_z_jump_hash_and_save_w(tmp_path, capsys):
+    """Verify `z` zooms column width, `#` jumps to row/col, and `w` saves active filtered/sorted view."""
+    long_val = "PREFIX_" + ("X" * 45) + "_END"  # 56 chars (> 38 cap)
+    df = pl.DataFrame(
+        {
+            "id": list(range(1, 61)),
+            "tag": ["keep" if i % 2 == 0 else "drop" for i in range(1, 61)],
+            "notes": [long_val if i == 1 else f"row_{i}" for i in range(1, 61)],
+        }
+    )
+    out_csv = tmp_path / "nested" / "subset.csv"
+    out_pq = tmp_path / "subset.parquet"
+
+    keys = iter([
+        "right",
+        "right",  # focus 'notes' (col 3)
+        "z",      # zoom 'notes' -> full 56-char string visible
+        "z",      # unzoom 'notes'
+        "#",
+        *list("50,tag"),
+        "enter",  # jump to row 50, col 'tag' (value 'keep')
+        "f",      # filter tag == 'keep' (30 rows)
+        "left",   # focus 'id'
+        "s",
+        "s",      # sort id desc (60, 58, ..., 2)
+        "w",
+        *list(str(out_csv)),
+        "enter",
+        "w",
+        *list(str(out_pq)),
+        "enter",
+        "Q",
+    ])
+    explore_dataframe(df, title="ops", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "Zoomed 'notes' to full width" in out
+    assert "Unzoomed 'notes'" in out
+    assert long_val in out
+    assert "Jumped to row 50, col 2/3 ('tag')" in out
+    assert out_csv.exists()
+    assert out_pq.exists()
+    saved_csv = pl.read_csv(out_csv)
+    saved_pq = pl.read_parquet(out_pq)
+    assert saved_csv.shape == (30, 3)
+    assert saved_csv["id"].to_list()[:3] == [60, 58, 56]
+    assert saved_pq.shape == (30, 3)
+    assert saved_pq["id"].to_list()[:3] == [60, 58, 56]
+
+
+def test_explore_find_exact_quotes_and_case_sensitive_regex(capsys):
+    """Verify `/` supports plain ci-sub, `\"exact\"` ci-exact, `~regex`, and `null` matching."""
+    df = pl.DataFrame(
+        {
+            "code": ["us", "US", "USA", "eu_us", None],
+            "Rev_USD": [1, 2, 3, 4, 5],
+            "rev_eur": [5, 6, 7, 8, 9],
+        }
+    )
+    keys = iter([
+        "/",
+        *list('"us"'),
+        "enter",  # ci exact -> 2 matches ("us", "US"), NOT "USA" or "eu_us"
+        "/",
+        *list("null"),
+        "enter",  # matches actual null cell (row 5)
+        "/",
+        *list("~^US$"),
+        "enter",  # case-sensitive exact regex -> 1 match ("US")
+        "/",
+        "\t",     # col -> all
+        "\t",     # all -> header
+        *list("~^Rev_"),
+        "enter",  # case-sensitive header regex -> only 'Rev_USD' (not 'rev_eur')
+        "/",
+        *list("~[unclosed"),
+        "enter",  # invalid regex -> clean error message
+        "Q",
+    ])
+    explore_dataframe(df, title="re_tbl", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "Match 1/2 in 'code'" in out
+    assert "Match 1/1 in 'code'" in out
+    assert "Column 'Rev_USD'" in out
+    assert "Invalid regex:" in out
+
+
+def test_explore_py_and_sql_magics_persistent_ns_and_auto_tabs(capsys):
+    """Verify `%py` persists imports/vars, auto-creates tabs on `foo = <df>`, and `%sql` runs multi-line SQL."""
+    df = pl.DataFrame({"grp": ["A", "B", "A"], "val": [10, 20, 30]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    def _type_multiline(text: str) -> list[str]:
+        seq: list[str] = []
+        for ch in text:
+            seq.append("enter" if ch == "\n" else ch)
+        return seq
+
+    keys = iter([
+        ":",
+        # 1) %py: import math + persist scalar k = 5
+        *_type_multiline("%py\nimport math\nk = 5"),
+        "\x04",
+        # 2) %py: reuse math & k without re-importing, assign foo = DataFrame -> auto-creates tab 'foo'
+        *_type_multiline("%py\nfoo = df.mutate(scaled=f'val * {int(math.sqrt(25)) + k}')"),
+        "\x04",
+        "esc",  # exit cmd mode to copy active 'foo' tab
+        "A",    # copy 'foo' with headers
+        ":",
+        # 3) %sql: multi-line SQL with no outer quotes across tabs -> creates tab 'agg_sql'
+        *_type_multiline("agg_sql = %sql\nSELECT grp, SUM(scaled) AS tot\nFROM foo\nGROUP BY grp\nORDER BY grp"),
+        "\x04",
+        "esc",
+        "A",    # copy 'agg_sql' with headers
+        "Q",
+    ])
+    explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "%py ok" in out
+    assert "%py updated tab(s): foo" in out
+    assert "%sql -> 'agg_sql' (2 r x 2 c)" in out
+    assert copied[0] == "grp\tval\tscaled\nA\t10\t100\nB\t20\t200\nA\t30\t300"
+    assert copied[1] == "grp\ttot\nA\t400\nB\t200"
+
+
+def test_explore_py_auto_indent_tab_and_smart_dedent(capsys):
+    """Verify `%py` auto-indents 4 spaces after `:`, smart-dedents on Backspace, and runs on double-Enter."""
+    df = pl.DataFrame({"x": [1, 2, 3]})
+    keys = iter([
+        ":",
+        *list("%py"),
+        "enter",
+        *list("total = 0"),
+        "enter",
+        *list("for i in range(5):"),
+        "enter",  # auto-indents 4 spaces
+        *list("total += i"),
+        "enter",  # preserves 4 spaces
+        "backspace",  # smart-dedents 4 spaces back to col 0
+        *list("print(f'SUM={total}')"),
+        "enter",
+        "enter",  # double-Enter executes!
+        "esc",    # return to table mode
+        "Q",
+    ])
+    explore_dataframe(df, title="indent_tbl", input_fn=lambda: next(keys))
+    out = capsys.readouterr().out
+    assert "SUM=10" in out
 
 
 def test_tui_browser_fallback_empty_table():
