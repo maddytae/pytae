@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import re
+
 import polars as pl
 import pytest
 
 from pytae.explore import explore_dataframe
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
 
 
 def test_tui_browser_smoke_with_keys(capsys):
@@ -22,7 +30,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     keys = iter(["down", "right", "s", "s", "s", "esc", "q", "Q"])
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
-    assert "PYTAE -i (default) :: test_table" in captured.out
+    assert " test_table  (5 r x 3 c," in _strip_ansi(captured.out)
     assert "5 r x 3 c" in captured.out
     assert "col 1/3)" in captured.out
     assert "Press 'Q' (Shift+q) or Ctrl+C to exit" in captured.out
@@ -72,10 +80,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     ])
     explore_dataframe(df, title="cmd_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "▸2:out (3 r x 3 c" in out
-    assert "▸2:out (2 r x 1 c" in out
+    plain_out = _strip_ansi(out)
+    assert " out  (3 r x 3 c" in plain_out
+    assert " out  (2 r x 1 c" in plain_out
     assert "unknown column(s): 'nonexistent_col'" in out
-    assert "cmd_test (5 r x 3 c," in out
+    assert " cmd_test  (5 r x 3 c," in plain_out
     assert "Q\x1b[0;90m Exit" in out
 
 
@@ -196,7 +205,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     explore_dataframe(df, title="cursor_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
-    assert "▸2:out (2 r x 2 c" in out
+    assert " out  (2 r x 2 c" in _strip_ansi(out)
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -274,9 +283,14 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
         clipboard_fn=_mock_copy,
     )
     out = capsys.readouterr().out
-    assert "▸1:ord | 2:cust" in out
-    assert "1:ord | ▸2:cust" in out
-    assert "▸3:out (2 r x 4 c" in out
+    plain_out = _strip_ansi(out)
+    from pytae.explore import _THEMES
+
+    hdr_sel = _THEMES["default"].header_sel
+    assert f"{hdr_sel} ord \x1b[0m" in out
+    assert " ord │ cust " in plain_out
+    assert f"{hdr_sel} cust \x1b[0m" in out
+    assert " out  (2 r x 4 c" in plain_out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -286,7 +300,7 @@ def test_tui_browser_many_tabs_windowing():
 
     names = [f"table_{i}" for i in range(1, 16)]
     bar = _format_tab_bar(names, active_idx=7, max_chars=36)
-    assert "▸8:table_8" in bar
+    assert "▸table_8" in bar
     assert "(8/15)" in bar
     assert "…" in bar
 
@@ -343,8 +357,9 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
     ])
     explore_dataframe(base_df, title="base", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "▸2:sub" in out
-    assert "▸3:ext" in out
+    plain_out = _strip_ansi(out)
+    assert " sub " in plain_out
+    assert " ext " in plain_out
     assert copied == ["id\tval\ttag\n2\t20\ty"]
 
 
@@ -357,9 +372,10 @@ def test_explore_close_tab_with_X(capsys):
     keys = iter(["X", "X", "Q"])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "PYTAE -i (default) :: t2 (2 r x 1 c," in out
+    plain_out = _strip_ansi(out)
+    assert " t2  (2 r x 1 c," in plain_out
     assert "Closed 't2' (freed " in out
-    assert "PYTAE -i (default) :: (no tables loaded)" in out
+    assert "(no tables loaded)" in plain_out
 
 
 def test_explore_hist_and_freq_render_in_grid(capsys):
@@ -380,9 +396,10 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     ])
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "▸2:out (10 r x 3 c" in out
+    plain_out = _strip_ansi(out)
+    assert " out  (10 r x 3 c" in plain_out
     assert "Distribution" in out
-    assert "▸2:out (3 r x 3 c" in out
+    assert " out  (3 r x 3 c" in plain_out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -550,7 +567,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert "▸2:out (2 r x 4 c" in out
+    assert " out  (2 r x 4 c" in _strip_ansi(out)
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -615,14 +632,14 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
     ])
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "PYTAE -i (default) :: (no tables loaded)" in out
+    assert "(no tables loaded)" in out
     assert "PYTAE -i QUICK HELP" in out
     assert "Closed 't' (freed " in out
-    assert "PYTAE -i (default) :: p (344 r x 7 c," in out
+    assert " p  (344 r x 7 c," in _strip_ansi(out)
 
 
-def test_explore_shift_tab_peek_preserves_locked_target(capsys):
-    """Verify Shift+Tab inside `:` peeks at another table while keeping the command target locked."""
+def test_explore_ctrl_w_tab_switches_target_table(capsys):
+    """Verify switching tabs via Ctrl+w + Tab updates `target:` automatically (ignoring [out])."""
     ord_df = pl.DataFrame({"order_id": [1, 2], "amt": [10, 50]})
     cust_df = pl.DataFrame({"cid": [1, 2], "name": ["Alice", "Bob"]})
     copied: list[str] = []
@@ -631,23 +648,24 @@ def test_explore_shift_tab_peek_preserves_locked_target(capsys):
         copied.append(text)
         return True
 
-    # Start on 'ord', open ':', peek at 'cust' with Shift+Tab, run -filter on 'amt' (exists ONLY in 'ord'!)
     keys = iter([
-        ":",
-        "shift_tab",  # peek 'cust' while prompt stays locked to pytae[ord]>
-        *'-filter "amt > 20"',
+        ":",          # opens on 'ord' (target: ord)
+        "\x17",       # Ctrl+w -> table focus
+        "\t",         # Tab -> switch to 'cust' (target automatically becomes 'cust')
+        "\x17",       # Ctrl+w -> back to pytae>
+        *'-filter "name == \'Bob\'"',
         "enter",
         "enter",
         "esc",
-        "A",  # copy resulting [out] table -> should be the filtered 'ord' row!
+        "A",          # copy resulting [out] table -> should be the filtered 'cust' row!
         "Q",
     ])
     explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "target: ord (peeking: cust)" in out
+    assert "target: ord" in out
+    assert "target: cust" in out
     assert " pytae> " in out
-    assert "Peeking 'cust' (running on 'ord')" in out
-    assert copied == ["order_id\tamt\n2\t50"]
+    assert copied == ["cid\tname\n2\tBob"]
 
 
 def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
@@ -667,7 +685,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "Q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert "▸2:out (2 r x 1 c" in out
+    assert " out  (2 r x 1 c" in _strip_ansi(out)
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -727,11 +745,11 @@ def test_explore_theme_command_and_persistence(tmp_path, capsys):
     keys2 = iter([":", *"theme nord", "enter", "enter", "esc", "Q"])
     explore_dataframe(df, title="th2", input_fn=lambda: next(keys2), theme_path=theme_file)
     out2 = capsys.readouterr().out
-    assert "PYTAE -i (light) :: th2" in out2
+    plain_out2 = _strip_ansi(out2)
+    assert " th2  (" in plain_out2
     assert _THEMES["light"].banner in out2
     assert (tmp_path / "themes.json").is_file()
     assert "Theme set to 'nord' (saved)" in out2
-    assert "PYTAE -i (nord) :: th2" in out2
     assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from bundled nord theme
 
 
@@ -807,7 +825,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert "▸2:out (2 r x 12 c" in out
+    assert " out  (2 r x 12 c" in _strip_ansi(out)
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -1033,12 +1051,12 @@ def test_explore_quick_filter_f_cycle_stack_nulls_and_clear_F(capsys):
         clipboard_fn=_mock_copy,
     )
     out = capsys.readouterr().out
-    assert "-filter \"species == 'Gentoo'\" (2 r)" in out
-    assert "-filter \"species == 'Gentoo' and island == 'Biscoe'\" (1 r)" in out
-    assert "-filter \"species != 'Gentoo' and island == 'Biscoe'\" (1 r)" in out
+    assert "-filter \"species == 'Gentoo'\" (2 r · Ctrl+y copy)" in out
+    assert "-filter \"species == 'Gentoo' and island == 'Biscoe'\" (1 r · Ctrl+y copy)" in out
+    assert "-filter \"species != 'Gentoo' and island == 'Biscoe'\" (1 r · Ctrl+y copy)" in out
     assert "Cleared all filters (4 r)" in out
-    assert '-filter "species.isna()" (1 r)' in out
-    assert '-filter "species.notna()" (3 r)' in out
+    assert '-filter "species.isna()" (1 r · Ctrl+y copy)' in out
+    assert '-filter "species.notna()" (3 r · Ctrl+y copy)' in out
     # Verify exact row counts copied at each stage
     assert [len(c.splitlines()) for c in copied] == [2, 1, 1, 1, 4, 1, 3]
     # Verify species != 'Gentoo' kept the null row!
@@ -1273,6 +1291,61 @@ def test_explore_py_auto_indent_tab_and_smart_dedent(capsys):
     explore_dataframe(df, title="indent_tbl", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "SUM=10" in out
+
+
+def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
+    """Verify `Ctrl+w` switches focus to the table pane (f/s work) while keeping the split & draft open."""
+    df = pl.DataFrame({"grp": ["A", "B", "A"], "val": [10, 20, 30]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        ":",
+        *list("-filter \"grp == '"),  # half-written command draft!
+        "\x17",   # Ctrl+w -> focus moves to table pane while split & draft stay visible
+        "f",      # filter table in-place on grp == 'A' (2 rows)
+        "right",  # focus 'val'
+        "s",
+        "s",      # sort val desc (30, 10)
+        "a",      # copy filtered+sorted table while split is open
+        "\x17",   # Ctrl+w -> back to pytae> with exact draft preserved!
+        *list("B'\""),  # finish typing the command!
+        "\x04",   # execute -filter "grp == 'B'" -> [out] (1 row: B, 20)
+        "esc",    # close cmd pane
+        "a",      # copy [out]
+        "Q",
+    ])
+    explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "TABLE FOCUS (Ctrl+w: cmd) · target: sales" in out
+    assert copied[0] == "A\t30\nA\t10"
+    assert copied[1] == "B\t20"
+
+
+def test_explore_g_cycles_four_corners_clockwise(capsys):
+    """Verify `g` walks (R1,C1) -> (R1,Clast) -> (Rlast,Clast) -> (Rlast,C1) -> (R1,C1)."""
+    df = pl.DataFrame({"c1": ["TL", "M1", "BL"], "c2": ["TM", "MM", "BM"], "c3": ["TR", "M3", "BR"]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "down",
+        "right",  # start in middle ('MM')
+        "g", "c",  # (R1, C1) -> 'TL'
+        "g", "c",  # (R1, Clast) -> 'TR'
+        "g", "c",  # (Rlast, Clast) -> 'BR'
+        "g", "c",  # (Rlast, C1) -> 'BL'
+        "g", "c",  # back to (R1, C1) -> 'TL'
+        "Q",
+    ])
+    explore_dataframe(df, title="corners", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    assert copied == ["TL", "TR", "BR", "BL", "TL"]
 
 
 def test_tui_browser_fallback_empty_table():
