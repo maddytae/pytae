@@ -66,7 +66,7 @@ from .ui import (
 
 
 def _release_os_memory() -> None:
-    """Run Python GC and ask the OS allocator (macOS/Linux) to return freed pages to the OS."""
+    """Run Python GC and ask the OS allocator (macOS/Linux/Windows) to return freed pages to the OS."""
     gc.collect()
     try:
         import ctypes
@@ -77,6 +77,22 @@ def _release_os_memory() -> None:
         elif sys.platform.startswith("linux"):
             libc = ctypes.CDLL("libc.so.6")
             libc.malloc_trim(0)
+        elif sys.platform == "win32":
+            try:
+                ctypes.CDLL("ucrtbase")._heapmin()
+            except Exception:
+                pass
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None:
+                k32 = windll.kernel32
+                k32.GetCurrentProcess.restype = ctypes.c_void_p
+                k32.SetProcessWorkingSetSize.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                    ctypes.c_size_t,
+                ]
+                proc = k32.GetCurrentProcess()
+                k32.SetProcessWorkingSetSize(proc, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
     except Exception:
         pass
 
