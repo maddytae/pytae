@@ -31,7 +31,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table  (col 1/3)" in _strip_ansi(captured.out)
-    assert "\x1b[38;5;248;40m > \x1b[0m" in captured.out
+    assert "\x1b[2;37;40m > \x1b[0m" in captured.out
     assert "Press Q twice (Shift+q, Q) to exit" in captured.out
 
 

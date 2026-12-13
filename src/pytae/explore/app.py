@@ -891,7 +891,7 @@ def explore_dataframe(
                 rem_for_cwd = max(8, term_hdr_w - 5)
                 cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
                 term_pill_txt = f" {cwd_lbl} "
-                term_pill_style = "\x1b[1;97;40m" if cmd_mode else "\x1b[38;5;248;40m"
+                term_pill_style = "\x1b[1;97;40m" if cmd_mode else "\x1b[2;37;40m"
                 term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
                 left_used = 1 + len(term_pill_txt)
                 left_pad = " " * max(1, term_hdr_w - left_used)

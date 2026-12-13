@@ -11,7 +11,7 @@ _EXCEL_MAX_ROWS = 1_048_576
 _DEFAULT_HISTORY_LIMIT = 10_000
 _OUTPUT_TAB = ">"
 _TOP_BANNER_STYLE = "\x1b[97;40m"  # crisp white text on black background
-_TAB_ACTIVE_STYLE = "\x1b[1;30;48;5;250m"  # bold black on crisp light-grey pill (matches selected cell/col)
+_TAB_ACTIVE_STYLE = "\x1b[1;97;100m"  # bold bright white on clean grey background
 
 
 @dataclass(frozen=True)
