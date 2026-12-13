@@ -891,7 +891,7 @@ def explore_dataframe(
                 rem_for_cwd = max(8, term_hdr_w - 5)
                 cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
                 term_pill_txt = f" {cwd_lbl} "
-                term_pill_style = "\x1b[1;97;40m" if cmd_mode else "\x1b[2;37;40m"
+                term_pill_style = "\x1b[1;97;40m" if cmd_mode else "\x1b[38;5;248;40m"
                 term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
                 left_used = 1 + len(term_pill_txt)
                 left_pad = " " * max(1, term_hdr_w - left_used)
@@ -969,9 +969,22 @@ def explore_dataframe(
                         if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
                         else theme.notice
                     )
-                    n_txt = f" {notice_msg}"[:left_w]
-                    left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
-                    notice_rows = 1
+                    max_split_n = min(3, max(1, prompt_extra - 1))
+                    if (cur_filters or cur_sorts) and notice_msg.startswith(("-filter", "-arrange")):
+                        split_notice = _format_view_cli_notice(
+                            cur_filters, cur_sorts, total_rows, left_w, max_lines=max_split_n
+                        )
+                    elif notice_msg.startswith("Copied CLI: ") and (cur_filters or cur_sorts):
+                        split_notice = _format_copied_cli_notice(
+                            _build_pytae_view_cli(cur_filters, cur_sorts), left_w
+                        )
+                    else:
+                        split_notice = notice_msg
+                    split_n_lines = split_notice.splitlines()[:max_split_n]
+                    for sn_ln in split_n_lines:
+                        n_txt = f" {sn_ln}"[:left_w]
+                        left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
+                    notice_rows = len(split_n_lines)
                 elif prompt_extra >= 2:
                     left_rendered.append(("", 0))
                     notice_rows = 1

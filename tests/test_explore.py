@@ -31,7 +31,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table  (col 1/3)" in _strip_ansi(captured.out)
-    assert "\x1b[2;37;40m > \x1b[0m" in captured.out
+    assert "\x1b[38;5;248;40m > \x1b[0m" in captured.out
     assert "Press Q twice (Shift+q, Q) to exit" in captured.out
 
 
@@ -2180,7 +2180,7 @@ def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypa
     assert copied_msg.startswith("Copied CLI: …")
     assert copied_msg.endswith('body_mass_grams desc"')
 
-    # End-to-end TUI check at narrow 60-col width
+    # End-to-end TUI check at narrow 60-col width (both 100% table view and split view via `:` + Ctrl+w)
     monkeypatch.setattr(
         "pytae.explore.shutil.get_terminal_size",
         lambda fallback=(80, 24): os.terminal_size((60, 24)),
@@ -2197,8 +2197,11 @@ def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypa
         "right",
         "f",      # filter island_name == 'Torgersen'
         "right",
-        "s", "s", # sort body_mass_grams desc
+        "s", "s", # sort body_mass_grams desc -> spills onto 2+ lines at 60 cols
+        ":",      # open split
+        "\x17",   # Ctrl+w -> table focus with split open (should also spill cleanly!)
         "\x19",   # Ctrl+y copies FULL command, shows 1-line left-truncated notice
+        "esc",    # close split
         "Q", "Q",
     ])
     explore_dataframe(
@@ -2211,4 +2214,5 @@ def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypa
     assert copied == [
         '-filter "species_name == \'Adelie\' and island_name == \'Torgersen\'" -arrange "body_mass_grams desc"'
     ]
+    assert '-arrange "body_mass_grams desc"' in plain
     assert "Copied CLI: …" in plain

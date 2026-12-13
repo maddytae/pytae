@@ -61,7 +61,7 @@ def _format_tab_bar_ansi(
     if not tab_names:
         return "", 0
     reg_active_style = _TAB_ACTIVE_STYLE if pane_focused else "\x1b[1;4;97;40m"
-    inactive_style = "\x1b[2;37;40m"
+    inactive_style = "\x1b[38;5;248;40m"
 
     def _style_tab(lbl: str, is_active: bool) -> str:
         st = reg_active_style if is_active else inactive_style
