@@ -127,32 +127,7 @@ class _Pipeline:
 
         lf = self.polars_lazy_frame()
         if isinstance(lf, pl.LazyFrame):
-            try:
-                self._pldf = lf.collect()
-            except (
-                pl.exceptions.ComputeError,
-                pl.exceptions.ColumnNotFoundError,
-                pl.exceptions.InvalidOperationError,
-                pl.exceptions.SchemaError,
-                ValueError,
-                TypeError,
-            ):
-                raise
-            except Exception:
-                if self._reader is not None and hasattr(self._reader, "to_polars"):
-                    try:
-                        self._pldf = self._reader.to_polars(
-                            columns=self._pending_exact, nrows=self._nrows
-                        )
-                    except Exception:
-                        if self._pandas_df is not None:
-                            self._pldf = pl.from_pandas(self._pandas_df)
-                        else:
-                            raise
-                elif self._pandas_df is not None:
-                    self._pldf = pl.from_pandas(self._pandas_df)
-                else:
-                    raise
+            self._pldf = lf.collect()
         return self._pldf
 
     def apply_select(self, names: list[str], kwargs: dict) -> str | None:

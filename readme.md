@@ -178,7 +178,7 @@ Inside `-i`:
 - **`f` / `F` & `s` / `S`**: AND-stacked quick cell filter (`==` → `!=` keeping nulls → remove) and cumulative multi-column sort (`▲1`/`▼2`), with live runnable `-filter ... -arrange ...` CLI bar (`Ctrl+y` copies full CLI)
 - **`i`**: Inline column stats drawer (2nd tap `i` promotes full `freq` or 10-bin `hist` with ASCII bars to `>`); **`?`**: Quick-help drawer
 - **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (focused col → all formats, filters, sorts & zoom)
-- **`v` / `Shift+Arrows` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
+- **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
 - **`X`**: Clear `>` output or close active table tab & release OS RAM; **`Q Q`** (`Shift+q` twice): Accident-proof exit (`q`, `Esc`, `Ctrl+c`, `Ctrl+z` never exit)
 
 ---

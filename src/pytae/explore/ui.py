@@ -224,7 +224,7 @@ def _format_help_overlay() -> list[str]:
         ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
         " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
-        " Select: v cycle Block / Row / Col (+ Arrows)   Shift+Arrows   Esc clear",
+        " Select: v cycle Block / Row / Col (+ Arrows)   Esc snap back to anchor",
         " Copy:   c cell or selection (with headers)   a all rows (with headers)   E export   Ctrl+y CLI",
         " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",

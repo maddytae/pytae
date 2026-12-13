@@ -600,19 +600,19 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         description=(
             "Launches an interactive full-screen alternate-screen buffer data explorer.\n"
             "- Bare `pytae -i` opens directly into the `pytae>` prompt so you can run `!ls`/`!cd` or load tables (`p = sample:penguins`, `df = file.parquet`).\n"
-            "- Sticky row index and column header pins while scrolling with arrow keys, mouse/trackpad scroll & cell click, PageUp/PageDown, `[`/`]` column paging, `g` 4-corner cycle, `G` jump `row,col`, and vi keys (h/j/k/l, u/d).\n"
+            "- Sticky row index and column header pins while scrolling with arrow keys, PageUp/PageDown, `[`/`]` column paging, `g` 4-corner cycle, `G` jump `row,col`, and vi keys (h/j/k/l, u/d).\n"
             "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -i`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), switch real tables with `Tab`/`Shift+Tab`, and toggle the pinned `>` output tab with `o`.\n"
             "- On-demand 60/40 `:` Terminal + live `Variables` HUD (75/25 split on wide terminals): run Pytae CLI pipelines, `%py` (persistent Python namespace with DataFrame auto-tabbing and `@var` expansion/inspection), `%sql` (quote-free multi-line SQL), and `!shell` commands. `2xEnter`/`Ctrl+d` runs, `Ctrl+w` moves focus to Table, `:` returns to Terminal preserving draft, `Ctrl+r` searches persistent history (`~/.pytae/history.json`), `Ctrl+c` clears draft, and `Esc` returns to 100% Table view.\n"
             "- Quick find & cell peek: press `/` (`abc` substring, `\"exact\"`, `~regex`, `null`; `Tab` cycles col -> all -> header; `n`/`N` cycles matches), `z` zooms column width, and `Enter` peeks a cell's full untruncated value.\n"
             "- Live exploration: `f`/`F` AND-stacked quick cell filter (`==` -> `!=` keeping nulls -> remove), `s`/`S` cumulative multi-column sort (`▲1`/`▼2`), `Ctrl+y` copies the runnable `-filter ... -arrange ...` CLI snippet, and `i` opens column stats (2nd tap promotes full `freq` or 10-bin `hist` to `>`).\n"
             "- Per-tab instant formatting on the focused column: `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`-`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), and `0` universal reset (focused col -> all formats, filters, sorts & zoom).\n"
-            "- Selection, copy & export: `v` cycles **Block -> Full Row -> Full Column -> Off** (+ `Shift+Arrows`) with live `Count`/`Sum`/`Avg` math; `c` copies cell or highlighted selection (with headers), `a` copies all visible/filtered rows (with headers), `E` exports raw typed data to disk, `X` closes active tab & frees OS RAM (or clears `>`), `?` toggles quick help, and `Q Q` (`Shift+q` twice) exits safely."
+            "- Selection, copy & export: `v` cycles **Block -> Full Row -> Full Column -> Off** with live `Count`/`Sum`/`Avg` math; `c` copies cell or highlighted selection (with headers), `a` copies all visible/filtered rows (with headers), `E` exports raw typed data to disk, `X` closes active tab & frees OS RAM (or clears `>`), `?` toggles quick help, and `Q Q` (`Shift+q` twice) exits safely."
         ),
         options=[
             "Arrow keys / h,j,k,l / [,] / g / G : Move cursor (`[`/`]` page cols, `g` 4-corner cycle, `G` jump row,col, `Enter` peek cell).",
             "Tab / Shift+Tab / o : Cycle real table tabs (`Tab`/`Shift+Tab`) or toggle pinned `>` output tab (`o`).",
             ": / Ctrl+w / Esc : Open/focus 60/40 `pytae>` Terminal + Variables HUD (`:`), move focus to Table (`Ctrl+w`), or close back to 100% Table (`Esc`).",
-            "v / Shift+Arrows : Cycle selection Block -> Row -> Col -> Off with live Count/Sum/Avg (`Esc` snaps back to anchor cell).",
+            "v : Cycle selection Block -> Row -> Col -> Off with live Count/Sum/Avg (`Esc` snaps back to anchor cell).",
             "c / a / E / Ctrl+y : Copy cell or selection with headers (`c`), all visible rows with headers (`a`), export raw typed data (`E`), or copy filter/sort CLI (`Ctrl+y`).",
             "/ / n / N : Find (`abc`, `\"exact\"`, `~regex`, `null`; `Tab` cycles scope: col -> all -> header).",
             "f / F, s / S : Quick AND-stacked cell filter (`f`/`F`) and cumulative multi-column sort (`s`/`S`).",

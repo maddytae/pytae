@@ -155,11 +155,12 @@ def test_tui_browser_range_selection_shift_arrows_and_v(capsys):
         copied.append(text)
         return True
 
-    # 1. Shift+Arrows from (0,0) -> (1,1): copy with headers ('c'), then Esc returns cursor to anchor (0,0)!
+    # 1. `v` Block from (0,0) -> (1,1): copy with headers ('c'), then Esc returns cursor to anchor (0,0)!
     # 2. Move to (1,1), press 'v', move down & right to (2,2): copy with headers ('c'), Esc returns to (1,1) ('20.0'), copy cell ('c')
     keys = iter([
-        "shift_down",
-        "shift_right",
+        "v",
+        "down",
+        "right",
         "c",
         "esc",    # returns to anchor (0,0)
         "down",
@@ -424,30 +425,6 @@ def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
     assert str(tmp_path.resolve())[:40] in out
     assert "alpha.txt" in out
     assert "beta.txt" in out
-
-
-def test_explore_mouse_scroll_and_click(capsys):
-    """Verify mouse wheel scrolling and left-click cell selection work cleanly."""
-    df = pl.DataFrame(
-        {
-            "id": list(range(1, 21)),
-            "val": [i * 10 for i in range(1, 21)],
-        }
-    )
-    copied: list[str] = []
-
-    def _mock_copy(text: str) -> bool:
-        copied.append(text)
-        return True
-
-    # mouse_down (+3 -> row 4, id=4), mouse_right (-> col 'val'), copy cell ('c' -> 40),
-    # mouse_click at row 6 (2nd visible row -> id=2), col x=6 (first col 'id'), copy cell ('c' -> 2), exit ('Q')
-    keys = iter(["mouse_down", "mouse_right", "c", "mouse_click:6:6", "c", "Q", "Q"])
-    explore_dataframe(df, title="mouse_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
-    out = capsys.readouterr().out
-    assert "\x1b[?1000h\x1b[?1006h" in out
-    assert "\x1b[?1006l\x1b[?1000l" in out
-    assert copied == ["40", "2"]
 
 
 def test_explore_scatter_renders_in_bottom_drawer(capsys):
@@ -1900,18 +1877,10 @@ def test_decode_escape_seq_csi_ss3_and_sgr_mouse():
     assert _decode_escape_seq("[6~") == "page_down"
     assert _decode_escape_seq("[Z") == "shift_tab"
     assert _decode_escape_seq("[9;2u") == "shift_tab"
-    assert _decode_escape_seq("[1;2A") == "shift_up"
-    assert _decode_escape_seq("[1;2D") == "shift_left"
 
-    # SGR mouse wheel + click press vs release
-    assert _decode_escape_seq("[<64;10;5M") == "mouse_up"
-    assert _decode_escape_seq("[<65;10;5M") == "mouse_down"
-    assert _decode_escape_seq("[<66;10;5M") == "mouse_left"
-    assert _decode_escape_seq("[<67;10;5M") == "mouse_right"
-    assert _decode_escape_seq("[<0;12;6M") == "mouse_click:12:6"
-    assert _decode_escape_seq("[<0;12;6m") == ""  # button release ignored
-
-    # Unknown escape is safely ignored (must NOT close `:` terminal like bare Esc!)
+    # Unknown escapes (Shift+Arrows, Ctrl+Arrows, SGR mouse, etc.) are safely ignored (never close `:`)
+    assert _decode_escape_seq("[1;2A") == ""
+    assert _decode_escape_seq("[<65;10;5M") == ""
     assert _decode_escape_seq("[999~") == ""
     assert _decode_escape_seq("[1;5D") == ""
 
@@ -2000,9 +1969,10 @@ def test_explore_real_pty_escape_sequences_mouse_utf8_and_termios_restore(monkey
     pendin = getattr(termios, "PENDIN", 0)
     assert (restored_attrs[3] & ~pendin) == (orig_attrs[3] & ~pendin)
     assert restored_attrs[6] == orig_attrs[6]  # VDSUSP & control chars restored
-    # 2. Alternate screen & SGR mouse cleanly disabled on exit
+    # 2. Alternate screen cleanly disabled on exit (no SGR mouse capture emitted)
     decoded = captured_out.decode("utf-8", errors="replace")
-    assert "\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l" in decoded
+    assert "\x1b[?25h\x1b[?1049l" in decoded
+    assert "\x1b[?1000h" not in decoded
     # 3. Ctrl+y reached the TUI and copied the active `-filter` snippet
     assert any("-filter" in c for c in copied)
 

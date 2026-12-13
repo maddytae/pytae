@@ -1054,33 +1054,9 @@ def cmd_convert(
     try:
         write_dataframe(df, dest, sep=sep, encoding=encoding, progress=progress, chunk_size=chunk_size, index=index)
     except Exception as exc:
-        import polars as pl
-
-        if isinstance(
-            exc,
-            (
-                pl.exceptions.ComputeError,
-                pl.exceptions.ColumnNotFoundError,
-                pl.exceptions.InvalidOperationError,
-                pl.exceptions.SchemaError,
-            ),
-        ):
-            if not existed_before and dest.exists():
-                dest.unlink(missing_ok=True)
-            raise SystemExit(str(exc)) from exc
-        try:
-            from pytae.readers import get_reader
-
-            fallback_reader = get_reader(source, sep=sep, encoding=encoding, chunk_size=chunk_size)
-            fallback_df = fallback_reader.to_dataframe()
-            if rename:
-                fallback_df = fallback_df.rename(columns=rename)
-            write_dataframe(
-                fallback_df, dest, sep=sep, encoding=encoding, progress=progress, chunk_size=chunk_size, index=index
-            )
-            df = fallback_df
-        except Exception:
-            raise SystemExit(str(exc)) from exc
+        if not existed_before and dest.exists():
+            dest.unlink(missing_ok=True)
+        raise SystemExit(str(exc)) from exc
     if announce:
         import polars as pl
 
@@ -1090,7 +1066,8 @@ def cmd_convert(
 
                 num_rows = pa_parquet.ParquetFile(dest).metadata.num_rows
             elif dest.suffix in (".csv", ".tsv", ".txt") and dest.exists():
-                num_rows = pl.scan_csv(dest, separator=sep or ",").select(pl.len()).collect().item()
+                scan_sep = sep or ("\t" if dest.suffix in (".tsv", ".txt") else ",")
+                num_rows = pl.scan_csv(dest, separator=scan_sep).select(pl.len()).collect().item()
             elif dest.suffix in (".jsonl", ".ndjson") and dest.exists():
                 num_rows = pl.scan_ndjson(dest).select(pl.len()).collect().item()
             else:

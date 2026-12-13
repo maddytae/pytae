@@ -1,0 +1,626 @@
+"""Full-screen ANSI frame renderer for `pytae -i`."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import polars as pl
+
+from .execution import _cursor_line_col
+from .formatting import (
+    _build_pytae_view_cli,
+    _format_cell_display,
+    _format_column_stats,
+    _format_copied_cli_notice,
+    _format_cwd_compact,
+    _format_view_cli_notice,
+    _selection_math_summary,
+)
+from .state import _ExploreState
+from .themes import _OUTPUT_TAB, _TOP_BANNER_STYLE
+from .ui import _build_variables_pane_lines, _format_help_ribbon, _format_tab_bar_ansi
+
+
+def render_frame(
+    st: _ExploreState,
+    term_w: int,
+    term_h: int,
+) -> tuple[str, int, list[int], int, int]:
+    """Render one full ANSI frame from *st*.
+
+    Returns ``(frame_ansi, visible_data_rows, visible_cols, max_row_offset, max_notice_lines)``.
+    """
+    display_df = st.display_df
+    total_rows, total_cols = display_df.shape
+    cur_fmt = st.cur_fmt_state()
+    fmt_comma_cols: set[str] = cur_fmt["comma"]
+    fmt_rate_cols: dict[str, str] = cur_fmt["rate"]
+    fmt_scale_cols: dict[str, str] = cur_fmt["scale"]
+    fmt_dec_cols: dict[str, int] = cur_fmt["dec"]
+    fmt_str_cols: dict[str, str] = cur_fmt["str"]
+    cur_filters: dict[str, tuple[str, Any]] = st.cur_filters()
+    cur_sorts: list[tuple[str, bool]] = st.cur_sorts()
+    cur_zoom_col: str | None = st.tab_zoom.get(st.title)
+    theme = st.theme
+
+    col_names = display_df.columns
+    if total_cols > 0:
+        st.selected_col_idx = max(0, min(st.selected_col_idx, total_cols - 1))
+        st.col_offset = max(0, min(st.col_offset, total_cols - 1))
+        if st.selected_col_idx < st.col_offset:
+            st.col_offset = st.selected_col_idx
+    else:
+        st.selected_col_idx = 0
+        st.col_offset = 0
+
+    stats_lines: list[str] = []
+    if st.shell_overlay:
+        stats_lines = st.shell_overlay
+    elif st.show_stats and total_cols > 0:
+        stats_lines = _format_column_stats(display_df, col_names[st.selected_col_idx])
+
+    # Base chrome (7): Title, Header, Dtype, Divider, Top Help Rule, Help Bar, Bottom Help Rule
+    max_notice_lines = min(3, max(1, term_h - 8))
+    prompt_extra = 0
+    if st.find_mode or st.jump_mode or st.save_mode:
+        prompt_extra = 1
+    elif st.cmd_mode or st.cmd_pane_open:
+        prompt_extra = max(4, min(int(term_h * 0.4), term_h - 10))
+    elif st.notice_msg:
+        prompt_extra = min(max_notice_lines, st.notice_msg.count("\n") + 1)
+    elif cur_filters or cur_sorts:
+        preview_notice = _format_view_cli_notice(
+            cur_filters, cur_sorts, total_rows, term_w, max_lines=max_notice_lines
+        )
+        prompt_extra = min(max_notice_lines, preview_notice.count("\n") + 1)
+    elif st.sel_anchor is not None:
+        prompt_extra = 1
+    extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
+    visible_data_rows = max(2, term_h - 7 - extra_rows)
+
+    # Bounds check cursor and viewport offsets
+    st.selected_row_idx = max(0, min(st.selected_row_idx, max(0, total_rows - 1)))
+    if st.selected_row_idx < st.row_offset:
+        st.row_offset = st.selected_row_idx
+    elif st.selected_row_idx >= st.row_offset + visible_data_rows:
+        st.row_offset = st.selected_row_idx - visible_data_rows + 1
+    max_row_offset = max(0, total_rows - visible_data_rows)
+    st.row_offset = max(0, min(st.row_offset, max_row_offset))
+
+    # Calculate visible column slice based on terminal width
+    idx_w = len(f"{max(total_rows, 1):,}") + 2
+    rem_w = term_w - idx_w - 1
+
+    # Slice current visible viewport chunk first so column widths fit visible values
+    chunk = display_df.slice(st.row_offset, visible_data_rows)
+    st.chunk = chunk
+
+    def _calc_col_width(
+        col_name: str,
+        _chunk: pl.DataFrame = chunk,
+        _rem_w: int = rem_w,
+        _fcols: set[str] = fmt_comma_cols,
+        _rcols: dict[str, str] = fmt_rate_cols,
+        _scols: dict[str, str] = fmt_scale_cols,
+        _dcols: dict[str, int] = fmt_dec_cols,
+        _stcols: dict[str, str] = fmt_str_cols,
+        _zcol: str | None = cur_zoom_col,
+        _full_single_out: bool = (st.title == _OUTPUT_TAB and total_cols == 1),
+    ) -> int:
+        max_val_len = 0
+        use_comma = col_name in _fcols
+        r_mode = _rcols.get(col_name)
+        s_mode = _scols.get(col_name)
+        use_dec = _dcols.get(col_name)
+        st_mode = _stcols.get(col_name)
+        if _chunk.shape[0] > 0:
+            for v in _chunk[col_name].to_list():
+                vl = len(
+                    _format_cell_display(
+                        v,
+                        fmt_commas=use_comma,
+                        rate_mode=r_mode,
+                        scale_mode=s_mode,
+                        decimals=use_dec,
+                        str_mode=st_mode,
+                    )
+                )
+                if vl > max_val_len:
+                    max_val_len = vl
+        cap_w = _rem_w if (_full_single_out or col_name == _zcol) else min(38, _rem_w)
+        return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
+
+    col_widths: list[int] = []
+    visible_cols: list[int] = []
+    curr_w = 0
+    for c_idx in range(st.col_offset, total_cols):
+        cw = _calc_col_width(col_names[c_idx])
+        space_needed = cw if not visible_cols else (cw + 1)
+        if curr_w + space_needed > rem_w and visible_cols:
+            break
+        visible_cols.append(c_idx)
+        col_widths.append(cw)
+        curr_w += space_needed
+
+    if st.selected_col_idx >= st.col_offset + len(visible_cols) and visible_cols:
+        new_offset = st.selected_col_idx
+        used_w = _calc_col_width(col_names[st.selected_col_idx])
+        for c_idx in range(st.selected_col_idx - 1, -1, -1):
+            cw = _calc_col_width(col_names[c_idx])
+            if used_w + cw + 1 > rem_w:
+                break
+            used_w += cw + 1
+            new_offset = c_idx
+        st.col_offset = new_offset
+        visible_cols = []
+        col_widths = []
+        curr_w = 0
+        for c_idx in range(st.col_offset, total_cols):
+            cw = _calc_col_width(col_names[c_idx])
+            space_needed = cw if not visible_cols else (cw + 1)
+            if curr_w + space_needed > rem_w and visible_cols:
+                break
+            visible_cols.append(c_idx)
+            col_widths.append(cw)
+            curr_w += space_needed
+
+    # Compute active selection rectangle bounds if any
+    sel_bounds: tuple[int, int, int, int] | None = None
+    sel_label = ""
+    if st.sel_anchor is not None and total_rows > 0 and total_cols > 0:
+        a_r = max(0, min(st.sel_anchor[0], total_rows - 1))
+        a_c = max(0, min(st.sel_anchor[1], total_cols - 1))
+        if st.sel_kind == "row":
+            sel_bounds = (min(a_r, st.selected_row_idx), max(a_r, st.selected_row_idx), 0, total_cols - 1)
+        elif st.sel_kind == "col":
+            sel_bounds = (0, total_rows - 1, min(a_c, st.selected_col_idx), max(a_c, st.selected_col_idx))
+        else:
+            sel_bounds = (
+                min(a_r, st.selected_row_idx),
+                max(a_r, st.selected_row_idx),
+                min(a_c, st.selected_col_idx),
+                max(a_c, st.selected_col_idx),
+            )
+        sel_math = _selection_math_summary(display_df, *sel_bounds)
+        sel_label = f" · Selected: {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}"
+        if not st.notice_msg and not st.cmd_mode and not st.find_mode and sel_math:
+            st.notice_msg = f"Selected {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}{sel_math}"
+    st.sel_bounds = sel_bounds
+
+    if (
+        not st.notice_msg
+        and not st.cmd_mode
+        and not st.find_mode
+        and not st.jump_mode
+        and not st.save_mode
+        and (cur_filters or cur_sorts)
+    ):
+        st.notice_msg = _format_view_cli_notice(
+            cur_filters, cur_sorts, total_rows, term_w, max_lines=max_notice_lines
+        )
+
+    out: list[str] = ["\x1b[?25l\x1b[H"]
+
+    # 1. Header Banner
+    table_pane_focused = not st.cmd_mode
+    table_focused = table_pane_focused and st.grid_cursor_visible
+    brand = " "
+    real_tabs = st.real_tabs
+    out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
+        [_OUTPUT_TAB],
+        0 if st.title == _OUTPUT_TAB else -1,
+        theme,
+        pane_focused=table_pane_focused,
+    )
+    right_seg_ansi = f"{out_pill_ansi} "
+    right_w = out_pill_w + 1
+    if not real_tabs and total_rows == 0 and total_cols == 0:
+        left_txt = f"{brand}(no tables loaded)"
+        pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
+        out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
+    else:
+        if (not st.cmd_pane_open) and table_focused and total_cols > 0:
+            stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){sel_label}"
+        elif (not st.cmd_pane_open) and sel_label:
+            stats_tail = sel_label
+        else:
+            stats_tail = ""
+        if real_tabs:
+            if st.title in real_tabs:
+                real_active_i = real_tabs.index(st.title)
+                real_pill_focused = table_pane_focused
+            else:
+                target_real = (
+                    st.cmd_target_tab
+                    if st.cmd_target_tab in real_tabs
+                    else (st.last_source_tab if st.last_source_tab in real_tabs else "")
+                )
+                real_active_i = real_tabs.index(target_real) if target_real else -1
+                real_pill_focused = False
+            tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
+            tabs_ansi, tabs_w = _format_tab_bar_ansi(
+                real_tabs,
+                real_active_i,
+                theme,
+                max_chars=tab_budget,
+                pane_focused=real_pill_focused,
+            )
+        else:
+            tabs_ansi, tabs_w = "", 0
+        used_w = len(brand) + tabs_w + len(stats_tail)
+        if used_w + right_w + 1 > term_w:
+            trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)
+            stats_tail = (stats_tail[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
+            used_w = len(brand) + tabs_w + len(stats_tail)
+        pad_mid = " " * max(1, term_w - used_w - right_w)
+        out.append(
+            f"\x1b[2K{_TOP_BANNER_STYLE}{brand}{tabs_ansi}{stats_tail}{pad_mid}{right_seg_ansi}\x1b[0m\n"
+        )
+
+    # 2. Sticky Header Columns
+    idx_header = "#".rjust(idx_w)
+    header_parts = [f"{theme.idx}{idx_header}\x1b[0m"]
+    dtype_parts = [f"{theme.idx}{''.rjust(idx_w)}\x1b[0m"]
+    sort_rank: dict[str, tuple[int, bool]] = {
+        c: (idx + 1, is_desc) for idx, (c, is_desc) in enumerate(cur_sorts)
+    }
+    for i, c_idx in enumerate(visible_cols):
+        c_name = col_names[c_idx]
+        c_dtype = str(display_df.schema[c_name])
+        cw = col_widths[i]
+        is_selected = table_focused and c_idx == st.selected_col_idx
+        sort_mark = ""
+        if c_name in sort_rank:
+            s_rank, s_desc = sort_rank[c_name]
+            s_arrow = "▼" if s_desc else "▲"
+            sort_mark = f"{s_arrow}{s_rank}" if len(cur_sorts) > 1 else s_arrow
+        disp_name = (c_name + sort_mark).ljust(cw)[:cw]
+        disp_dtype = f"({c_dtype})".ljust(cw)[:cw]
+        if is_selected:
+            header_parts.append(f"{theme.header_sel}{disp_name}\x1b[0m")
+            dtype_parts.append(f"{theme.dtype_sel}{disp_dtype}\x1b[0m")
+        else:
+            header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
+            dtype_parts.append(f"{theme.dtype}{disp_dtype}\x1b[0m")
+    out.append(f"\x1b[2K{' '.join(header_parts)}\n")
+    out.append(f"\x1b[2K{' '.join(dtype_parts)}\n")
+    out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
+
+    # 3. Data Rows
+    chunk_rows = chunk.shape[0]
+    empty_hints: list[str]
+    if not real_tabs:
+        empty_hints = [
+            " No tables loaded yet. Press ':' (or type below) to load data:",
+            "   p = sample:penguins",
+            "   df = path/to/file.parquet",
+            "   !ls",
+        ]
+    elif st.title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0:
+        empty_hints = [
+            " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
+            " Press 'o' (or Tab) to return to your table.",
+        ]
+    elif cur_filters and total_rows == 0:
+        empty_hints = [
+            " 0 rows match active filter(s).",
+            " Press 'f' to undo on the filtered column, 'F' to clear all filters, or '0' to reset.",
+        ]
+    else:
+        empty_hints = []
+    for r_idx in range(visible_data_rows):
+        if r_idx < chunk_rows:
+            abs_row_zero = st.row_offset + r_idx
+            abs_row_idx = abs_row_zero + 1
+            is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
+            if is_selected_row:
+                idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
+                row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
+            else:
+                row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
+            for i, c_idx in enumerate(visible_cols):
+                c_name = col_names[c_idx]
+                cw = col_widths[i]
+                val = chunk[c_name][r_idx]
+                val_str = _format_cell_display(
+                    val,
+                    fmt_commas=(c_name in fmt_comma_cols),
+                    rate_mode=fmt_rate_cols.get(c_name),
+                    scale_mode=fmt_scale_cols.get(c_name),
+                    decimals=fmt_dec_cols.get(c_name),
+                    str_mode=fmt_str_cols.get(c_name),
+                    single_line=True,
+                )
+                disp_val = val_str.ljust(cw)[:cw]
+                in_sel = (
+                    sel_bounds is not None
+                    and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
+                    and sel_bounds[2] <= c_idx <= sel_bounds[3]
+                )
+                if is_selected_row and c_idx == st.selected_col_idx:
+                    row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
+                elif in_sel:
+                    row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
+                elif is_selected_row and sel_bounds is None:
+                    row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
+                elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
+                    row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
+                elif val is None:
+                    row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
+                else:
+                    row_parts.append(disp_val)
+            out.append(f"\x1b[2K{' '.join(row_parts)}\n")
+        elif r_idx < len(empty_hints):
+            out.append(f"\x1b[2K{theme.idx}{empty_hints[r_idx][:term_w]}\x1b[0m\n")
+        else:
+            out.append(f"\x1b[2K{theme.idx}{'~'.rjust(idx_w)}\x1b[0m\n")
+
+    # 4. Framed Key-Help Ribbon + Bottom Drawer / Terminal
+    cur_col_name = col_names[st.selected_col_idx] if total_cols > 0 else ""
+    ribbon_items: list[tuple[str, str]] = []
+    if st.cmd_mode:
+        if st.hist_search_mode:
+            ribbon_items.extend([("Enter", "Select"), ("Ctrl+r/↑/↓", "Next Match")])
+            ribbon_tail = [("Esc", "Cancel")]
+        else:
+            ribbon_items.extend([
+                ("2xEnter/Ctrl+d", "Run"),
+                ("Tab", "Complete"),
+                ("Ctrl+w", "Table"),
+                ("Ctrl+r", "History"),
+            ])
+            ribbon_tail = [("Esc", "100% Table")]
+    elif st.find_mode:
+        ribbon_items.extend([("Enter", "Jump"), ("Tab", "Cycle Scope")])
+        ribbon_tail = [("Esc", "Cancel")]
+    elif st.jump_mode:
+        ribbon_items.append(("Enter", "Jump (row, col)"))
+        ribbon_tail = [("Esc", "Cancel")]
+    elif st.save_mode:
+        ribbon_items.append(("Enter", "Save View"))
+        ribbon_tail = [("Esc", "Cancel")]
+    else:
+        if len(real_tabs) > 1:
+            ribbon_items.append(("Tab", "Switch"))
+        if real_tabs:
+            ribbon_items.append(("o", "Output"))
+        ribbon_items.append((":", "Terminal"))
+        ribbon_items.extend([
+            ("/", "Find"),
+            ("v", "Sel"),
+            ("s/S", "Sort"),
+            ("f/F", "Filter"),
+            ("i", "Stats"),
+            ("c/a", "Copy"),
+        ])
+        if real_tabs or total_rows > 0:
+            ribbon_items.append(("X", "Clear" if st.title == _OUTPUT_TAB else "Close"))
+        ribbon_tail = [("?", "Help"), ("QQ", "Exit")]
+    help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
+    has_below = (
+        bool(stats_lines)
+        or st.cmd_mode
+        or st.cmd_pane_open
+        or st.find_mode
+        or st.jump_mode
+        or st.save_mode
+        or bool(st.notice_msg)
+    )
+    out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
+    out.append(f"\x1b[2K{help_rendered}\n")
+    if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
+        show_vars_hdr = term_w >= 100
+        vars_hdr_w = max(24, min(42, term_w // 4)) if show_vars_hdr else 0
+        term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
+        rem_for_cwd = max(8, term_hdr_w - 5)
+        cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
+        term_pill_txt = f" {cwd_lbl} "
+        term_pill_style = "\x1b[1;97;40m" if st.cmd_mode else "\x1b[2;37;40m"
+        term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
+        left_used = 1 + len(term_pill_txt)
+        left_pad = " " * max(1, term_hdr_w - left_used)
+        left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
+        if show_vars_hdr:
+            vars_hdr_txt = " Variables".ljust(vars_hdr_w)[:vars_hdr_w]
+            out.append(
+                f"\x1b[2K{_TOP_BANNER_STYLE}{left_hdr_ansi} │ \x1b[1;97;40m{vars_hdr_txt}\x1b[0m"
+                + ("\n" if has_below else "")
+            )
+        else:
+            out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_hdr_ansi}\x1b[0m" + ("\n" if has_below else ""))
+    else:
+        out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
+
+    if stats_lines:
+        has_after_stats = (
+            st.cmd_mode
+            or st.cmd_pane_open
+            or st.find_mode
+            or st.jump_mode
+            or st.save_mode
+            or bool(st.notice_msg)
+        )
+        drawer_style = theme.drawer_text if st.shell_overlay else theme.drawer_stats
+        for idx_s, s_line in enumerate(stats_lines):
+            is_last_s = idx_s == len(stats_lines) - 1
+            end_nl = "\n" if (not is_last_s or has_after_stats) else ""
+            out.append(f"\x1b[2K{drawer_style}{s_line.ljust(term_w)[:term_w]}\x1b[0m{end_nl}")
+
+    if st.cmd_mode and st.hist_search_mode:
+        h_prefix = " History search> "
+        h_avail = max(8, term_w - len(h_prefix) - 1)
+        h_vis = st.hist_search_buf[-h_avail:] if len(st.hist_search_buf) > h_avail else st.hist_search_buf
+        out.append("\x1b[2K\n")
+        h_row = 1 + sum(seg.count("\n") for seg in out)
+        h_col = 1 + len(h_prefix) + len(h_vis)
+        out.append(f"\x1b[2K{theme.prompt}{h_prefix}{h_vis}\x1b[0m\n")
+        out.append("\x1b[2K\n")
+        rem_rows = max(1, prompt_extra - 3)
+        if st.hist_search_matches:
+            cur_match = st.hist_search_matches[st.hist_search_pos]
+            m_lines = cur_match.splitlines() or [cur_match]
+            header_m = f" [{st.hist_search_pos + 1}/{len(st.hist_search_matches)}] {m_lines[0]}"
+            preview_lines = [header_m, *(f"   {ln}" for ln in m_lines[1:])]
+        else:
+            preview_lines = [" (no matching command in history)"]
+        for idx_p in range(rem_rows):
+            is_last_p = idx_p == rem_rows - 1
+            if idx_p < len(preview_lines):
+                p_style = theme.notice if st.hist_search_matches else theme.idx
+                rendered = f"\x1b[2K{p_style}{preview_lines[idx_p][: term_w - 1]}\x1b[0m"
+            else:
+                rendered = "\x1b[2K"
+            out.append(rendered + ("" if is_last_p else "\n"))
+        out.append(f"\x1b[{h_row};{h_col}H\x1b[?25h")
+    elif (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
+        st.cmd_cursor = max(0, min(st.cmd_cursor, len(st.cmd_buf)))
+        c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
+        first_prefix = " pytae> "
+        cont_prefix = " " * len(first_prefix)
+        show_vars_pane = term_w >= 100
+        right_w = max(24, min(42, term_w // 4)) if show_vars_pane else 0
+        left_w = (term_w - right_w - 3) if show_vars_pane else term_w
+        avail_line_w = max(10, left_w - len(first_prefix) - 1)
+        var_rows: list[tuple[str, bool]] = (
+            _build_variables_pane_lines(st.tab_names, st.tab_frames, st.py_ns, right_w) if show_vars_pane else []
+        )
+
+        left_rendered: list[tuple[str, int]] = []
+        cur_term_row: int | None = None
+        cur_term_col: int | None = None
+        base_out_row = 1 + sum(seg.count("\n") for seg in out)
+
+        notice_rows = 0
+        show_notice_below = st.cmd_mode and bool(st.notice_msg) and prompt_extra >= 3
+        if (not st.cmd_mode) and st.notice_msg and prompt_extra >= 2:
+            n_style = (
+                theme.error
+                if st.notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
+                else theme.notice
+            )
+            max_split_n = min(3, max(1, prompt_extra - 1))
+            if (cur_filters or cur_sorts) and st.notice_msg.startswith(("-filter", "-arrange")):
+                split_notice = _format_view_cli_notice(
+                    cur_filters, cur_sorts, total_rows, left_w, max_lines=max_split_n
+                )
+            elif st.notice_msg.startswith("Copied CLI: ") and (cur_filters or cur_sorts):
+                split_notice = _format_copied_cli_notice(
+                    _build_pytae_view_cli(cur_filters, cur_sorts), left_w
+                )
+            else:
+                split_notice = st.notice_msg
+            split_n_lines = split_notice.splitlines()[:max_split_n]
+            for sn_ln in split_n_lines:
+                n_txt = f" {sn_ln}"[:left_w]
+                left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
+            notice_rows = len(split_n_lines)
+        elif prompt_extra >= 2:
+            left_rendered.append(("", 0))
+            notice_rows = 1
+
+        reserve_below = 2 if show_notice_below else 0
+        max_vis_lines = max(1, prompt_extra - notice_rows - reserve_below)
+        live_win_start = 0
+        if cur_li >= max_vis_lines:
+            live_win_start = cur_li - max_vis_lines + 1
+        vis_live = c_lines[live_win_start : live_win_start + max_vis_lines]
+        prompt_prefix_style = "\x1b[1m" if st.cmd_mode else "\x1b[90m"
+        prompt_text_style = "\x1b[0m" if st.cmd_mode else "\x1b[90m"
+
+        for idx_v, line_txt in enumerate(vis_live):
+            abs_li = live_win_start + idx_v
+            prefix = first_prefix if abs_li == 0 else cont_prefix
+            if abs_li == cur_li:
+                win_start = (cur_ci - avail_line_w + 1) if cur_ci >= avail_line_w else 0
+                vis_txt = line_txt[win_start : win_start + avail_line_w]
+                rel_cur = cur_ci - win_start
+                cur_term_row = base_out_row + len(left_rendered)
+                cur_term_col = 1 + len(prefix) + rel_cur
+            else:
+                vis_txt = line_txt[:avail_line_w]
+            plain_l = len(prefix) + len(vis_txt)
+            left_rendered.append(
+                (f"{prompt_prefix_style}{prefix}{prompt_text_style}{vis_txt}\x1b[0m", plain_l)
+            )
+
+        if show_notice_below:
+            n_style = (
+                theme.error
+                if st.notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
+                else theme.notice
+            )
+            left_rendered.append(("", 0))
+            n_txt = f" {st.notice_msg}"[:left_w]
+            left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
+
+        while len(left_rendered) < prompt_extra:
+            left_rendered.append(("", 0))
+
+        for idx_r in range(prompt_extra):
+            is_last_pane_row = idx_r == prompt_extra - 1
+            l_ansi, l_len = left_rendered[idx_r]
+            if show_vars_pane:
+                l_pad = " " * max(0, left_w - l_len)
+                if idx_r < len(var_rows):
+                    v_txt, v_dim = var_rows[idx_r]
+                    v_style = "\x1b[90m" if v_dim else "\x1b[0m"
+                    r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
+                else:
+                    r_seg = " " * right_w
+                row_line = f"\x1b[2K{l_ansi}{l_pad}{theme.rule} │ \x1b[0m{r_seg}"
+            else:
+                row_line = f"\x1b[2K{l_ansi}"
+            out.append(row_line + ("" if is_last_pane_row else "\n"))
+        if st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
+            out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h")
+    elif st.find_mode:
+        if st.find_scope == "col":
+            f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
+        elif st.find_scope == "all":
+            f_prefix = " Find anywhere [Tab: scope]> "
+        else:
+            f_prefix = " Jump to column [Tab: scope]> "
+        f_suffix = '  ("exact" | ~regex | Esc: cancel)'
+        f_avail = max(8, term_w - len(f_prefix) - len(f_suffix) - 1)
+        f_vis = st.find_buf[-f_avail:] if len(st.find_buf) > f_avail else st.find_buf
+        f_pad = max(0, term_w - len(f_prefix) - len(f_vis) - 1 - len(f_suffix))
+        out.append(
+            f"\x1b[2K{theme.prompt}{f_prefix}{f_vis}\x1b[7m \x1b[27m"
+            f"{theme.ribbon_lbl}{' ' * f_pad}{f_suffix}\x1b[0m"
+        )
+    elif st.jump_mode:
+        j_prefix = " Jump (row, col)> "
+        j_suffix = "  (e.g. 500 | ,12 | 500,revenue)"
+        j_avail = max(8, term_w - len(j_prefix) - len(j_suffix) - 1)
+        j_vis = st.jump_buf[-j_avail:] if len(st.jump_buf) > j_avail else st.jump_buf
+        j_pad = max(0, term_w - len(j_prefix) - len(j_vis) - 1 - len(j_suffix))
+        out.append(
+            f"\x1b[2K{theme.prompt}{j_prefix}{j_vis}\x1b[7m \x1b[27m"
+            f"{theme.ribbon_lbl}{' ' * j_pad}{j_suffix}\x1b[0m"
+        )
+    elif st.save_mode:
+        w_prefix = " Save view> "
+        w_suffix = "  (e.g. out.parquet | path/to/out.csv)"
+        w_avail = max(8, term_w - len(w_prefix) - len(w_suffix) - 1)
+        w_vis = st.save_buf[-w_avail:] if len(st.save_buf) > w_avail else st.save_buf
+        w_pad = max(0, term_w - len(w_prefix) - len(w_vis) - 1 - len(w_suffix))
+        out.append(
+            f"\x1b[2K{theme.prompt}{w_prefix}{w_vis}\x1b[7m \x1b[27m"
+            f"{theme.ribbon_lbl}{' ' * w_pad}{w_suffix}\x1b[0m"
+        )
+    elif st.notice_msg:
+        n_style = (
+            theme.error
+            if st.notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
+            else theme.notice
+        )
+        n_lines = st.notice_msg.splitlines()[:max_notice_lines]
+        out.append(
+            "\n".join(
+                f"\x1b[2K{n_style} {ln.ljust(term_w - 1)[:term_w - 1]}\x1b[0m"
+                for ln in n_lines
+            )
+        )
+
+    out.append("\x1b[J")
+    return "".join(out), visible_data_rows, visible_cols, max_row_offset, max_notice_lines
