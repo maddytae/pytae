@@ -441,6 +441,8 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+
 - **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
 - **`X`**: Clear `>` output or close active table tab & release OS RAM; **`Q Q`** (`Shift+q` twice): Accident-proof exit (`q`, `Esc`, `Ctrl+c`, `Ctrl+z` never exit)
 
+👉 **Full Guide:** [Interactive Terminal Explorer (`-i`) Guide](interactive.md)
+
 ---
 
 ## 14. 📖 Documentation Search & MCP Server (`doc`, `mcp`)

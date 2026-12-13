@@ -181,6 +181,8 @@ Inside `-i`:
 - **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
 - **`X`**: Clear `>` output or close active table tab & release OS RAM; **`Q Q`** (`Shift+q` twice): Accident-proof exit (`q`, `Esc`, `Ctrl+c`, `Ctrl+z` never exit)
 
+👉 **Full Guide:** [Interactive Terminal Explorer (`-i`) Guide](https://github.com/maddytae/pytae/blob/master/docs/interactive.md)
+
 ---
 
 ## Ecosystem Rosetta Stone & Comparisons
@@ -208,6 +210,7 @@ Detailed migration guides with line-by-line syntax comparisons:
 - **[Performance Benchmarks (5M Rows)](https://github.com/maddytae/pytae/blob/master/docs/benchmarks/README.md)**: Reproducible speed benchmarks vs. Pandas across realistic analytical workloads.
 
 ### Guides & Manuals
+- **[Interactive Terminal Explorer (`-i`) Guide](https://github.com/maddytae/pytae/blob/master/docs/interactive.md)**: Complete walkthrough of multi-table tabs, `:` Pytae/`%py`/`%sql` Terminal, `Variables` HUD, quick filter/sort, selection, copy, and RAM management.
 - **[CLI Cheat Sheet & Cookbook](https://github.com/maddytae/pytae/blob/master/docs/cli_cheatsheet.md)**: Curated one-liner recipes and Unix shell workflows.
 - **[Feature & CLI Guides](https://github.com/maddytae/pytae/tree/master/docs/guides/)**: In-depth feature guides for each verb and CLI flag (`filter`, `mutate`, `arrange`, `join`, `diff`, `mask`, `sql`, etc.).
 - **[Interactive Python Companion Notebooks](https://github.com/maddytae/pytae/tree/master/docs/notebooks/library/)**: Fully executed Jupyter notebooks for each Python API verb.
