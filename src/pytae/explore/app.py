@@ -65,6 +65,22 @@ from .ui import (
 )
 
 
+def _release_os_memory() -> None:
+    """Run Python GC and ask the OS allocator (macOS/Linux) to return freed pages to the OS."""
+    gc.collect()
+    try:
+        import ctypes
+
+        if sys.platform == "darwin":
+            lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            lib.malloc_zone_pressure_relief(None, 0)
+        elif sys.platform.startswith("linux"):
+            libc = ctypes.CDLL("libc.so.6")
+            libc.malloc_trim(0)
+    except Exception:
+        pass
+
+
 def _decode_escape_seq(seq: str) -> str:
     """Decode a POSIX terminal escape sequence (after leading ``\\x1b``) into a canonical key name."""
     mouse_m = _SGR_MOUSE_RE.match(seq)
@@ -129,6 +145,7 @@ def explore_dataframe(
     history_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
     start_in_cmd: bool = False,
+    consume_input: bool = False,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -204,7 +221,12 @@ def explore_dataframe(
                 tab_frames[title] = raw_df
             active_tab_idx = 0
 
-    # Release caller container references so closing a tab with X/x immediately frees its RAM
+    # Release caller container references so closing a tab with X immediately frees its RAM
+    if consume_input:
+        if isinstance(df, dict):
+            df.clear()
+        if isinstance(tables, dict):
+            tables.clear()
     df = None
     tables = None
 
@@ -768,23 +790,26 @@ def explore_dataframe(
 
             # 3. Data Rows
             chunk_rows = chunk.shape[0]
-            empty_hints = (
-                [
+            empty_hints: list[str]
+            if not real_tabs:
+                empty_hints = [
                     " No tables loaded yet. Press ':' (or type below) to load data:",
                     "   p = sample:penguins",
                     "   df = path/to/file.parquet",
                     "   !ls",
                 ]
-                if not real_tabs
-                else (
-                    [
-                        " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
-                        " Press 'o' (or Tab) to return to your table.",
-                    ]
-                    if (title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0)
-                    else []
-                )
-            )
+            elif title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0:
+                empty_hints = [
+                    " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
+                    " Press 'o' (or Tab) to return to your table.",
+                ]
+            elif cur_filters and total_rows == 0:
+                empty_hints = [
+                    " 0 rows match active filter(s).",
+                    " Press 'f' to undo on the filtered column, 'F' to clear all filters, or '0' to reset.",
+                ]
+            else:
+                empty_hints = []
             for r_idx in range(visible_data_rows):
                 if r_idx < chunk_rows:
                     abs_row_zero = row_offset + r_idx
@@ -2232,7 +2257,7 @@ def explore_dataframe(
                             cur_sorts[:] = [(c, d) for c, d in cur_sorts if c in raw_df.columns]
                             display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
                             chunk = pl.DataFrame()
-                            gc.collect()
+                            _release_os_memory()
                             notice_msg = f"Reloaded '{title}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
                     except Exception as exc:
                         notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
@@ -2260,10 +2285,11 @@ def explore_dataframe(
                 else:
                     notice_msg = f"'{title}' has no backing file on disk to reload"
             elif key == "X":
-                # Clear `[output]` (keeping it pinned) OR close active real table and release its RAM
+                # Clear `>` (keeping it pinned) OR close active real table and release its RAM
                 if title == _OUTPUT_TAB:
                     freed_df = tab_frames.get(_OUTPUT_TAB)
                     freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
+                    del freed_df
                     tab_frames[_OUTPUT_TAB] = pl.DataFrame()
                     _clear_tab_meta(_OUTPUT_TAB, include_formats=True)
                     if real_tabs:
@@ -2272,13 +2298,15 @@ def explore_dataframe(
                     else:
                         _activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
                     chunk = pl.DataFrame()
-                    gc.collect()
+                    _release_os_memory()
                     notice_msg = f"Cleared '{_OUTPUT_TAB}' (freed {_format_mem_size(freed_bytes)})"
                 else:
                     closed_name = tab_names.pop(active_tab_idx)
                     freed_df = tab_frames.pop(closed_name, None)
                     freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
                     del freed_df
+                    py_ns.pop(closed_name, None)
+                    py_ns.pop("df", None)
                     _clear_tab_meta(closed_name, include_formats=True)
                     rem_real = [t for t in tab_names if t != _OUTPUT_TAB]
                     if rem_real:
@@ -2292,7 +2320,7 @@ def explore_dataframe(
                         find_match_pos = 0
                         show_stats = False
                     chunk = pl.DataFrame()
-                    gc.collect()
+                    _release_os_memory()
                     notice_msg = f"Closed '{closed_name}' (freed {_format_mem_size(freed_bytes)})"
 
     except KeyboardInterrupt:

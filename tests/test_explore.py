@@ -2216,3 +2216,62 @@ def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypa
     ]
     assert '-arrange "body_mass_grams desc"' in plain
     assert "Copied CLI: …" in plain
+
+
+def test_explore_X_actually_releases_dataframe_references_mid_session():
+    """Verify pressing `X` drops ALL references (including caller dict & `%py` py_ns) while TUI is still open."""
+    import gc
+    import weakref
+
+    big_df = pl.DataFrame({"x": list(range(10_000))})
+    small_df = pl.DataFrame({"y": [1, 2]})
+    weak_big = weakref.ref(big_df)
+    owned = {"big": big_df, "small": small_df}
+    del big_df, small_df
+
+    alive_after_X: list[bool] = []
+    seq = [
+        ":",
+        *list("%py z = 1"),  # injects `big` and `df` into py_ns!
+        "\x04",
+        "esc",               # back on `big`
+        "X",                 # close `big` -> MUST drop every reference including py_ns!
+        "CHECK_WEAKREF",
+        "Q", "Q",
+    ]
+    it = iter(seq)
+
+    def _next_key() -> str:
+        k = next(it)
+        if k == "CHECK_WEAKREF":
+            gc.collect()
+            alive_after_X.append(weak_big() is not None)
+            return next(it)
+        return k
+
+    explore_dataframe(owned, input_fn=_next_key, consume_input=True)
+    assert owned == {}
+    assert alive_after_X == [False]
+
+
+def test_explore_all_null_column_zero_row_filter_hint_and_undo(capsys):
+    """Verify filtering an all-null col to 0 rows shows the inline undo hint and 3rd-tap `f` restores rows."""
+    df = pl.DataFrame({"empty_col": [None, None, None], "id": [1, 2, 3]})
+    copied: list[str] = []
+    keys = iter([
+        "f",      # 1st tap: empty_col.isna() -> 3 rows
+        "f",      # 2nd tap: empty_col.notna() -> 0 rows + inline undo hint
+        "f",      # 3rd tap: removes filter -> back to 3 rows!
+        "a",      # copy restored 3 rows
+        "Q", "Q",
+    ])
+    explore_dataframe(
+        df,
+        title="nulls_tbl",
+        input_fn=lambda: next(keys),
+        clipboard_fn=lambda txt: (copied.append(txt), True)[1],
+    )
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "0 rows match active filter(s)." in plain
+    assert "Press 'f' to undo on the filtered column" in plain
+    assert len(copied[0].splitlines()) == 3

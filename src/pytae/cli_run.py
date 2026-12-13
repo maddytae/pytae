@@ -1680,6 +1680,7 @@ def _process_path(
                     title="multi-table",
                     output_fn=lambda msg: _output_text(msg, args),
                     table_sources=dict(raw_sources) if isinstance(raw_sources, dict) else None,
+                    consume_input=is_last_op,
                 )
             else:
                 if getattr(args, "_table_name", None):
@@ -1698,13 +1699,28 @@ def _process_path(
                     pipeline._df = None
                     if frames:
                         frames.clear()
-                explore_dataframe(
-                    cur_frame,
-                    title=explore_title,
-                    output_fn=lambda msg: _output_text(msg, args),
-                    tables=owned_tables,
-                    table_sources=single_sources or None,
-                )
+                    # Hand off via a consumable dict so _process_path retains zero references
+                    # to cur_frame while explore_dataframe() is running (allowing X to free RAM).
+                    owned_all: dict[str, Any] = {explore_title: cur_frame}
+                    if owned_tables:
+                        for t_k, t_v in owned_tables.items():
+                            owned_all.setdefault(str(t_k), t_v)
+                    del cur_frame, owned_tables
+                    explore_dataframe(
+                        owned_all,
+                        title=explore_title,
+                        output_fn=lambda msg: _output_text(msg, args),
+                        table_sources=single_sources or None,
+                        consume_input=True,
+                    )
+                else:
+                    explore_dataframe(
+                        cur_frame,
+                        title=explore_title,
+                        output_fn=lambda msg: _output_text(msg, args),
+                        tables=owned_tables,
+                        table_sources=single_sources or None,
+                    )
         elif op == "glimpse":
             from pytae.other_utilities import format_glimpse
 
