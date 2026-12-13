@@ -874,23 +874,33 @@ def _format_tab_bar_ansi(
     active_idx: int,
     theme: _Theme,
     max_chars: int = 48,
+    *,
+    pane_focused: bool = True,
 ) -> tuple[str, int]:
     """Render a 1-row ANSI tab bar with active tab pill and distinct color for ``[output]``.
+
+    When *pane_focused* is False (Terminal pane has focus), the active tab renders with a calm
+    bold-underline cue so only the focused pane's pill lights up brightly.
 
     Returns ``(ansi_text, plain_visual_width)``.
     """
     if not tab_names:
         return "", 0
     is_mono = theme.name == "mono"
-    out_active_style = "\x1b[1;4;7m" if is_mono else "\x1b[1;97;45m"
+    out_active_style = (
+        ("\x1b[1;4;7m" if is_mono else "\x1b[1;97;45m")
+        if pane_focused
+        else ("\x1b[1;4;97;40m" if is_mono else "\x1b[1;4;35;40m")
+    )
     out_inactive_style = "\x1b[4;97;40m" if is_mono else "\x1b[1;35;40m"
+    reg_active_style = theme.header_sel if pane_focused else "\x1b[1;4;97;40m"
 
     def _style_tab(name: str, lbl: str, is_active: bool) -> str:
         if name == _OUTPUT_TAB:
             st = out_active_style if is_active else out_inactive_style
             return f"{st}{lbl}\x1b[0m{_TOP_BANNER_STYLE}"
         if is_active:
-            return f"{theme.header_sel}{lbl}\x1b[0m{_TOP_BANNER_STYLE}"
+            return f"{reg_active_style}{lbl}\x1b[0m{_TOP_BANNER_STYLE}"
         return lbl
 
     if len(tab_names) == 1:
@@ -1366,13 +1376,10 @@ def _build_variables_pane_lines(
     py_ns: dict[str, Any],
     pane_w: int,
 ) -> list[tuple[str, bool]]:
-    """Build `(text, is_header_or_dim)` rows for the 25% right-hand Variables explorer."""
+    """Build `(text, is_dim)` rows for the 25% right-hand Variables explorer (header lives on unified banner)."""
     import types
 
-    rows: list[tuple[str, bool]] = [
-        ("Variables", True),
-        ("─" * max(4, pane_w), True),
-    ]
+    rows: list[tuple[str, bool]] = []
     shown_names: set[str] = set()
 
     # 1. All session tables (real tables first, then [output] if non-empty)
@@ -1425,7 +1432,7 @@ def _build_variables_pane_lines(
         gap = max(1, pane_w - len(disp_k) - len(meta))
         rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], True))
 
-    if len(rows) == 2:
+    if not rows:
         rows.append(("(empty)", True))
     return rows
 
@@ -1440,7 +1447,7 @@ def _format_help_overlay() -> list[str]:
         " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> tab)",
         " Select: v + Arrows (or Shift+Arrows) range select + live Count/Sum/Avg   Esc clear",
-        " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   w save   Ctrl+y copy CLI",
+        " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   E export   Ctrl+y copy CLI",
         " Cmd:    : 50/50 pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table/term, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd   theme",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
@@ -1942,10 +1949,16 @@ def explore_dataframe(
             out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
 
             # 1. Header Banner: pure tab names in `:` mode; `(col k/m)` only when a column is focused in table mode
-            table_focused = (not cmd_mode) and grid_cursor_visible
+            table_pane_focused = not cmd_mode
+            table_focused = table_pane_focused and grid_cursor_visible
             brand = " "
             real_tabs = [t for t in tab_names if t != _OUTPUT_TAB]
-            out_pill_ansi, out_pill_w = _format_tab_bar_ansi([_OUTPUT_TAB], 0 if title == _OUTPUT_TAB else -1, theme)
+            out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
+                [_OUTPUT_TAB],
+                0 if title == _OUTPUT_TAB else -1,
+                theme,
+                pane_focused=table_pane_focused,
+            )
             right_seg_ansi = f"{out_pill_ansi} "
             right_w = out_pill_w + 1
             if not real_tabs and total_rows == 0 and total_cols == 0:
@@ -1962,7 +1975,13 @@ def explore_dataframe(
                 if real_tabs:
                     real_active_i = real_tabs.index(title) if title in real_tabs else -1
                     tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
-                    tabs_ansi, tabs_w = _format_tab_bar_ansi(real_tabs, real_active_i, theme, max_chars=tab_budget)
+                    tabs_ansi, tabs_w = _format_tab_bar_ansi(
+                        real_tabs,
+                        real_active_i,
+                        theme,
+                        max_chars=tab_budget,
+                        pane_focused=table_pane_focused,
+                    )
                 else:
                     tabs_ansi, tabs_w = "", 0
                 used_w = len(brand) + tabs_w + len(stats_tail)
@@ -2128,25 +2147,34 @@ def explore_dataframe(
             out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
             out.append(f"\x1b[2K{help_rendered}\n")
             if (cmd_mode or cmd_pane_open) and not (find_mode or jump_mode or save_mode):
-                rule_parts: list[str] = []
-                if not cmd_mode:
-                    rule_parts.append("TABLE FOCUS (Ctrl+w: terminal)")
-                if cmd_target_tab and cmd_target_tab in tab_frames and title != cmd_target_tab:
-                    rule_parts.append(f"target: {cmd_target_tab}")
-                left_seg = f"─── {' · '.join(rule_parts)} " if rule_parts else "───"
-                rem_for_cwd = term_w - len(left_seg) - 7  # reserve at least "── " + " ───"
-                cwd_lbl = _format_cwd_compact(min(48, rem_for_cwd)) if rem_for_cwd >= 12 else ""
-                if cwd_lbl:
-                    right_seg = f" {cwd_lbl} ───"
-                    mid_len = max(1, term_w - len(left_seg) - len(right_seg))
-                    bottom_rule = f"{left_seg}{'─' * mid_len}{right_seg}"[:term_w]
-                elif rule_parts:
-                    bottom_rule = f"{left_seg}{'─' * max(0, term_w - len(left_seg))}"[:term_w]
+                # Unified white-on-black header bar for Terminal (75%) │ Variables (25%)
+                show_vars_hdr = term_w >= 100
+                vars_hdr_w = max(24, min(42, term_w // 4)) if show_vars_hdr else 0
+                term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
+                term_pill_txt = " Terminal "
+                term_pill_style = theme.header_sel if cmd_mode else "\x1b[37;40m"
+                term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
+                tgt_txt = (
+                    f" target: {cmd_target_tab}"
+                    if (cmd_target_tab and cmd_target_tab in tab_frames and title != cmd_target_tab)
+                    else ""
+                )
+                left_used = 1 + len(term_pill_txt) + len(tgt_txt)
+                rem_for_cwd = term_hdr_w - left_used - 2
+                cwd_lbl = _format_cwd_compact(min(44, rem_for_cwd)) if rem_for_cwd >= 10 else ""
+                cwd_seg = f"{cwd_lbl} " if cwd_lbl else ""
+                left_pad = " " * max(1, term_hdr_w - left_used - len(cwd_seg))
+                left_hdr_ansi = f" {term_pill_ansi}{tgt_txt}{left_pad}{cwd_seg}"
+                if show_vars_hdr:
+                    vars_hdr_txt = " Variables".ljust(vars_hdr_w)[:vars_hdr_w]
+                    out.append(
+                        f"\x1b[2K{_TOP_BANNER_STYLE}{left_hdr_ansi} │ \x1b[1;97;40m{vars_hdr_txt}\x1b[0m"
+                        + ("\n" if has_below else "")
+                    )
                 else:
-                    bottom_rule = "─" * term_w
+                    out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_hdr_ansi}\x1b[0m" + ("\n" if has_below else ""))
             else:
-                bottom_rule = "─" * term_w
-            out.append(f"\x1b[2K{theme.rule}{bottom_rule}\x1b[0m" + ("\n" if has_below else ""))
+                out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
 
             if stats_lines:
                 has_after_stats = cmd_mode or cmd_pane_open or find_mode or jump_mode or save_mode or bool(notice_msg)
@@ -2259,7 +2287,7 @@ def explore_dataframe(
                         l_pad = " " * max(0, left_w - l_len)
                         if idx_r < len(var_rows):
                             v_txt, v_dim = var_rows[idx_r]
-                            v_style = theme.header if idx_r == 0 else (theme.idx if v_dim else theme.prompt)
+                            v_style = theme.idx if v_dim else theme.prompt
                             r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
                         else:
                             r_seg = " " * right_w
@@ -3368,8 +3396,8 @@ def explore_dataframe(
                     shell_overlay = []
                     jump_mode = True
                     jump_buf = ""
-            elif key == "w":
-                # Save active filtered/sorted view to parquet/csv/xlsx/etc.
+            elif key == "E":
+                # Export active filtered/sorted view to parquet/csv/xlsx/etc.
                 if total_cols > 0:
                     show_stats = False
                     shell_overlay = []

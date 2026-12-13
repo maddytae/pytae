@@ -1164,10 +1164,10 @@ def test_explore_zoom_z_jump_hash_and_save_w(tmp_path, capsys):
         "left",   # focus 'id'
         "s",
         "s",      # sort id desc (60, 58, ..., 2)
-        "w",
+        "E",
         *list(str(out_csv)),
         "enter",
-        "w",
+        "E",
         *list(str(out_pq)),
         "enter",
         "Q",
@@ -1319,7 +1319,11 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "TABLE FOCUS (Ctrl+w: terminal)" in out
+    from pytae.explore import _THEMES
+
+    hdr_sel = _THEMES["default"].header_sel
+    assert f"{hdr_sel} Terminal \x1b[0m" in out  # Terminal pill highlighted when cmd has focus
+    assert f"{hdr_sel} sales \x1b[0m" in out     # Table pill highlighted when table has focus
     assert "-filter \"grp == 'A'\" -arrange \"val desc\" (2 r · Ctrl+y copy)" in out
     assert copied[0] == "A\t30\nA\t10"
     assert copied[1] == "B\t20"
@@ -1416,7 +1420,7 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│ Variables" in plain
+    assert "│  Variables" in plain
     assert "sales" in plain and "3x2" in plain
     assert "sub" in plain and "2x2" in plain
     assert "at_res" in plain and "1x2" in plain
