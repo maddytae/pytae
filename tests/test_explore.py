@@ -1291,8 +1291,8 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     cwd_lbl = _format_cwd_compact(56) or "~"
     assert f"\x1b[1;97;40m {cwd_lbl} \x1b[0m" in out  # Folder stays dark/black background (bold white when active)
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # Active table pill uses clean grey background
-    assert "\x1b[1;97m pytae> " in out                 # pytae> bold when terminal is active
-    assert "\x1b[2;37m pytae> " in out                 # pytae> greyed out when table is active (Ctrl+w)
+    assert "\x1b[1m pytae> " in out                    # pytae> bold (adaptive fg) when terminal is active
+    assert "\x1b[90m pytae> " in out                   # pytae> greyed out when table is active (Ctrl+w)
     assert "-filter \"grp == 'A'\" -arrange \"val desc\" (2 r · Ctrl+y copy)" in out
     assert copied[0] == "A\t30\nA\t10"
     assert copied[1] == "B\t20"

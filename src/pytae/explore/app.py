@@ -982,8 +982,8 @@ def explore_dataframe(
                 if cur_li >= max_vis_lines:
                     live_win_start = cur_li - max_vis_lines + 1
                 vis_live = c_lines[live_win_start : live_win_start + max_vis_lines]
-                prompt_prefix_style = "\x1b[1;97m" if cmd_mode else "\x1b[2;37m"
-                prompt_text_style = "\x1b[0;97m" if cmd_mode else "\x1b[2;37m"
+                prompt_prefix_style = "\x1b[1m" if cmd_mode else "\x1b[90m"
+                prompt_text_style = "\x1b[0m" if cmd_mode else "\x1b[90m"
 
                 for idx_v, line_txt in enumerate(vis_live):
                     abs_li = live_win_start + idx_v
@@ -1021,7 +1021,7 @@ def explore_dataframe(
                         l_pad = " " * max(0, left_w - l_len)
                         if idx_r < len(var_rows):
                             v_txt, v_dim = var_rows[idx_r]
-                            v_style = theme.idx if v_dim else theme.prompt
+                            v_style = "\x1b[90m" if v_dim else "\x1b[0m"
                             r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
                         else:
                             r_seg = " " * right_w
