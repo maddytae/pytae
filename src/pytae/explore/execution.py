@@ -345,7 +345,7 @@ def _run_py_magic(
     for t_k, t_df in tab_frames.items():
         if t_k != _OUTPUT_TAB and t_k.isidentifier():
             py_ns[t_k] = _pt.DataFrame(t_df)
-    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB:
+    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
         py_ns["df"] = _pt.DataFrame(tab_frames[active_tab])
 
     prev_ids: dict[str, int] = {k: id(v) for k, v in py_ns.items()}
@@ -373,7 +373,9 @@ def _run_py_magic(
         else:
             exec(compile(tree, "<%py>", "exec"), py_ns)
 
-    skip_names = {"df", "pt", "pl", "__builtins__"}
+    skip_names = {"pt", "pl", "__builtins__"}
+    if "df" not in tab_frames:
+        skip_names.add("df")
     assigned_tabs: list[tuple[str, pl.DataFrame]] = []
     seen_tab_k: set[str] = set()
     # Preserve assignment order first, then any remaining new/updated DataFrame variables

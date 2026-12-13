@@ -115,14 +115,14 @@ def validate_pipeline(
         schema_dict: dict[str, Any] = {}
         for k, v in source.items():
             if isinstance(v, type):
-                if issubclass(v, (int,)):
+                if issubclass(v, (bool,)):
+                    schema_dict[k] = pl.Boolean
+                elif issubclass(v, (int,)):
                     schema_dict[k] = pl.Int64
                 elif issubclass(v, (float,)):
                     schema_dict[k] = pl.Float64
                 elif issubclass(v, (str,)):
                     schema_dict[k] = pl.String
-                elif issubclass(v, (bool,)):
-                    schema_dict[k] = pl.Boolean
                 else:
                     schema_dict[k] = pl.String
             elif isinstance(v, pl.DataType):

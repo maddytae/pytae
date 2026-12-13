@@ -332,7 +332,11 @@ class PytaeParser(argparse.ArgumentParser):
         if args is None:
             args = sys.argv[1:]
         args_list = list(args)
+        skip_next = False
         for arg in args_list:
+            if skip_next:
+                skip_next = False
+                continue
             if arg.startswith("--"):
                 base = arg.split("=")[0]
                 single_name = "-" + base.lstrip("-")
@@ -342,6 +346,10 @@ class PytaeParser(argparse.ArgumentParser):
                     self.error(f"'{arg}' uses double hyphens; pytae uses single hyphen '{single_name}'.")
                 else:
                     self.error(f"'{arg}' is not recognized; pytae flags use single hyphen (e.g. '{single_name}').")
+            elif arg.startswith("-") and "=" not in arg:
+                act = self._option_string_actions.get(arg)
+                if act is not None and act.nargs != 0:
+                    skip_next = True
         normalized = _normalize_cli_args(args_list)
         return super().parse_known_args(normalized, namespace)
 
@@ -1120,11 +1128,25 @@ def main(argv: list[str] | None = None) -> int:
             "'-diff_schema' is not recognized; use '-diff \"<target>,schema\"' instead",
         ),
     ]
+    # Check retired flags only on actual flag positions (skip values of preceding option flags)
+    flag_position_tokens: list[str] = []
+    skip_val = False
+    for tok in raw_argv:
+        if skip_val:
+            skip_val = False
+            continue
+        flag_position_tokens.append(tok)
+        if tok.startswith("-") and "=" not in tok:
+            act = parser._option_string_actions.get(tok)
+            if act is not None and act.nargs not in (0, "?"):
+                skip_val = True
     for aliases, msg in retired_redirects:
-        if any(arg in aliases or any(arg.startswith(f"{a}=") for a in aliases) for arg in raw_argv):
+        if any(arg in aliases or any(arg.startswith(f"{a}=") for a in aliases) for arg in flag_position_tokens):
             parser.error(msg)
 
     args, extras = parser.parse_known_args(argv)
+    if args.interactive and args.output:
+        parser.error("-i cannot be combined with -o; export inside -i with E or -o in ':'")
     if extras:
         path_extras = [e for e in extras if _is_path_like(e)]
         if path_extras:

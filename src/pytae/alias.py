@@ -238,8 +238,8 @@ def alias_polars(
         col_map: dict[str, str] = {}
         used_aliases: set[str] = set()
 
-        # Sort unique stringified values so collision disambiguation is 100% deterministic
-        unique_vals = sorted({str(v) for v in col_series.unique().to_list()})
+        # Sort unique stringified values (using Polars string cast so bools match "true"/"false")
+        unique_vals = sorted(set(col_series.cast(pl.String).unique().to_list()))
         for val_str in unique_vals:
             base = _format_alias(val_str, preset, seed=seed)
             cand = base

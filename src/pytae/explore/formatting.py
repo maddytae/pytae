@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import math
 import os
 import re
@@ -37,8 +38,14 @@ def _format_cell_display(
     decimals: int | None = None,
     str_mode: str | None = None,
     null_as_empty: bool = False,
+    single_line: bool = False,
 ) -> str:
     """Format a single cell value for grid display or WYSIWYG copy (numeric & string formats)."""
+    def _clean_nl(s: str) -> str:
+        if single_line and ("\n" in s or "\r" in s):
+            return s.replace("\r\n", "↵").replace("\n", "↵").replace("\r", "↵")
+        return s
+
     if val is None:
         return "" if null_as_empty else "null"
     if isinstance(val, bool):
@@ -46,12 +53,12 @@ def _format_cell_display(
     if isinstance(val, str) and str_mode is not None:
         cleaned = val.strip()
         if str_mode == "upper":
-            return cleaned.upper()
+            return _clean_nl(cleaned.upper())
         if str_mode == "lower":
-            return cleaned.lower()
+            return _clean_nl(cleaned.lower())
         if str_mode == "proper":
-            return cleaned.title()
-        return cleaned
+            return _clean_nl(cleaned.title())
+        return _clean_nl(cleaned)
     if isinstance(val, (int, float, Decimal)):
         if isinstance(val, float) and (math.isnan(val) or math.isinf(val)):
             return str(val)
@@ -75,7 +82,7 @@ def _format_cell_display(
             if isinstance(val, int):
                 return f"{val:,}"
             return f"{val:,.2f}"
-    return str(val)
+    return _clean_nl(str(val))
 
 
 def _apply_display_format_for_copy(
@@ -270,8 +277,10 @@ def _build_pytae_view_cli(
             if val is None or (isinstance(val, float) and math.isnan(val)):
                 f_clauses.append(f"{c_ref}.isna()" if op == "==" else f"{c_ref}.notna()")
             elif isinstance(val, str):
-                escaped = val.replace("\\", "\\\\").replace("'", "\\'")
+                escaped = val.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
                 f_clauses.append(f"{c_ref} {op} '{escaped}'")
+            elif isinstance(val, (datetime.date, datetime.datetime)):
+                f_clauses.append(f"{c_ref} {op} '{val.isoformat()}'")
             else:
                 f_clauses.append(f"{c_ref} {op} {val}")
         parts.append(f'-filter "{" and ".join(f_clauses)}"')
@@ -386,8 +395,8 @@ def _build_column_breakdown(df: pl.DataFrame, col_name: str) -> tuple[pl.DataFra
         )
         return _add_bars(out), "freq"
 
-    # Numeric -> 10-bin equal-width histogram (+ null/NaN row if any)
-    valid_mask = pl.col(col_name).is_not_null() & (~pl.col(col_name).is_nan() if is_float else pl.lit(True))
+    # Numeric -> 10-bin equal-width histogram (+ null/NaN/Inf row if any)
+    valid_mask = pl.col(col_name).is_not_null() & (pl.col(col_name).is_finite() if is_float else pl.lit(True))
     valid_s = df.filter(valid_mask)[col_name].cast(pl.Float64)
     n_missing = n_total - valid_s.len()
     bins_labels: list[str] = []

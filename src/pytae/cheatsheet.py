@@ -76,7 +76,7 @@ CHEATSHEET_TEXT = """\
   pytae data.parquet -freq species -bar                           # ASCII bar chart
   pytae data.parquet -hist body_mass_g                            # Histogram
   pytae data.parquet -hist body_mass_g:20                         # 20-bin histogram
-  pytae data.parquet -scatter "bill_length_mm,bill_depth_mm"     # ASCII scatter
+  pytae data.parquet -scatter "bill_length_mm:bill_depth_mm"     # ASCII scatter
   pytae data.parquet -corr                                        # Correlation matrix
   pytae data.parquet -by species -agg "avg=mean(body_mass_g)" \\
     -plot "kind=bar, x=species, y=avg" -o chart.png                # PNG figure
@@ -145,20 +145,20 @@ CHEATSHEET_TEXT = """\
 --------------------------------------------------------------------------------
   pytae -i                                                        # Launch empty explorer (load files via ':')
   pytae data.parquet -i                                           # Launch interactive explorer
-  pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer (Tab / 1-9 to switch)
+  pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer (Tab / Shift+Tab / o)
   # Inside -i:
-  #   Arrows / h,j,k,l / <,>  : Move cell cursor (< / > page cols; Enter peeks full cell)
-  #   Tab / Shift+Tab / 1-9   : Switch between loaded table tabs  |  Ctrl+l : Reload active file
-  #   Shift+Arrows / v        : Select rectangular range + live Count/Sum/Avg (Esc clears)
-  #   :                       : Persistent 50/50 pytae> prompt (2xEnter/Ctrl+d run, Ctrl+p/n peek, Ctrl+r history, Ctrl+y copy, Esc -> table)
-  #   /                       : Find in column (Tab cycles: col -> anywhere -> column name; n/N next/prev)
-  #   s / S                   : Sort asc/desc on focused column
-  #   i                       : Column statistics popup
-  #   , / p / m / . / t / 0   : Per-tab formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, 0 reset)
-  #   c/C, r/R, a/A           : WYSIWYG copy cell/col/block, row, or all (lowercase=data, uppercase=+headers)
-  #   x / X                   : Close [out] tab (x) or close active tab & free RAM (X)
-  #   ?                       : Toggle quick-help drawer  |  : theme <name> (8 built-in + ~/.pytae/themes.json)
-  #   Q                       : Exit explorer (Shift+q; Esc and lowercase q never exit)
+  #   Arrows / h,j,k,l / [,]  : Move cursor ([ / ] page cols; g corners; G jump row,col; Enter peeks cell)
+  #   Tab / Shift+Tab / o     : Switch real tables (Tab/Shift+Tab) or toggle '>' output tab (o)
+  #   : / Ctrl+w / Esc        : 60/40 pytae> Terminal + Variables HUD (:), focus Table (Ctrl+w), 100% Table (Esc)
+  #   v / Shift+Arrows        : Cycle Block -> Row -> Col -> Off + live Count/Sum/Avg (Esc snaps to anchor)
+  #   c / a / E / Ctrl+y      : Copy cell/selection (+headers), all (+headers), export raw (E), copy CLI (Ctrl+y)
+  #   / / n / N               : Find (abc | "exact" | ~regex | null; Tab cycles col -> all -> header)
+  #   f / F, s / S            : Quick AND-stacked cell filter (f/F) and cumulative multi-col sort (s/S)
+  #   i / z                   : Column stats drawer (2x i: full freq/hist in '>') and column zoom (z)
+  #   , / p / m / . / t / 0   : Per-tab formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, 0 reset to original)
+  #   X                       : Clear '>' output or close active table tab & release OS RAM
+  #   ?                       : Toggle quick-help drawer
+  #   Q Q                     : Press Q (Shift+q) twice to exit (q, Esc, Ctrl+c, Ctrl+z never exit)
 
 14. 📖 DOCUMENTATION SEARCH & MCP SERVER (-doc, -mcp)
 --------------------------------------------------------------------------------

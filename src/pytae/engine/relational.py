@@ -301,6 +301,8 @@ def _fuzzy_join_polars(
 
     if map_df[l_key].dtype != left_eager[l_key].dtype:
         map_df = map_df.with_columns(pl.col(l_key).cast(left_eager[l_key].dtype))
+    if map_df["_pytae_match_key"].dtype != right_eager[r_key].dtype:
+        map_df = map_df.with_columns(pl.col("_pytae_match_key").cast(right_eager[r_key].dtype))
 
     # Join left table with match mapping
     left_mapped = left_eager.join(map_df, on=l_key, how="left")

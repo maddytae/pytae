@@ -339,7 +339,7 @@ def pivot_polars(
                     )
                 rows.append(piv_m)
 
-            res = pl.concat(rows, how="vertical")
+            res = pl.concat(rows, how="vertical_relaxed")
             data_cols = [c for c in res.columns if c != "metric"]
             if f_v is not None and not (isinstance(f_v, float) and str(f_v) == "nan"):
                 res = res.with_columns([pl.col(c).fill_null(f_v) for c in data_cols])

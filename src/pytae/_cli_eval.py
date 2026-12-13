@@ -133,22 +133,40 @@ def eval_cli(
         seen_flag = True
         cli_tokens.append(tok)
 
-    # Standalone `-sql` across all namespace DataFrames
-    if source_df is None and cli_tokens and cli_tokens[0] == "-sql" and len(cli_tokens) >= 2:
+    # Standalone `-sql` across all namespace DataFrames (only when no trailing pipeline flags follow)
+    if source_df is None and cli_tokens and cli_tokens[0] == "-sql" and len(cli_tokens) == 2:
         if not memory_tables_pl:
             raise ValueError("No DataFrames found in namespace for -sql query.")
+        from pytae.cli_parsing import normalize_sql
+
         ctx = pl.SQLContext()
         for tname, tframe in memory_tables_pl.items():
             ctx.register(tname, tframe)
-        sql_res = ctx.execute(cli_tokens[1])
+        sql_res = ctx.execute(normalize_sql(cli_tokens[1]))
         return PytaeDataFrame(sql_res.collect() if isinstance(sql_res, pl.LazyFrame) else sql_res)
 
     exec_argv = _normalize_cli_args(cli_tokens)
     parser = build_parser(exit_on_error=False)
     parser.repl_output_fn = output_fn  # type: ignore[attr-defined]
     known_flags = set(parser._option_string_actions.keys())
-    # Validate flag-like tokens up front so typos like `-histy` or `-hea` aren't hijacked by argparse `-h`
+    # Validate flag-like tokens up front (skipping values of preceding option flags)
+    # and glue any option value starting with `-` as `flag=val` so argparse never misparses `--` / `-N/A`.
+    glued_argv: list[str] = []
+    expect_val = False
+    expect_val_optional = False
     for tok in exec_argv:
+        if expect_val:
+            expect_val = False
+            is_opt = expect_val_optional
+            expect_val_optional = False
+            if is_opt and tok.startswith("-") and tok.split("=", 1)[0] in known_flags:
+                pass  # next token is itself a known flag, not a value for the optional-arg flag
+            else:
+                if tok.startswith("-") and glued_argv:
+                    glued_argv[-1] = f"{glued_argv[-1]}={tok}"
+                else:
+                    glued_argv.append(tok)
+                continue
         if tok.startswith("-") and len(tok) > 1 and not tok[1].isdigit() and tok not in ("--", "-h", "--help"):
             flag_key = tok.split("=", 1)[0]
             if flag_key not in known_flags:
@@ -160,6 +178,13 @@ def eval_cli(
                 if matches:
                     raise ValueError(f"Unknown flag '{flag_key}'. Did you mean: {', '.join(matches)}?")
                 raise ValueError(f"Unknown flag '{flag_key}'.")
+            if "=" not in tok:
+                act = parser._option_string_actions[flag_key]
+                if act.nargs != 0:
+                    expect_val = True
+                    expect_val_optional = act.nargs == "?"
+        glued_argv.append(tok)
+    exec_argv = glued_argv
     try:
         args, extras = parser.parse_known_args(exec_argv)
         if extras:
@@ -167,13 +192,16 @@ def eval_cli(
     except (argparse.ArgumentError, SystemExit) as exc:
         raise ValueError(f"pytae syntax error: {exc}") from None
 
-    rename_specs = [parse_rename(raw) for raw in (args.rename or [])]
-    select_specs = [parse_select_spec(raw) for raw in (args.select or [])]
-    filter_specs = [parse_filter(raw) for raw in (args.filter or [])]
-    mutate_specs = list(args.mutate or [])
-    sql_specs = list(args.sql or [])
-    join_specs = [parse_join_arg(raw) for raw in (args.join or [])]
-    concat_specs = [parse_concat_arg(raw) for raw in (args.concat or [])]
+    try:
+        rename_specs = [parse_rename(raw) for raw in (args.rename or [])]
+        select_specs = [parse_select_spec(raw) for raw in (args.select or [])]
+        filter_specs = [parse_filter(raw) for raw in (args.filter or [])]
+        mutate_specs = list(args.mutate or [])
+        sql_specs = list(args.sql or [])
+        join_specs = [parse_join_arg(raw) for raw in (args.join or [])]
+        concat_specs = [parse_concat_arg(raw) for raw in (args.concat or [])]
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
     op_order = getattr(args, "op_order", [])
 
     diff_is_rows = args.diff is not None and _diff_spec_wants_rows(str(args.diff))
@@ -205,15 +233,17 @@ def eval_cli(
 
     raw_paths = args.path if isinstance(args.path, list) else ([args.path] if args.path else [])
     frames_map: dict[str, Any] | None = None
-    if extra_named_memory or join_specs or concat_specs:
+    if extra_named_memory or join_specs or concat_specs or (sql_specs and source_df is None):
         frames_map = {}
         if source_df is not None:
             frames_map[source_name] = source_df.collect() if isinstance(source_df, pl.LazyFrame) else source_df
         for alias, frm in extra_named_memory.items():
             frames_map[alias] = frm.collect() if isinstance(frm, pl.LazyFrame) else frm
-        for tname, frm in memory_tables_pl.items():
-            if tname not in frames_map:
-                frames_map[tname] = frm.collect() if isinstance(frm, pl.LazyFrame) else frm
+        # Only pull in other namespace tables if not doing an explicit-target `-concat`
+        if not (concat_specs and frames_map):
+            for tname, frm in memory_tables_pl.items():
+                if tname not in frames_map:
+                    frames_map[tname] = frm.collect() if isinstance(frm, pl.LazyFrame) else frm
 
     target_path: Path | None
     if source_df is not None:

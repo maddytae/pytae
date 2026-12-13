@@ -114,10 +114,10 @@ def _parse_rolling_params(args_nodes: Sequence[ast.AST], keywords: list[ast.keyw
             window = int(a0.value)
     if min_periods is None and len(args_nodes) >= 2:
         a1 = args_nodes[1]
-        if isinstance(a1, ast.Constant) and isinstance(a1.value, (int, float)):
-            min_periods = int(a1.value)
-        elif isinstance(a1, ast.Constant) and isinstance(a1.value, bool):
+        if isinstance(a1, ast.Constant) and isinstance(a1.value, bool):
             center = a1.value
+        elif isinstance(a1, ast.Constant) and isinstance(a1.value, (int, float)):
+            min_periods = int(a1.value)
     if not center and len(args_nodes) >= 3:
         a2 = args_nodes[2]
         if isinstance(a2, ast.Constant) and isinstance(a2.value, bool):
@@ -826,8 +826,21 @@ def _ast_to_polars_expr(
             expr = args[0].shift(shift_n)
             return expr.over(by) if by else expr
         if func_name == "round":
-            dec_val = node.args[1].value if len(node.args) > 1 and isinstance(node.args[1], ast.Constant) else 0
-            dec = int(dec_val) if isinstance(dec_val, (int, float)) else 0
+            dec = 0
+            if len(node.args) > 1:
+                a1 = node.args[1]
+                if isinstance(a1, ast.Constant) and isinstance(a1.value, (int, float)):
+                    dec = int(a1.value)
+                elif (
+                    isinstance(a1, ast.UnaryOp)
+                    and isinstance(a1.op, ast.USub)
+                    and isinstance(a1.operand, ast.Constant)
+                    and isinstance(a1.operand.value, (int, float))
+                ):
+                    dec = -int(a1.operand.value)
+            if dec < 0:
+                factor = 10.0 ** (-dec)
+                return (args[0] / factor).round(0) * factor
             return args[0].round(dec)
         if func_name == "abs" and len(args) == 1:
             return args[0].abs()

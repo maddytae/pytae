@@ -129,6 +129,15 @@ class _Pipeline:
         if isinstance(lf, pl.LazyFrame):
             try:
                 self._pldf = lf.collect()
+            except (
+                pl.exceptions.ComputeError,
+                pl.exceptions.ColumnNotFoundError,
+                pl.exceptions.InvalidOperationError,
+                pl.exceptions.SchemaError,
+                ValueError,
+                TypeError,
+            ):
+                raise
             except Exception:
                 if self._reader is not None and hasattr(self._reader, "to_polars"):
                     try:

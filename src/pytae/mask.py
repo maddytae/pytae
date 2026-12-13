@@ -324,9 +324,8 @@ def mask_polars(
             vault_dtypes[col] = orig_dtype_str
             col_map = vault_map.setdefault(col, {})
 
-            # Assign new tokens to unseen unique values
-            for val in col_series.unique().to_list():
-                val_str = str(val)
+            # Assign new tokens to unseen unique values (use Polars string cast so bools match "true"/"false")
+            for val_str in col_series.cast(pl.String).unique().to_list():
                 if val_str not in col_map:
                     new_token = f"{col}_{len(col_map) + 1:04d}"
                     col_map[val_str] = new_token
@@ -381,7 +380,7 @@ def unmask_polars(
             elif "float" in dt_str or dt_str.startswith("f"):
                 expr = expr.cast(pl.Float64)
             elif "bool" in dt_str:
-                expr = expr.cast(pl.Boolean)
+                expr = pl.when(expr.is_null()).then(None).otherwise(expr.str.to_lowercase() == "true")
 
             exprs.append(expr.alias(col))
         elif key is not None:

@@ -1050,9 +1050,24 @@ def cmd_convert(
             f"refusing to overwrite the source file '{source}'; "
             f"specify a different format or an explicit path with -o/--output"
         )
+    existed_before = dest.exists()
     try:
         write_dataframe(df, dest, sep=sep, encoding=encoding, progress=progress, chunk_size=chunk_size, index=index)
     except Exception as exc:
+        import polars as pl
+
+        if isinstance(
+            exc,
+            (
+                pl.exceptions.ComputeError,
+                pl.exceptions.ColumnNotFoundError,
+                pl.exceptions.InvalidOperationError,
+                pl.exceptions.SchemaError,
+            ),
+        ):
+            if not existed_before and dest.exists():
+                dest.unlink(missing_ok=True)
+            raise SystemExit(str(exc)) from exc
         try:
             from pytae.readers import get_reader
 
@@ -1120,11 +1135,11 @@ def _resolve_alias(
         if pipeline._df is None and pipeline._pldf is None:
             return None, f"{flag}: 'data' isn't available yet — nothing has produced a pipeline result yet"
         return pipeline.dataframe(), None
+    if alias in frames:
+        return frames[alias], None
     if alias == "df":
         return None, f"{flag}: 'df' is not a valid alias; use 'data' for the pipeline's current result"
-    if alias not in frames:
-        return None, f"{flag}: unknown alias '{alias}'"
-    return frames[alias], None
+    return None, f"{flag}: unknown alias '{alias}'"
 
 
 def _process_path(
@@ -1730,7 +1745,15 @@ def _process_path(
             if is_clip:
                 clip_action = lambda s=glimpse_str: _copy_to_clipboard(s)
         elif op == "meta":
-            path_for_meta = Path(path) if path is not None else Path("<joined>")
+            from pytae.cli_parsing import resolve_input_path
+
+            if path is not None and str(path).startswith("sample:"):
+                sample_name = str(path)[7:].strip().removesuffix(".parquet")
+                path_for_meta = DATA_PATH / f"{sample_name}.parquet"
+            elif path is not None:
+                path_for_meta = Path(resolve_input_path(str(path)))
+            else:
+                path_for_meta = Path("<joined>")
             meta_str = _extract_metadata(
                 path_for_meta, sep=args.dlim, encoding=args.encoding
             )
@@ -1788,7 +1811,7 @@ def _process_path(
         elif op == "freq":
             freq_col = _next_op_val("freq", getattr(args, "freq", None))
             source_df = pipeline.current_frame()
-            result = _compute_freq(source_df, freq_col, False if args.dropna is None else args.dropna)
+            result = _compute_freq(source_df, freq_col, args.dropna is True)
             pipeline._pldf = result._df if hasattr(result, "_df") else result
             pipeline._df = None
             if should_print(idx):

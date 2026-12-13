@@ -851,8 +851,8 @@ def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
     ]
 
 
-def test_explore_per_tab_formats_and_ctrl_l_live_reload(tmp_path, capsys):
-    """Verify formatting is isolated per tab and `Ctrl+l` reloads the active file from disk."""
+def test_explore_per_tab_formats_isolated(tmp_path):
+    """Verify formatting is isolated per tab across Tab switches."""
     pq = tmp_path / "sales.parquet"
     pl.DataFrame({"amt": [1_500_000.0, 2_000_000.0]}).write_parquet(pq)
     fees_df = pl.DataFrame({"amt": [25.0, 50.0]})
@@ -862,38 +862,22 @@ def test_explore_per_tab_formats_and_ctrl_l_live_reload(tmp_path, capsys):
         copied.append(text)
         return True
 
-    # Load sales (from pq) and fees; format 'amt' as M in sales -> switch to fees -> 'amt' must stay raw!
-    # Then overwrite pq on disk with 3 rows, switch back to sales, press Ctrl+l -> reloads 3 rows with M format preserved!
-    step = 0
-
-    def _keys():
-        nonlocal step
-        seq = [
-            "m",  # K
-            "m",  # M -> 1.50M on sales
-            "c",  # copies '1.50M'
-            "\t",  # switch to 'fees' tab
-            "c",  # 'amt' in fees must stay raw '25.0'!
-            "\t",  # switch back to 'sales'
-            "\x12",  # Ctrl+r: reload sales.parquet from disk (now 3 rows!)
-            "Q", "Q",
-        ]
-        k = seq[step]
-        if k == "\x12":
-            pl.DataFrame({"amt": [1_500_000.0, 2_000_000.0, 3_000_000.0]}).write_parquet(pq)
-        step += 1
-        return k
-
+    keys = iter([
+        "m",   # K
+        "m",   # M -> 1.50M on sales
+        "c",   # copies '1.50M'
+        "\t",  # switch to 'fees' tab
+        "c",   # 'amt' in fees must stay raw '25.0'!
+        "\t",  # switch back to 'sales'
+        "c",   # 'amt' in sales still formatted '1.50M'!
+        "Q", "Q",
+    ])
     explore_dataframe(
         {"sales": pl.read_parquet(pq), "fees": fees_df},
-        input_fn=_keys,
+        input_fn=lambda: next(keys),
         clipboard_fn=_mock_copy,
-        table_sources={"sales": str(pq)},
     )
-    out = capsys.readouterr().out
-    assert copied == ["1.50M", "25.0"]
-    assert "Reloaded 'sales' (3 r x 1 c)" in out
-    assert "3.00M" in out
+    assert copied == ["1.50M", "25.0", "1.50M"]
 
 
 def test_explore_text_case_toggle_t_with_trim_and_reset(capsys):
@@ -1794,38 +1778,58 @@ def test_explore_find_regex_exact_and_null_modes():
     assert copied[3] in ("", "null")
 
 
-def test_explore_ctrl_r_reload_file_from_disk(tmp_path):
-    """Verify `Ctrl+r` reloads a file-backed tab from disk and reflects updated rows."""
-    csv_path = tmp_path / "live.csv"
-    csv_path.write_text("k,v\nA,1\nB,2\n")
+def test_explore_batch1_bug_regressions(capsys):
+    """Regression tests for empty-msg exceptions, single-tab -sql, %py df tab, Date/quote CLI, inf hist, and List find."""
+    import datetime
+
+    from pytae.explore.formatting import (
+        _build_column_breakdown,
+        _build_pytae_view_cli,
+        _format_cell_display,
+    )
+
+    # 1. Multi-line cell sanitized in single_line grid display
+    assert _format_cell_display("line1\nline2", single_line=True) == "line1↵line2"
+    # 2. Date & double-quote string quick-filter CLI
+    cli_s = _build_pytae_view_cli(
+        {"d": ("==", datetime.date(2024, 1, 15)), "s": ("==", 'a"b')},
+        [],
+    )
+    assert "d == '2024-01-15'" in cli_s
+    assert "s == 'a\\\"b'" in cli_s
+    # 3. 2nd-tap `i` hist tolerates inf / -inf
+    h_df, h_kind = _build_column_breakdown(pl.DataFrame({"x": [1.0, 2.0, float("inf"), float("-inf")]}), "x")
+    assert h_kind == "hist" and h_df["count"].sum() == 4
+
+    # 4. End-to-end: empty-message `%py assert False`, single-tab `-sql`, `%py df = ...`, `/` all on List col
+    df = pl.DataFrame({"a": ["hello", "world"], "tags": [["x"], ["y"]]})
     copied: list[str] = []
-
-    def _mock_copy(text: str) -> bool:
-        copied.append(text)
-        return True
-
-    # Mutate the CSV right before Ctrl+r is delivered
-    step = {"n": 0}
-    raw_keys = [
+    keys = iter([
         ":",
-        *list(f"live = {csv_path}"),
-        "\x04",
+        *list("%py assert False"),
+        "\x04",   # must NOT crash with IndexError!
+        "\x15",
+        *list('-sql "SELECT a FROM df WHERE a = \'world\'"'),
+        "\x04",   # single-tab -sql sees 'df' by name!
+        "\x17",
+        "a",
+        ":",
+        *list("%py df = df.head(1)"),
+        "\x04",   # updates real tab named 'df'
         "esc",
-        "a",      # copy initial 2 rows
-        "\x12",   # Ctrl+r reload from disk!
-        "a",      # copy updated 3 rows
+        "/", "\t", *list("hello"), "enter",  # '/' all scope skips List col cleanly
+        "c",
         "Q", "Q",
-    ]
-
-    def _next_key() -> str:
-        k = raw_keys[step["n"]]
-        step["n"] += 1
-        if k == "\x12":
-            csv_path.write_text("k,v\nA,1\nB,2\nC,3\n")
-        return k
-
-    explore_dataframe(pl.DataFrame({"x": [0]}), title="init", input_fn=_next_key, clipboard_fn=_mock_copy)
-    assert copied == ["k\tv\nA\t1\nB\t2", "k\tv\nA\t1\nB\t2\nC\t3"]
+    ])
+    explore_dataframe(
+        df,
+        title="df",
+        input_fn=lambda: next(keys),
+        clipboard_fn=lambda txt: (copied.append(txt), True)[1],
+    )
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "AssertionError" in plain
+    assert copied == ["a\nworld", "hello"]
 
 
 def test_explore_visual_selection_c_C_copy_and_live_math(capsys):
@@ -1907,8 +1911,9 @@ def test_decode_escape_seq_csi_ss3_and_sgr_mouse():
     assert _decode_escape_seq("[<0;12;6M") == "mouse_click:12:6"
     assert _decode_escape_seq("[<0;12;6m") == ""  # button release ignored
 
-    # Unknown escape falls back safely to esc
-    assert _decode_escape_seq("[999~") == "esc"
+    # Unknown escape is safely ignored (must NOT close `:` terminal like bare Esc!)
+    assert _decode_escape_seq("[999~") == ""
+    assert _decode_escape_seq("[1;5D") == ""
 
 
 def test_explore_real_pty_escape_sequences_mouse_utf8_and_termios_restore(monkeypatch):

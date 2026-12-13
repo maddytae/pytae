@@ -1170,8 +1170,12 @@ def parse_input_target(token: str, *, _force_nt: bool = False) -> dict[str, Any]
 
     if "=" in token:
         lhs, _, rhs = token.partition("=")
-        alias = lhs.strip()
-        rest = rhs.strip()
+        lhs_s = lhs.strip()
+        # Only treat `lhs=rhs` as `alias=path` when `lhs` is a valid identifier
+        # (preserves Hive paths like `data/year=2024/part.parquet` and URLs with `?token=abc`).
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", lhs_s):
+            alias = lhs_s
+            rest = rhs.strip()
 
     rest = resolve_input_path(rest, _force_nt=_force_nt)
 

@@ -65,6 +65,12 @@ from .ui import (
 )
 
 
+def _err_line(exc: BaseException) -> str:
+    """Return a non-empty first line from *exc* (safe even when str(exc) is empty)."""
+    lines = str(exc).splitlines()
+    return lines[0] if lines else type(exc).__name__
+
+
 def _release_os_memory() -> None:
     """Run Python GC and ask the OS allocator (macOS/Linux/Windows) to return freed pages to the OS."""
     gc.collect()
@@ -145,7 +151,7 @@ def _decode_escape_seq(seq: str) -> str:
         return "end"
     if seq == "[3~":
         return "delete"
-    return "esc"
+    return ""
 
 
 def explore_dataframe(
@@ -358,8 +364,11 @@ def explore_dataframe(
         nonlocal active_tab_idx, title, last_source_tab, cmd_target_tab
         nonlocal raw_df, display_df, selected_row_idx, row_offset, selected_col_idx, col_offset
         nonlocal sel_anchor, sel_visual_mode, sel_kind, grid_cursor_visible
+        nonlocal find_matches, find_match_pos
         active_tab_idx = tab_names.index(target_name)
         title = target_name
+        find_matches = []
+        find_match_pos = 0
         if update_target and title != _OUTPUT_TAB:
             last_source_tab = title
             cmd_target_tab = title
@@ -854,6 +863,7 @@ def explore_dataframe(
                             scale_mode=fmt_scale_cols.get(c_name),
                             decimals=fmt_dec_cols.get(c_name),
                             str_mode=fmt_str_cols.get(c_name),
+                            single_line=True,
                         )
                         disp_val = val_str.ljust(cw)[:cw]
                         in_sel = (
@@ -1141,6 +1151,8 @@ def explore_dataframe(
                     )
                 )
 
+            # Clear any leftover lines below the frame (prevents ghost text on resize/wrap shrink)
+            out.append("\x1b[J")
             try:
                 sys.stdout.write("".join(out))
                 sys.stdout.flush()
@@ -1208,7 +1220,7 @@ def explore_dataframe(
                             _PytaeDF(display_df).to(resolved_out)
                             notice_msg = f"Saved {display_df.shape[0]:,} r x {display_df.shape[1]} c -> {resolved_out}"
                         except Exception as exc:
-                            notice_msg = f"Save error: {str(exc).splitlines()[0]}"
+                            notice_msg = f"Save error: {_err_line(exc)}"
                 elif key in ("backspace", "\x7f", "\b"):
                     save_buf = save_buf[:-1]
                 elif len(key) == 1 and ord(key) >= 32:
@@ -1272,7 +1284,7 @@ def explore_dataframe(
                                 mask_s = _match_series_find(display_df[cur_col_name], f_mode, f_needle)
                             except Exception as exc:
                                 find_matches = []
-                                notice_msg = f"Invalid regex: {str(exc).splitlines()[0]}"
+                                notice_msg = f"Invalid regex: {_err_line(exc)}"
                                 continue
                             find_matches = [(r, selected_col_idx) for r in mask_s.arg_true().to_list()]
                             if find_matches:
@@ -1288,16 +1300,19 @@ def explore_dataframe(
                             else:
                                 notice_msg = f"No value matching '{query}' in '{cur_col_name}'"
                         elif find_scope == "all" and total_rows > 0:
-                            # Search values across ALL columns (row-major order)
+                            # Search values across ALL columns (row-major order); skip uncastable cols (e.g. List)
                             hits: list[tuple[int, int]] = []
                             try:
                                 for c_i, cn in enumerate(col_names):
-                                    mask_c = _match_series_find(display_df[cn], f_mode, f_needle)
+                                    try:
+                                        mask_c = _match_series_find(display_df[cn], f_mode, f_needle)
+                                    except pl.exceptions.InvalidOperationError:
+                                        continue
                                     for r_i in mask_c.arg_true().to_list():
                                         hits.append((r_i, c_i))
                             except Exception as exc:
                                 find_matches = []
-                                notice_msg = f"Invalid regex: {str(exc).splitlines()[0]}"
+                                notice_msg = f"Invalid regex: {_err_line(exc)}"
                                 continue
                             hits.sort()
                             find_matches = hits
@@ -1468,6 +1483,8 @@ def explore_dataframe(
                                         _save_current_view()
                                         for t_k, py_tab_df in assigned_tabs:
                                             _set_tab_df(t_k, py_tab_df, save_current=False, activate=False)
+                                            last_source_tab = t_k
+                                            cmd_target_tab = t_k
                                             focus_tab = t_k
                                         if py_out_df is not None:
                                             _set_tab_df(
@@ -1527,7 +1544,7 @@ def explore_dataframe(
                                         expr,
                                         None,
                                         False,
-                                        tables=real_tab_map if len(real_tab_map) > 1 else None,
+                                        tables=real_tab_map or None,
                                         py_ns=py_ns,
                                     )
                                     cmd_label_val = flat_expr
@@ -1551,7 +1568,7 @@ def explore_dataframe(
                                 cmd_mode = True
                                 cmd_buf = expr
                                 cmd_cursor = len(cmd_buf)
-                                notice_msg = f"Command error: {str(exc).splitlines()[0]}"
+                                notice_msg = f"Command error: {_err_line(exc)}"
                                 continue
                         cmd_buf = ""
                         cmd_cursor = 0
@@ -1645,7 +1662,9 @@ def explore_dataframe(
 
             if key == "?":
                 show_stats = False
-                shell_overlay = _format_help_overlay()
+                help_lines = _format_help_overlay()
+                max_h_lines = max(4, term_h - 9)
+                shell_overlay = help_lines[:max_h_lines]
                 continue
 
             if show_stats and key in ("esc", "enter", "ctrl_c"):
@@ -1741,8 +1760,10 @@ def explore_dataframe(
                     sel_visual_mode = True
                     sel_kind = "block"
                 elif sel_kind == "block":
+                    sel_visual_mode = True
                     sel_kind = "row"
                 elif sel_kind == "row":
+                    sel_visual_mode = True
                     sel_kind = "col"
                 else:
                     selected_row_idx = max(0, min(sel_anchor[0], max(0, total_rows - 1)))
@@ -1923,7 +1944,7 @@ def explore_dataframe(
                                 cur_filters.pop(target_c, None)
                             else:
                                 cur_filters[target_c] = prev_entry
-                            notice_msg = f"Cannot filter '{target_c}': {str(exc).splitlines()[0]}"
+                            notice_msg = f"Cannot filter '{target_c}': {_err_line(exc)}"
             elif key == "F":
                 # Clear all quick filters on active tab
                 if cur_filters:
@@ -2023,7 +2044,7 @@ def explore_dataframe(
                         )
                         notice_msg = f"{bd_kind.title()} of '{target_c}' ({bd_df.shape[0]:,} rows from {total_rows:,} r)"
                     except Exception as exc:
-                        notice_msg = f"Stats error on '{target_c}': {str(exc).splitlines()[0]}"
+                        notice_msg = f"Stats error on '{target_c}': {_err_line(exc)}"
                 else:
                     show_stats = False
             elif key == "z":
@@ -2234,48 +2255,6 @@ def explore_dataframe(
                             notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                         else:
                             notice_msg = "Clipboard unavailable"
-            elif key == "\x12":  # Ctrl-R in table mode: reload active tab from disk (or re-run [out])
-                if not tab_names:
-                    notice_msg = "No active table to reload"
-                elif title in tab_sources:
-                    try:
-                        reloaded_df, _ = _load_or_eval_tab_rhs(raw_df, tab_sources[title], tables=None)
-                        if reloaded_df is not None:
-                            tab_frames[title] = reloaded_df
-                            tab_views.pop(title, None)
-                            raw_df = reloaded_df
-                            for fc in [c for c in cur_filters if c not in raw_df.columns]:
-                                cur_filters.pop(fc, None)
-                            cur_sorts[:] = [(c, d) for c, d in cur_sorts if c in raw_df.columns]
-                            display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
-                            chunk = pl.DataFrame()
-                            _release_os_memory()
-                            notice_msg = f"Reloaded '{title}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
-                    except Exception as exc:
-                        notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
-                elif title == _OUTPUT_TAB and title in tab_cmds:
-                    try:
-                        src_for_out = tab_frames.get(last_source_tab, raw_df)
-                        real_tab_map = {k: v for k, v in tab_frames.items() if k != _OUTPUT_TAB}
-                        reloaded_df, _ = _apply_view(
-                            src_for_out,
-                            tab_cmds[_OUTPUT_TAB],
-                            None,
-                            False,
-                            tables=real_tab_map if len(real_tab_map) > 1 else None,
-                        )
-                        if reloaded_df is not None:
-                            tab_frames[_OUTPUT_TAB] = reloaded_df
-                            raw_df = reloaded_df
-                            for fc in [c for c in cur_filters if c not in raw_df.columns]:
-                                cur_filters.pop(fc, None)
-                            cur_sorts[:] = [(c, d) for c, d in cur_sorts if c in raw_df.columns]
-                            display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
-                            notice_msg = f"Re-ran '{_OUTPUT_TAB}' ({display_df.shape[0]:,} r x {display_df.shape[1]} c)"
-                    except Exception as exc:
-                        notice_msg = f"Reload error: {str(exc).splitlines()[0]}"
-                else:
-                    notice_msg = f"'{title}' has no backing file on disk to reload"
             elif key == "X":
                 # Clear `>` (keeping it pinned) OR close active real table and release its RAM
                 if title == _OUTPUT_TAB:
