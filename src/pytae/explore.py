@@ -1445,10 +1445,10 @@ def _format_help_overlay() -> list[str]:
         " Tabs:   Tab / Shift+Tab switch tables   o toggle [output]   Ctrl+r reload   X close/clear",
         ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
         " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
-        " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> tab)",
+        " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
         " Select: v + Arrows (or Shift+Arrows) range select + live Count/Sum/Avg   Esc clear",
         " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   E export   Ctrl+y copy CLI",
-        " Cmd:    : 50/50 pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table/term, Esc 100% table)",
+        " Cmd:    : 60/40 pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table/term, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd   theme",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
@@ -1824,7 +1824,7 @@ def explore_dataframe(
             if find_mode or jump_mode or save_mode:
                 prompt_extra = 1
             elif cmd_mode or cmd_pane_open:
-                prompt_extra = max(4, min(term_h // 2, term_h - 10))
+                prompt_extra = max(4, min(int(term_h * 0.4), term_h - 10))
             elif notice_msg or sel_anchor is not None or cur_filters or cur_sorts:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
@@ -2130,8 +2130,9 @@ def explore_dataframe(
                     ribbon_items.append(("Tab", "Switch"))
                 if real_tabs:
                     ribbon_items.append(("o", "Output"))
+                if not cmd_pane_open:
+                    ribbon_items.append((":", "Terminal"))
                 ribbon_items.extend([
-                    (":", "Terminal"),
                     ("/", "Find"),
                     ("v", "Sel"),
                     ("s/S", "Sort"),
@@ -2151,20 +2152,19 @@ def explore_dataframe(
                 show_vars_hdr = term_w >= 100
                 vars_hdr_w = max(24, min(42, term_w // 4)) if show_vars_hdr else 0
                 term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
-                term_pill_txt = " Terminal "
-                term_pill_style = theme.header_sel if cmd_mode else "\x1b[37;40m"
-                term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
                 tgt_txt = (
-                    f" target: {cmd_target_tab}"
+                    f"  target: {cmd_target_tab}"
                     if (cmd_target_tab and cmd_target_tab in tab_frames and title != cmd_target_tab)
                     else ""
                 )
+                rem_for_cwd = max(8, term_hdr_w - len(tgt_txt) - 5)
+                cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
+                term_pill_txt = f" {cwd_lbl} "
+                term_pill_style = theme.header_sel if cmd_mode else "\x1b[37;40m"
+                term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
                 left_used = 1 + len(term_pill_txt) + len(tgt_txt)
-                rem_for_cwd = term_hdr_w - left_used - 2
-                cwd_lbl = _format_cwd_compact(min(44, rem_for_cwd)) if rem_for_cwd >= 10 else ""
-                cwd_seg = f"{cwd_lbl} " if cwd_lbl else ""
-                left_pad = " " * max(1, term_hdr_w - left_used - len(cwd_seg))
-                left_hdr_ansi = f" {term_pill_ansi}{tgt_txt}{left_pad}{cwd_seg}"
+                left_pad = " " * max(1, term_hdr_w - left_used)
+                left_hdr_ansi = f" {term_pill_ansi}{tgt_txt}{left_pad}"
                 if show_vars_hdr:
                     vars_hdr_txt = " Variables".ljust(vars_hdr_w)[:vars_hdr_w]
                     out.append(
@@ -2629,6 +2629,58 @@ def explore_dataframe(
                                     title = _OUTPUT_TAB
                                     raw_df = out_tdf
                                     display_df = out_tdf
+                                    selected_row_idx = 0
+                                    row_offset = 0
+                                    selected_col_idx = 0
+                                    col_offset = 0
+                                    notice_msg = ""
+                                    cmd_buf = ""
+                                    cmd_cursor = 0
+                                    continue
+                                at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
+                                if at_inspect_m is not None:
+                                    v_name = at_inspect_m.group(1)
+                                    if v_name in py_ns:
+                                        v_obj = py_ns[v_name]
+                                        maybe_vdf = _maybe_extract_polars(v_obj)
+                                        if maybe_vdf is not None:
+                                            at_df = maybe_vdf
+                                        elif isinstance(v_obj, dict):
+                                            at_df = pl.DataFrame(
+                                                {
+                                                    "key": [str(k_d) for k_d in v_obj],
+                                                    "value": [str(v_d) for v_d in v_obj.values()],
+                                                }
+                                            )
+                                        elif isinstance(v_obj, (list, tuple, set)):
+                                            at_df = pl.DataFrame({v_name: [str(it) for it in v_obj]})
+                                        else:
+                                            at_df = _text_to_output_df(str(v_obj), col_name=v_name)
+                                    elif v_name in tab_frames:
+                                        at_df = tab_frames[v_name]
+                                    else:
+                                        raise ValueError(f"Variable '{v_name}' is not defined.")
+                                    if not cmd_history or cmd_history[-1] != expr:
+                                        cmd_history.append(expr)
+                                    if title in tab_frames:
+                                        tab_views[title] = {
+                                            "display_df": display_df,
+                                            "selected_row_idx": selected_row_idx,
+                                            "row_offset": row_offset,
+                                            "selected_col_idx": selected_col_idx,
+                                            "col_offset": col_offset,
+                                        }
+                                    tab_frames[_OUTPUT_TAB] = at_df
+                                    tab_views.pop(_OUTPUT_TAB, None)
+                                    tab_filters.pop(_OUTPUT_TAB, None)
+                                    tab_sorts.pop(_OUTPUT_TAB, None)
+                                    tab_zoom.pop(_OUTPUT_TAB, None)
+                                    tab_sources.pop(_OUTPUT_TAB, None)
+                                    tab_cmds[_OUTPUT_TAB] = flat_expr
+                                    active_tab_idx = tab_names.index(_OUTPUT_TAB)
+                                    title = _OUTPUT_TAB
+                                    raw_df = at_df
+                                    display_df = at_df
                                     selected_row_idx = 0
                                     row_offset = 0
                                     selected_col_idx = 0
@@ -3471,22 +3523,39 @@ def explore_dataframe(
                         or target_c in fmt_dec_cols
                         or target_c in fmt_str_cols
                     )
+                    had_any_fmt = bool(
+                        fmt_comma_cols or fmt_rate_cols or fmt_scale_cols or fmt_dec_cols or fmt_str_cols
+                    )
+                    had_view_mods = bool(cur_filters or cur_sorts or tab_zoom.get(title))
                     if had_col_fmt:
                         fmt_comma_cols.discard(target_c)
                         fmt_rate_cols.pop(target_c, None)
                         fmt_scale_cols.pop(target_c, None)
                         fmt_dec_cols.pop(target_c, None)
                         fmt_str_cols.pop(target_c, None)
+                        if tab_zoom.get(title) == target_c:
+                            tab_zoom[title] = None
                         notice_msg = f"Reset format for '{target_c}' to raw"
-                    elif fmt_comma_cols or fmt_rate_cols or fmt_scale_cols or fmt_dec_cols or fmt_str_cols:
+                    elif had_any_fmt or had_view_mods:
                         fmt_comma_cols.clear()
                         fmt_rate_cols.clear()
                         fmt_scale_cols.clear()
                         fmt_dec_cols.clear()
                         fmt_str_cols.clear()
-                        notice_msg = "Reset all column formats to raw"
+                        cur_filters.clear()
+                        cur_sorts.clear()
+                        tab_zoom[title] = None
+                        if had_view_mods:
+                            display_df = raw_df
+                            selected_row_idx = 0
+                            row_offset = 0
+                            sel_anchor = None
+                            sel_visual_mode = False
+                            notice_msg = f"Reset '{title}' to original state ({display_df.shape[0]:,} r)"
+                        else:
+                            notice_msg = "Reset all column formats to raw"
                     else:
-                        notice_msg = "All columns already raw"
+                        notice_msg = f"'{title}' is already in original state"
             elif key == ".":
                 if total_cols > 0:
                     target_c = col_names[selected_col_idx]

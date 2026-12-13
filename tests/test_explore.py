@@ -1319,11 +1319,12 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    from pytae.explore import _THEMES
+    from pytae.explore import _THEMES, _format_cwd_compact
 
     hdr_sel = _THEMES["default"].header_sel
-    assert f"{hdr_sel} Terminal \x1b[0m" in out  # Terminal pill highlighted when cmd has focus
-    assert f"{hdr_sel} sales \x1b[0m" in out     # Table pill highlighted when table has focus
+    cwd_lbl = _format_cwd_compact(56) or "~"
+    assert f"{hdr_sel} {cwd_lbl} \x1b[0m" in out  # Folder pill highlighted when terminal has focus
+    assert f"{hdr_sel} sales \x1b[0m" in out      # Table pill highlighted when table has focus
     assert "-filter \"grp == 'A'\" -arrange \"val desc\" (2 r · Ctrl+y copy)" in out
     assert copied[0] == "A\t30\nA\t10"
     assert copied[1] == "B\t20"
@@ -1411,6 +1412,8 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         "\x04",
         *list('at_res = -filter "grp == @xs"'),
         "\x04",
+        *list("@items"),
+        "\x04",
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
@@ -1428,6 +1431,34 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
     assert "items" in plain and "list[3]" in plain
     assert "math" in plain and "mod" in plain
     assert copied == ["grp\tval\nB\t20"]
+
+
+def test_explore_zero_resets_filters_sorts_zoom_and_formats_to_original(capsys):
+    """Verify `0` reverts formats, `f` filters, `s` sorts, and `z` zoom back to the original table state."""
+    df = pl.DataFrame({"grp": ["B", "A", "B"], "amt": [1000, 2000, 3000]})
+    copied: list[str] = []
+
+    def _mock_copy(text: str) -> bool:
+        copied.append(text)
+        return True
+
+    keys = iter([
+        "f",      # filter grp == 'B' (2 rows)
+        "right",  # focus 'amt'
+        "s",
+        "s",      # sort amt desc (3000, 1000)
+        ",",      # add comma format (3,000)
+        "z",      # zoom 'amt'
+        "a",      # copy modified state: B\t3,000 / B\t1,000
+        "0",      # 1st tap: resets focused col 'amt' format/zoom
+        "0",      # 2nd tap: resets ALL filters, sorts, formats, zoom -> original 3 rows!
+        "a",      # copy original state
+        "Q",
+    ])
+    explore_dataframe(df, title="orig_tbl", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
+    out = capsys.readouterr().out
+    assert "Reset 'orig_tbl' to original state (3 r)" in out
+    assert copied == ["B\t3,000\nB\t1,000", "B\t1000\nA\t2000\nB\t3000"]
 
 
 def test_tui_browser_fallback_empty_table():
