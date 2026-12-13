@@ -109,7 +109,7 @@ def test_tui_browser_column_stats_overlay(capsys):
 
 
 def test_tui_browser_copy_cell_col_and_row(capsys):
-    """Verify `c`/`C` copy cell/col and `r`/`R` copy row without/with headers."""
+    """Verify `c` copies focused cell, `v` cycles Block -> Row -> Col, and `c` copies selection with headers."""
     df = pl.DataFrame(
         {
             "id": [1, 2],
@@ -123,24 +123,25 @@ def test_tui_browser_copy_cell_col_and_row(capsys):
         copied.append(text)
         return True
 
-    # Move right to 'val', copy cell ('c'), copy col ('C'), move down to row 2, copy row ('r') & row+header ('R'), quit
-    keys = iter(["right", "c", "C", "down", "r", "R", "Q", "Q"])
+    # Move right to 'val':
+    # 1) `c` -> single cell '10.5'
+    # 2) `v`, `v`, `v`, `c`, `esc` -> Block -> Row -> Col -> copy full 'val' column -> Esc clears & stays on (0, 'val')
+    # 3) `down`, `v`, `v`, `c`, `esc` -> Block -> Row -> copy full row 2 -> Esc clears & returns to anchor
+    keys = iter(["right", "c", "v", "v", "v", "c", "esc", "down", "v", "v", "c", "esc", "Q", "Q"])
     explore_dataframe(df, title="copy_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     assert copied == [
         "10.5",
         "val\n10.5\n20.0",
-        "2\t20.0\tbanana",
         "id\tval\tname\n2\t20.0\tbanana",
     ]
     assert "Copied cell 'val'[1]" in out
-    assert "Copied column 'val' (2 rows + header)" in out
-    assert "Copied row #2 (3 cols, no headers)" in out
-    assert "Copied row #2 (3 cols, with headers)" in out
+    assert "Copied selection (2 rows x 1 cols)" in out
+    assert "Copied selection (1 rows x 3 cols)" in out
 
 
 def test_tui_browser_range_selection_shift_arrows_and_v(capsys):
-    """Verify Shift+Arrows and `v` rectangular selection copy with (`C`) and without (`c`) headers."""
+    """Verify Shift+Arrows and `v` rectangular selection copy with headers via `c`."""
     df = pl.DataFrame(
         {
             "id": [1, 2, 3],
@@ -154,27 +155,32 @@ def test_tui_browser_range_selection_shift_arrows_and_v(capsys):
         copied.append(text)
         return True
 
-    # 1. Shift+Arrows from (0,0) -> (1,1): copy with headers ('C')
-    # 2. Move to (1,1), press 'v', move down & right to (2,2): copy without headers ('c'), quit
+    # 1. Shift+Arrows from (0,0) -> (1,1): copy with headers ('c'), then Esc returns cursor to anchor (0,0)!
+    # 2. Move to (1,1), press 'v', move down & right to (2,2): copy with headers ('c'), Esc returns to (1,1) ('20.0'), copy cell ('c')
     keys = iter([
         "shift_down",
         "shift_right",
-        "C",
+        "c",
+        "esc",    # returns to anchor (0,0)
+        "down",
+        "right",  # move to (1,1)
         "v",
         "down",
-        "right",
-        "c",
+        "right",  # extend to (2,2)
+        "c",      # copy 2x2 selection (selection stays highlighted!)
+        "esc",    # dismisses selection & returns cursor to anchor (1,1) = '20.0'
+        "c",      # verify active cell is back at anchor ('20.0')!
         "Q", "Q",
     ])
     explore_dataframe(df, title="range_test", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     assert copied == [
         "id\tval\n1\t10.5\n2\t20.0",
-        "20.0\tbanana\n30.0\tcherry",
+        "val\tname\n20.0\tbanana\n30.0\tcherry",
+        "20.0",
     ]
     assert "Selected: 2x2" in out
-    assert "Copied selection (2 rows x 2 cols, with headers)" in out
-    assert "Copied selection (2 rows x 2 cols, no headers)" in out
+    assert "Copied selection (2 rows x 2 cols)" in out
 
 
 def test_tui_browser_command_cursor_editing(capsys):
@@ -210,7 +216,7 @@ def test_tui_browser_command_cursor_editing(capsys):
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
-    """Verify `A`/`a` copy entire filtered table and enforce header-aware row cap."""
+    """Verify `a` copies entire filtered table with headers and enforces header-aware row cap."""
     df = pl.DataFrame(
         {
             "id": [1, 2, 3],
@@ -224,18 +230,16 @@ def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
         return True
 
     # With max_copy_rows=3:
-    # - `A` on 3 rows needs 4 lines (header + 3 rows) -> blocked!
-    # - `a` on 3 rows needs 3 lines (no header) -> allowed!
-    # - Filter to 2 rows via `:` (`-filter "val >= 20"`), then `A` needs 3 lines (header + 2 rows) -> allowed!
+    # - `a` on 3 rows needs 4 lines (header + 3 rows) -> blocked!
+    # - Filter to 2 rows via `:` (`-filter "val >= 20"`), then `a` needs 3 lines (header + 2 rows) -> allowed!
     keys = iter([
-        "A",
         "a",
         ":",
         *'-filter "val >= 20"',
         "enter",
         "enter",
         "esc",
-        "A",
+        "a",
         "Q", "Q",
     ])
     explore_dataframe(
@@ -247,10 +251,8 @@ def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
     )
     out = capsys.readouterr().out
     assert "Table too large for clipboard (3 rows > 2 limit)" in out
-    assert "Copied all (3 rows x 2 cols, no headers)" in out
-    assert "Copied all (2 rows x 2 cols, with headers)" in out
+    assert "Copied all (2 rows x 2 cols)" in out
     assert copied == [
-        "1\t10.0\n2\t20.0\n3\t30.0",
         "id\tval\n2\t20.0\n3\t30.0",
     ]
 
@@ -275,7 +277,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
         "enter",
         "enter",
         "esc",
-        "A",
+        "a",
         "Q", "Q",
     ])
     explore_dataframe(
@@ -350,7 +352,7 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
         "enter",
         "enter",
         "esc",
-        "A",
+        "a",
         "Q", "Q",
     ])
     explore_dataframe(base_df, title="base", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -487,13 +489,13 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "enter",
         "esc",
         "o",      # return from [output] to t1
-        "A",      # copy t1 (full 3 rows)
+        "a",      # copy t1 (full 3 rows)
         "\t",     # Tab cycles real tables only (t1 -> t2, skipping [output]!)
         "\t",     # t2 -> t1
         "o",      # jump back to [output] (still retained: 2 filtered rows!)
-        "A",      # copy [output]
+        "a",      # copy [output]
         "X",      # clear [output] (frees RAM, stays pinned, returns to t1)
-        "A",      # copy t1 (full 3 rows)
+        "a",      # copy t1 (full 3 rows)
         "Q", "Q",
     ])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -652,7 +654,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
         "enter",
         "enter",
         "esc",
-        "A",          # copy resulting [out] table -> should be the filtered 'cust' row!
+        "a",          # copy resulting [out] table -> should be the filtered 'cust' row!
         "Q", "Q",
     ])
     explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -816,14 +818,14 @@ def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
         "c",  # WYSIWYG copy -> '0.45%'
         "p",  # 2nd p -> bps: 45.23 bps
         "c",  # WYSIWYG copy -> '45.23 bps'
-        "r",  # WYSIWYG row copy -> '2024\t142,857,392\t45.23 bps'
+        "v", "v", "c", "esc",  # WYSIWYG row copy -> 'year\tamt\trate\n2024\t142,857,392\t45.23 bps'
         "left",  # back to 'amt'
         "m",  # K -> 142,857K (0dp still active!)
         "m",  # M -> 143M
         "c",  # WYSIWYG copy -> '143M'
         "0",  # 1st '0' resets ONLY 'amt' back to raw
         "0",  # 2nd '0' resets ALL remaining columns ('rate') back to raw
-        "r",  # raw row copy -> '2024\t142857392.45819\t0.004523'
+        "v", "v", "c", "esc",  # raw row copy -> 'year\tamt\trate\n2024\t142857392.45819\t0.004523'
         "v",  # start visual range selection at (0, amt)
         "down",  # select both rows of 'amt'
         "esc",
@@ -843,9 +845,9 @@ def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
         "142,857,392",
         "0.45%",
         "45.23 bps",
-        "2024\t142,857,392\t45.23 bps",
+        "year\tamt\trate\n2024\t142,857,392\t45.23 bps",
         "143M",
-        "2024\t142857392.45819\t0.004523",
+        "year\tamt\trate\n2024\t142857392.45819\t0.004523",
     ]
 
 
@@ -1020,10 +1022,10 @@ def test_explore_quick_filter_f_cycle_stack_nulls_and_clear_F(capsys):
     assert "Cleared all filters (4 r)" in out
     assert '-filter "species.isna()" (1 r · Ctrl+y copy)' in out
     assert '-filter "species.notna()" (3 r · Ctrl+y copy)' in out
-    # Verify exact row counts copied at each stage
-    assert [len(c.splitlines()) for c in copied] == [2, 1, 1, 1, 4, 1, 3]
+    # Verify exact row counts copied at each stage (data rows + 1 header line)
+    assert [len(c.splitlines()) - 1 for c in copied] == [2, 1, 1, 1, 4, 1, 3]
     # Verify species != 'Gentoo' kept the null row!
-    assert copied[2] == "\tBiscoe\t4200"
+    assert copied[2] == "species\tisland\tmass\n\tBiscoe\t4200"
 
 
 def test_explore_cumulative_sort_s_and_clear_S(capsys):
@@ -1062,8 +1064,8 @@ def test_explore_cumulative_sort_s_and_clear_S(capsys):
     assert "▼2" in out
     assert "Cleared all sorts" in out
     assert copied[0] == '-arrange "grp, val desc"'
-    assert copied[1] == "A\t20\nA\t5\nB\t30\nB\t10"
-    assert copied[2] == "B\t10\nA\t20\nB\t30\nA\t5"
+    assert copied[1] == "grp\tval\nA\t20\nA\t5\nB\t30\nB\t10"
+    assert copied[2] == "grp\tval\nB\t10\nA\t20\nB\t30\nA\t5"
 
 
 def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
@@ -1083,12 +1085,12 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
     keys = iter([
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
-        "A",      # copy 'result' with headers
+        "a",      # copy 'result' with headers
         "X",      # close 'result', back to main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
-        "A",      # copy 'result' with headers
+        "a",      # copy 'result' with headers
         "Q", "Q",
     ])
     explore_dataframe(df, title="bd_tbl", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -1215,13 +1217,13 @@ def test_explore_py_and_sql_magics_persistent_ns_and_auto_tabs(capsys):
         *_type_multiline("%py\nfoo = df.mutate(scaled=f'val * {int(math.sqrt(25)) + k}')"),
         "\x04",
         "esc",  # exit cmd mode to copy active 'foo' tab
-        "A",    # copy 'foo' with headers
+        "a",    # copy 'foo' with headers
         ":",
         # 3) %sql: multi-line SQL with no outer quotes across tabs -> creates tab 'agg_sql'
         *_type_multiline("agg_sql = %sql\nSELECT grp, SUM(scaled) AS tot\nFROM foo\nGROUP BY grp\nORDER BY grp"),
         "\x04",
         "esc",
-        "A",    # copy 'agg_sql' with headers
+        "a",    # copy 'agg_sql' with headers
         "Q", "Q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -1294,8 +1296,8 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     assert "\x1b[1m pytae> " in out                    # pytae> bold (adaptive fg) when terminal is active
     assert "\x1b[90m pytae> " in out                   # pytae> greyed out when table is active (Ctrl+w)
     assert "-filter \"grp == 'A'\" -arrange \"val desc\" (2 r · Ctrl+y copy)" in out
-    assert copied[0] == "A\t30\nA\t10"
-    assert copied[1] == "B\t20"
+    assert copied[0] == "grp\tval\nA\t30\nA\t10"
+    assert copied[1] == "grp\tval\nB\t20"
 
 
 def test_explore_g_cycles_four_corners_clockwise(capsys):
@@ -1346,7 +1348,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
         "\x15",
         "esc",           # collapse 50/50 split back to 100% table view
         "o",             # toggle from [output] back to 'k'
-        "A",             # copy 'k' tab (2 rows: B/20, A/30)
+        "a",             # copy 'k' tab (2 rows: B/20, A/30)
         "Q", "Q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -1388,7 +1390,7 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         "\x04",
         "esc",
         "shift_tab",  # switch from 'sub' to 'at_res'
-        "A",
+        "a",
         "Q", "Q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -1428,7 +1430,7 @@ def test_explore_zero_resets_filters_sorts_zoom_and_formats_to_original(capsys):
     explore_dataframe(df, title="orig_tbl", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     assert "Reset 'orig_tbl' to original state (3 r)" in out
-    assert copied == ["B\t3,000\nB\t1,000", "B\t1000\nA\t2000\nB\t3000"]
+    assert copied == ["grp\tamt\nB\t3,000\nB\t1,000", "grp\tamt\nB\t1000\nA\t2000\nB\t3000"]
 
 
 def test_tui_browser_fallback_empty_table():
@@ -1602,7 +1604,7 @@ def test_explore_py_del_variable_and_at_var_inspect_types(capsys):
         *list("@d"),
         "\x04",
         "\x17",
-        "A",     # copy key/value table
+        "a",     # copy key/value table
         ":",     # : -> back to terminal
         *list("%py del x"),
         "\x04",
@@ -1614,7 +1616,7 @@ def test_explore_py_del_variable_and_at_var_inspect_types(capsys):
     ])
     explore_dataframe(df, title="t", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     plain = _strip_ansi(capsys.readouterr().out)
-    assert copied[0] == "abc"
+    assert copied[0] == "x\nabc"
     assert copied[1] == "key\tvalue\nk1\t10\nk2\t20"
     assert "Variable 'x' is not defined." in plain
 
@@ -1634,12 +1636,12 @@ def test_explore_i_two_tap_freq_and_hist_breakdown(capsys):
     keys = iter([
         "i",      # 1st tap: inline stats drawer on 'species'
         "i",      # 2nd tap: freq breakdown -> [output]
-        "A",      # copy freq table
+        "a",      # copy freq table
         "o",      # toggle back to 'penguins'
         "right",  # move to numeric 'mass'
         "i",      # 1st tap: inline stats drawer on 'mass'
         "i",      # 2nd tap: hist breakdown -> [output]
-        "A",      # copy hist table
+        "a",      # copy hist table
         "Q", "Q",
     ])
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
@@ -1740,7 +1742,7 @@ def test_explore_tab_view_state_persistence_across_switches():
         input_fn=lambda: next(keys),
         clipboard_fn=_mock_copy,
     )
-    assert copied == ["CHI", "30", "A\t10\nA\t30"]
+    assert copied == ["CHI", "30", "grp\tval\nA\t10\nA\t30"]
 
 
 def test_explore_narrow_terminal_hides_variables_pane_gracefully(capsys, monkeypatch):
@@ -1823,7 +1825,7 @@ def test_explore_ctrl_r_reload_file_from_disk(tmp_path):
         return k
 
     explore_dataframe(pl.DataFrame({"x": [0]}), title="init", input_fn=_next_key, clipboard_fn=_mock_copy)
-    assert copied == ["A\t1\nB\t2", "A\t1\nB\t2\nC\t3"]
+    assert copied == ["k\tv\nA\t1\nB\t2", "k\tv\nA\t1\nB\t2\nC\t3"]
 
 
 def test_explore_visual_selection_c_C_copy_and_live_math(capsys):
@@ -1840,22 +1842,25 @@ def test_explore_visual_selection_c_C_copy_and_live_math(capsys):
         return True
 
     keys = iter([
-        "v",      # anchor at (0, 0)
+        "v",      # anchor at (0, 0) -> Block
         "down",   # extend to row 1
         "right",  # extend to col 1 -> 2x2 block: [10, 100 / 20, 200]
-        "c",      # copy selected block without headers (exits visual mode)
-        "g",      # jump back to (0, 0)
-        "v",      # anchor at (0, 0) again
-        "down",
-        "right",
-        "C",      # copy selected block WITH headers
+        "c",      # copy selected block WITH headers (rectangle stays highlighted!)
+        "esc",    # dismiss selection & return to anchor (0, 0)
+        "v",      # Block
+        "v",      # Row (full row 0)
+        "c",      # copy full row 0 WITH headers
+        "v",      # Col (full col c1 — cycling straight from Row!)
+        "c",      # copy full col c1 WITH header
+        "esc",    # dismiss selection & return to anchor (0, 0)
         "Q", "Q",
     ])
     explore_dataframe(df, title="grid", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     plain = _strip_ansi(capsys.readouterr().out)
     assert copied == [
-        "10\t100\n20\t200",
         "c1\tc2\n10\t100\n20\t200",
+        "c1\tc2\tc3\n10\t100\t1",
+        "c1\n10\n20\n30",
     ]
     assert "330" in plain
     assert "82.5" in plain
@@ -2274,4 +2279,4 @@ def test_explore_all_null_column_zero_row_filter_hint_and_undo(capsys):
     plain = _strip_ansi(capsys.readouterr().out)
     assert "0 rows match active filter(s)." in plain
     assert "Press 'f' to undo on the filtered column" in plain
-    assert len(copied[0].splitlines()) == 3
+    assert len(copied[0].splitlines()) - 1 == 3

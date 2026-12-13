@@ -324,6 +324,7 @@ def explore_dataframe(
     selected_col_idx = 0
     sel_anchor: tuple[int, int] | None = None
     sel_visual_mode: bool = False
+    sel_kind: str = "block"  # "block" | "row" | "col"
     grid_cursor_visible: bool = not cmd_mode
 
     def _save_current_view() -> None:
@@ -356,7 +357,7 @@ def explore_dataframe(
     ) -> None:
         nonlocal active_tab_idx, title, last_source_tab, cmd_target_tab
         nonlocal raw_df, display_df, selected_row_idx, row_offset, selected_col_idx, col_offset
-        nonlocal sel_anchor, sel_visual_mode, grid_cursor_visible
+        nonlocal sel_anchor, sel_visual_mode, sel_kind, grid_cursor_visible
         active_tab_idx = tab_names.index(target_name)
         title = target_name
         if update_target and title != _OUTPUT_TAB:
@@ -379,6 +380,7 @@ def explore_dataframe(
         if clear_selection:
             sel_anchor = None
             sel_visual_mode = False
+            sel_kind = "block"
         if hide_cursor:
             grid_cursor_visible = False
 
@@ -687,15 +689,20 @@ def explore_dataframe(
             # Compute active selection rectangle bounds if any (also shown in top banner)
             sel_bounds: tuple[int, int, int, int] | None = None
             sel_label = ""
-            if sel_anchor is not None and total_rows > 0:
+            if sel_anchor is not None and total_rows > 0 and total_cols > 0:
                 a_r = max(0, min(sel_anchor[0], total_rows - 1))
                 a_c = max(0, min(sel_anchor[1], total_cols - 1))
-                sel_bounds = (
-                    min(a_r, selected_row_idx),
-                    max(a_r, selected_row_idx),
-                    min(a_c, selected_col_idx),
-                    max(a_c, selected_col_idx),
-                )
+                if sel_kind == "row":
+                    sel_bounds = (min(a_r, selected_row_idx), max(a_r, selected_row_idx), 0, total_cols - 1)
+                elif sel_kind == "col":
+                    sel_bounds = (0, total_rows - 1, min(a_c, selected_col_idx), max(a_c, selected_col_idx))
+                else:
+                    sel_bounds = (
+                        min(a_r, selected_row_idx),
+                        max(a_r, selected_row_idx),
+                        min(a_c, selected_col_idx),
+                        max(a_c, selected_col_idx),
+                    )
                 sel_math = _selection_math_summary(display_df, *sel_bounds)
                 sel_label = f" · Selected: {sel_bounds[1] - sel_bounds[0] + 1:,}x{sel_bounds[3] - sel_bounds[2] + 1}"
                 if not notice_msg and not cmd_mode and not find_mode and sel_math:
@@ -858,9 +865,9 @@ def explore_dataframe(
                             row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
                         elif in_sel:
                             row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
-                        elif is_selected_row:
+                        elif is_selected_row and sel_bounds is None:
                             row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
-                        elif table_focused and c_idx == selected_col_idx:
+                        elif table_focused and c_idx == selected_col_idx and sel_bounds is None:
                             row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
                         elif val is None:
                             row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
@@ -915,7 +922,7 @@ def explore_dataframe(
                     ("s/S", "Sort"),
                     ("f/F", "Filter"),
                     ("i", "Stats"),
-                    ("c/r/a", "Copy"),
+                    ("c/a", "Copy"),
                 ])
                 if real_tabs or total_rows > 0:
                     ribbon_items.append(("X", "Clear" if title == _OUTPUT_TAB else "Close"))
@@ -1646,8 +1653,11 @@ def explore_dataframe(
                 continue
 
             if sel_anchor is not None and key in ("esc", "ctrl_c"):
+                selected_row_idx = max(0, min(sel_anchor[0], max(0, total_rows - 1)))
+                selected_col_idx = max(0, min(sel_anchor[1], max(0, total_cols - 1)))
                 sel_anchor = None
                 sel_visual_mode = False
+                sel_kind = "block"
                 continue
 
             if key not in ("\t", "shift_tab", "o", "", "esc", "Q", "ctrl_c", ":", "\x17", "?"):
@@ -1715,6 +1725,7 @@ def explore_dataframe(
                 if sel_anchor is None:
                     sel_anchor = (selected_row_idx, selected_col_idx)
                     sel_visual_mode = False
+                    sel_kind = "block"
                 if key == "shift_down" and total_rows > 0:
                     selected_row_idx = min(total_rows - 1, selected_row_idx + 1)
                 elif key == "shift_up":
@@ -1724,12 +1735,21 @@ def explore_dataframe(
                 elif key == "shift_left" and selected_col_idx > 0:
                     selected_col_idx -= 1
             elif key == "v":
-                if sel_anchor is not None:
-                    sel_anchor = None
-                    sel_visual_mode = False
-                else:
+                # Cycle visual selection: Block -> Full Row -> Full Column -> Off
+                if sel_anchor is None:
                     sel_anchor = (selected_row_idx, selected_col_idx)
                     sel_visual_mode = True
+                    sel_kind = "block"
+                elif sel_kind == "block":
+                    sel_kind = "row"
+                elif sel_kind == "row":
+                    sel_kind = "col"
+                else:
+                    selected_row_idx = max(0, min(sel_anchor[0], max(0, total_rows - 1)))
+                    selected_col_idx = max(0, min(sel_anchor[1], max(0, total_cols - 1)))
+                    sel_anchor = None
+                    sel_visual_mode = False
+                    sel_kind = "block"
             elif key in ("down", "j"):
                 if not sel_visual_mode:
                     sel_anchor = None
@@ -2147,19 +2167,18 @@ def explore_dataframe(
                         else:
                             fmt_dec_cols[target_c] = next_dp
                             notice_msg = f"Decimal precision for '{target_c}': {next_dp}dp"
-            elif key in ("c", "C"):
+            elif key == "c":
                 if total_rows > 0:
-                    include_headers = key == "C"
                     if sel_bounds is not None:
                         r0, r1, c0, c1 = sel_bounds
                         n_r = r1 - r0 + 1
                         n_c = c1 - c0 + 1
-                        total_lines = n_r + (1 if include_headers else 0)
+                        total_lines = n_r + 1
                         if total_lines > max_copy_rows:
-                            max_data = max_copy_rows - (1 if include_headers else 0)
+                            max_data = max_copy_rows - 1
                             notice_msg = (
                                 f"Selection too large for clipboard ({n_r:,} rows > {max_data:,} limit); "
-                                "narrow selection or export with -o"
+                                "narrow selection or export with E"
                             )
                         else:
                             sel_cols = col_names[c0 : c1 + 1]
@@ -2171,15 +2190,12 @@ def explore_dataframe(
                                 fmt_dec_cols,
                                 fmt_str_cols,
                             )
-                            text = _df_to_tsv(sub_df, include_header=include_headers)
+                            text = _df_to_tsv(sub_df, include_header=True)
                             if copy_fn(text):
-                                hdr_lbl = "with headers" if include_headers else "no headers"
-                                notice_msg = f"Copied selection ({n_r:,} rows x {n_c} cols, {hdr_lbl})"
+                                notice_msg = f"Copied selection ({n_r:,} rows x {n_c} cols)"
                             else:
                                 notice_msg = "Clipboard unavailable"
-                        sel_anchor = None
-                        sel_visual_mode = False
-                    elif not include_headers:
+                    else:
                         val = display_df[cur_col_name][selected_row_idx]
                         text = _format_cell_display(
                             val,
@@ -2195,36 +2211,14 @@ def explore_dataframe(
                             notice_msg = f"Copied cell '{cur_col_name}'[{selected_row_idx + 1}]: {preview!r}"
                         else:
                             notice_msg = "Clipboard unavailable"
-                    else:
-                        total_lines = total_rows + 1
-                        if total_lines > max_copy_rows:
-                            notice_msg = (
-                                f"Column too large for clipboard ({total_rows:,} rows + header > {max_copy_rows:,}); "
-                                "filter first or export with -o"
-                            )
-                        else:
-                            col_df = _apply_display_format_for_copy(
-                                display_df.select([cur_col_name]),
-                                fmt_comma_cols,
-                                fmt_rate_cols,
-                                fmt_scale_cols,
-                                fmt_dec_cols,
-                                fmt_str_cols,
-                            )
-                            text = _df_to_tsv(col_df, include_header=True)
-                            if copy_fn(text):
-                                notice_msg = f"Copied column '{cur_col_name}' ({total_rows:,} rows + header)"
-                            else:
-                                notice_msg = "Clipboard unavailable"
-            elif key in ("a", "A"):
+            elif key == "a":
                 if total_rows > 0:
-                    include_headers = key == "A"
-                    total_lines = total_rows + (1 if include_headers else 0)
+                    total_lines = total_rows + 1
                     if total_lines > max_copy_rows:
-                        max_data = max_copy_rows - (1 if include_headers else 0)
+                        max_data = max_copy_rows - 1
                         notice_msg = (
                             f"Table too large for clipboard ({total_rows:,} rows > {max_data:,} limit); "
-                            "filter first or export with -o"
+                            "filter first or export with E"
                         )
                     else:
                         all_df = _apply_display_format_for_copy(
@@ -2235,29 +2229,11 @@ def explore_dataframe(
                             fmt_dec_cols,
                             fmt_str_cols,
                         )
-                        text = _df_to_tsv(all_df, include_header=include_headers)
+                        text = _df_to_tsv(all_df, include_header=True)
                         if copy_fn(text):
-                            hdr_lbl = "with headers" if include_headers else "no headers"
-                            notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols, {hdr_lbl})"
+                            notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                         else:
                             notice_msg = "Clipboard unavailable"
-            elif key in ("r", "R"):
-                if total_rows > 0:
-                    include_headers = key == "R"
-                    row_df = _apply_display_format_for_copy(
-                        display_df.slice(selected_row_idx, 1),
-                        fmt_comma_cols,
-                        fmt_rate_cols,
-                        fmt_scale_cols,
-                        fmt_dec_cols,
-                        fmt_str_cols,
-                    )
-                    text = _df_to_tsv(row_df, include_header=include_headers)
-                    if copy_fn(text):
-                        hdr_lbl = "with headers" if include_headers else "no headers"
-                        notice_msg = f"Copied row #{selected_row_idx + 1} ({total_cols} cols, {hdr_lbl})"
-                    else:
-                        notice_msg = "Clipboard unavailable"
             elif key == "\x12":  # Ctrl-R in table mode: reload active tab from disk (or re-run [out])
                 if not tab_names:
                     notice_msg = "No active table to reload"
