@@ -7,7 +7,7 @@ from typing import Any
 import polars as pl
 
 from .formatting import _format_mem_size
-from .themes import _OUTPUT_TAB, _THEMES, _TOP_BANNER_STYLE, _Theme
+from .themes import _DEFAULT_THEME, _OUTPUT_TAB, _TAB_ACTIVE_STYLE, _TOP_BANNER_STYLE, _Theme
 
 
 def _format_tab_bar(tab_names: list[str], active_idx: int, max_chars: int = 44) -> str:
@@ -60,7 +60,7 @@ def _format_tab_bar_ansi(
     """
     if not tab_names:
         return "", 0
-    reg_active_style = theme.header_sel if pane_focused else "\x1b[1;4;97;40m"
+    reg_active_style = _TAB_ACTIVE_STYLE if pane_focused else "\x1b[1;4;97;40m"
     inactive_style = "\x1b[2;37;40m"
 
     def _style_tab(lbl: str, is_active: bool) -> str:
@@ -120,7 +120,7 @@ def _format_help_ribbon(
     theme: _Theme | None = None,
 ) -> str:
     """Render a clean pipe-separated bottom help ribbon with themed keys and pinned tail items."""
-    th = theme or _THEMES["default"]
+    th = theme or _DEFAULT_THEME
     sep_plain = " | "
     sep_ansi = f"{th.ribbon_lbl} | "
 
@@ -226,7 +226,7 @@ def _format_help_overlay() -> list[str]:
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
         " Select: v + Arrows (or Shift+Arrows) range select + live Count/Sum/Avg   Esc clear",
         " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   E export   Ctrl+y copy CLI",
-        " Cmd:    : 60/40 pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table/term, Esc 100% table)",
+        " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd   theme",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",

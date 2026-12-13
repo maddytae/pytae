@@ -7,7 +7,7 @@ import re
 import polars as pl
 import pytest
 
-from pytae.explore import _THEMES, explore_dataframe
+from pytae.explore import _TAB_ACTIVE_STYLE, explore_dataframe
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -32,7 +32,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     captured = capsys.readouterr()
     assert " test_table  (col 1/3)" in _strip_ansi(captured.out)
     assert "\x1b[2;37;40m > \x1b[0m" in captured.out
-    assert "Press 'Q' (Shift+q) or Ctrl+C to exit" in captured.out
+    assert "Press Q twice (Shift+q, Q) to exit" in captured.out
 
 
 def test_tui_browser_live_command_and_reset(capsys):
@@ -81,10 +81,10 @@ def test_tui_browser_live_command_and_reset(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert " cmd_test  (col 1/3)" in plain_out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test  (col 1/3)" in plain_out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "Q\x1b[0;90m Exit" in out
 
 
@@ -206,7 +206,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
     assert " cursor_test  (col 1/2)" in _strip_ansi(out)
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -285,13 +285,10 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     )
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
-    from pytae.explore import _THEMES
-
-    hdr_sel = _THEMES["default"].header_sel
-    assert f"{hdr_sel} ord \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
     assert " ord │ cust " in plain_out
-    assert f"{hdr_sel} cust \x1b[0m" in out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -399,7 +396,7 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     out = capsys.readouterr().out
     assert "Distribution" in out
     assert "Adelie" in out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -467,7 +464,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -565,7 +562,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -650,7 +647,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
         ":",          # opens on 'ord' (target: ord)
         "\x17",       # Ctrl+w -> table focus
         "\t",         # Tab -> switch to 'cust' (target automatically becomes 'cust')
-        "\x17",       # Ctrl+w -> back to pytae>
+        ":",          # : -> back to pytae> terminal
         *'-filter "name == \'Bob\'"',
         "enter",
         "enter",
@@ -683,7 +680,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "Q", "Q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -717,38 +714,6 @@ def test_explore_tab_completion_with_spaced_column_names():
     # 4. Normal multi-word expressions still fall back to single-word completion
     b5, _, msg5 = _complete_cmd_token('-filter "foo_bar > 1 and f', len('-filter "foo_bar > 1 and f'), cols, ["t1"])
     assert "foo_bar" in msg5 and "flag_x" in msg5
-
-
-def test_explore_theme_command_and_persistence(tmp_path, capsys):
-    """Verify `: theme <name>` styles the full UI, Tab-completes, and persists across sessions."""
-    from pytae.explore import _THEMES, _complete_cmd_token
-
-    b_comp, _, _ = _complete_cmd_token("theme l", len("theme l"), ["a"], ["t1"])
-    assert b_comp == "theme light"
-
-    theme_file = tmp_path / "theme"
-    df = pl.DataFrame({"col_a": [1, 2]})
-
-    # Session 1: inspect current theme, switch to 'light', exit
-    keys1 = iter([":", *"theme", "enter", "enter", *"theme light", "enter", "enter", "esc", "Q", "Q"])
-    explore_dataframe(df, title="th1", input_fn=lambda: next(keys1), theme_path=theme_file)
-    out1 = capsys.readouterr().out
-    assert "Theme: 'default'" in out1
-    assert "Theme set to 'light' (saved)" in out1
-    assert _THEMES["light"].header_sel in out1
-    assert _THEMES["light"].header in out1
-    assert _THEMES["light"].prompt in out1
-
-    # Session 2: restarts with 'light' already loaded and themes.json auto-seeded; switch to 'nord'
-    keys2 = iter([":", *"theme nord", "enter", "enter", "esc", "Q", "Q"])
-    explore_dataframe(df, title="th2", input_fn=lambda: next(keys2), theme_path=theme_file)
-    out2 = capsys.readouterr().out
-    plain_out2 = _strip_ansi(out2)
-    assert " th2  (" in plain_out2
-    assert _THEMES["light"].header_sel in out2
-    assert (tmp_path / "themes.json").is_file()
-    assert "Theme set to 'nord' (saved)" in out2
-    assert "\x1b[1;38;2;136;192;208m" in out2  # bold #88c0d0 from bundled nord theme
 
 
 def test_cli_single_file_i_uses_alias_or_stem_not_full_path(tmp_path, capsys):
@@ -823,7 +788,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -1311,7 +1276,8 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
         "s",
         "s",      # sort val desc (30, 10)
         "a",      # copy filtered+sorted table while split is open
-        "\x17",   # Ctrl+w -> back to pytae> with exact draft preserved!
+        "\x17",   # Ctrl+w in table mode is a no-op (stays in table!)
+        ":",      # : -> back to pytae> with exact draft preserved!
         *list("B'\""),  # finish typing the command!
         "\x04",   # execute -filter "grp == 'B'" -> [out] (1 row: B, 20)
         "esc",    # close cmd pane
@@ -1320,12 +1286,13 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    from pytae.explore import _THEMES, _format_cwd_compact
+    from pytae.explore import _format_cwd_compact
 
-    hdr_sel = _THEMES["default"].header_sel
     cwd_lbl = _format_cwd_compact(56) or "~"
-    assert f"{hdr_sel} {cwd_lbl} \x1b[0m" in out  # Folder pill highlighted when terminal has focus
-    assert f"{hdr_sel} sales \x1b[0m" in out      # Table pill highlighted when table has focus
+    assert f"\x1b[1;97;40m {cwd_lbl} \x1b[0m" in out  # Folder stays dark/black background (bold white when active)
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # Active table pill uses clean grey background
+    assert "\x1b[1;97m pytae> " in out                 # pytae> bold when terminal is active
+    assert "\x1b[2;37m pytae> " in out                 # pytae> greyed out when table is active (Ctrl+w)
     assert "-filter \"grp == 'A'\" -arrange \"val desc\" (2 r · Ctrl+y copy)" in out
     assert copied[0] == "A\t30\nA\t10"
     assert copied[1] == "B\t20"
@@ -1385,7 +1352,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
-    assert f"{_THEMES['default'].header_sel} > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "\x1b[1;4;97;40m sales \x1b[0m" in out  # target table underlined while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
@@ -1567,7 +1534,7 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     """Verify Variables HUD formatting and active/inactive tab bar ANSI pills."""
     import math
 
-    from pytae.explore.themes import _OUTPUT_TAB, _THEMES
+    from pytae.explore.themes import _DEFAULT_THEME, _OUTPUT_TAB, _TAB_ACTIVE_STYLE
     from pytae.explore.ui import _build_variables_pane_lines, _format_tab_bar_ansi
 
     frames = {
@@ -1594,19 +1561,19 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     assert "_private" not in joined
     assert all(len(ln) <= 32 for ln in lines)
 
-    theme = _THEMES["default"]
+    theme = _DEFAULT_THEME
     bar_table_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=True
     )
-    assert f"{theme.header_sel} sales \x1b[0m" in bar_table_focus
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_table_focus
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{theme.header_sel} sales \x1b[0m" not in bar_term_focus
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" not in bar_term_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
     )
-    assert f"{theme.header_sel} > \x1b[0m" in bar_out_focus
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in bar_out_focus
 
 
 # ---------------------------------------------------------------------------
@@ -1629,14 +1596,14 @@ def test_explore_py_del_variable_and_at_var_inspect_types(capsys):
         "\x04",
         *list("@x"),
         "\x04",
-        "\x17",  # Ctrl+w -> table focus on [output]
+        "\x17",  # Ctrl+w -> table focus on `>`
         "a",     # copy 'abc'
-        "\x17",  # Ctrl+w -> back to terminal
+        ":",     # : -> back to terminal
         *list("@d"),
         "\x04",
         "\x17",
         "A",     # copy key/value table
-        "\x17",
+        ":",     # : -> back to terminal
         *list("%py del x"),
         "\x04",
         *list("@x"),
@@ -2184,3 +2151,64 @@ def test_explore_accident_proof_exit_ctrl_c_and_double_Q(capsys):
     plain = _strip_ansi(capsys.readouterr().out)
     assert "Press Q twice to exit" in plain
     assert "Press Q again to exit" in plain
+
+
+def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
+    """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
+    import os
+
+    from pytae.explore.formatting import _format_copied_cli_notice, _format_view_cli_notice
+
+    # Unit checks for 3-line wrap & 1-line left-truncated Copied CLI
+    filters = {
+        "species_name": ("==", "Adelie"),
+        "island_name": ("==", "Torgersen"),
+        "gender_label": ("==", "Male"),
+    }
+    sorts = [("body_mass_grams", True), ("flipper_length_mm", False)]
+    wrapped = _format_view_cli_notice(filters, sorts, 42, max_width=60, max_lines=3)
+    w_lines = wrapped.splitlines()
+    assert 2 <= len(w_lines) <= 3
+    assert all(len(ln) <= 58 for ln in w_lines)
+    assert "(42 r · Ctrl+y copy)" in w_lines[-1]
+
+    copied_msg = _format_copied_cli_notice(
+        '-filter "species_name == \'Adelie\' and island_name == \'Torgersen\'" -arrange "body_mass_grams desc"',
+        max_width=60,
+    )
+    assert "\n" not in copied_msg
+    assert copied_msg.startswith("Copied CLI: …")
+    assert copied_msg.endswith('body_mass_grams desc"')
+
+    # End-to-end TUI check at narrow 60-col width
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((60, 24)),
+    )
+    df = pl.DataFrame({
+        "species_name": ["Adelie", "Gentoo"],
+        "island_name": ["Torgersen", "Biscoe"],
+        "body_mass_grams": [3750, 5000],
+    })
+    copied: list[str] = []
+
+    keys = iter([
+        "f",      # filter species_name == 'Adelie'
+        "right",
+        "f",      # filter island_name == 'Torgersen'
+        "right",
+        "s", "s", # sort body_mass_grams desc
+        "\x19",   # Ctrl+y copies FULL command, shows 1-line left-truncated notice
+        "Q", "Q",
+    ])
+    explore_dataframe(
+        df,
+        title="wide_filter",
+        input_fn=lambda: next(keys),
+        clipboard_fn=lambda txt: (copied.append(txt), True)[1],
+    )
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert copied == [
+        '-filter "species_name == \'Adelie\' and island_name == \'Torgersen\'" -arrange "body_mass_grams desc"'
+    ]
+    assert "Copied CLI: …" in plain

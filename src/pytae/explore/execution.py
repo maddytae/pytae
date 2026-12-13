@@ -13,7 +13,7 @@ from typing import Any
 
 import polars as pl
 
-from .themes import _OUTPUT_TAB, _THEMES
+from .themes import _OUTPUT_TAB
 
 
 def _cursor_line_col(buf: str, cursor: int) -> tuple[list[str], int, int]:
@@ -86,27 +86,11 @@ def _complete_cmd_token(
     cursor: int,
     col_names: list[str],
     tab_names: list[str],
-    theme_names: list[str] | None = None,
 ) -> tuple[str, int, str]:
     """Tab-complete the partial CLI flag, column name (including spaces), or tab alias before *cursor*.
 
     Returns ``(new_buf, new_cursor, notice_msg)``.
     """
-    # 0. Complete theme names right after `theme ` (e.g. `theme l<Tab>` -> `theme light`)
-    before_cur_stripped = buf[:cursor].lstrip()
-    if before_cur_stripped.lower().startswith("theme "):
-        t_start = cursor
-        while t_start > 0 and buf[t_start - 1] not in " \t\n":
-            t_start -= 1
-        t_prefix = buf[t_start:cursor].lower()
-        t_pool = theme_names if theme_names is not None else list(_THEMES)
-        t_matches = [n for n in t_pool if n.startswith(t_prefix)]
-        if len(t_matches) == 1:
-            chosen = t_matches[0]
-            return buf[:t_start] + chosen + buf[cursor:], t_start + len(chosen), ""
-        if t_matches:
-            return buf, cursor, f"Themes: {', '.join(t_matches)}"
-
     # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
     #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
     wide_start = cursor

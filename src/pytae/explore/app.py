@@ -38,6 +38,7 @@ from .formatting import (
     _df_to_tsv,
     _format_cell_display,
     _format_column_stats,
+    _format_copied_cli_notice,
     _format_cwd_compact,
     _format_mem_size,
     _format_view_cli_notice,
@@ -47,17 +48,13 @@ from .formatting import (
     _selection_math_summary,
 )
 from .themes import (
+    _DEFAULT_THEME,
     _EXCEL_MAX_ROWS,
     _OUTPUT_TAB,
     _TOP_BANNER_STYLE,
     _default_history_path,
-    _default_theme_path,
-    _init_custom_themes_file,
-    _load_all_themes,
     _load_cmd_history,
-    _load_theme,
     _save_cmd_history,
-    _save_theme,
     _Theme,
 )
 from .ui import (
@@ -130,7 +127,6 @@ def explore_dataframe(
     tables: dict[str, Any] | None = None,
     allow_empty: bool = False,
     history_path: Path | None = None,
-    theme_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
     start_in_cmd: bool = False,
 ) -> None:
@@ -261,11 +257,7 @@ def explore_dataframe(
     cmd_buf: str = ""
     cmd_cursor: int = 0
     resolved_hist_path = history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
-    resolved_theme_path = theme_path if theme_path is not None else (_default_theme_path() if input_fn is None else None)
-    if resolved_theme_path is not None:
-        _init_custom_themes_file(resolved_theme_path)
-    all_themes: dict[str, _Theme] = _load_all_themes(resolved_theme_path)
-    theme: _Theme = _load_theme(resolved_theme_path, all_themes)
+    theme: _Theme = _DEFAULT_THEME
     cmd_history: list[str] = _load_cmd_history(resolved_hist_path)
     initial_hist_len = len(cmd_history)
     cmd_hist_idx: int | None = None
@@ -546,13 +538,21 @@ def explore_dataframe(
                 stats_lines = _format_column_stats(display_df, col_names[selected_col_idx])
 
             # Base chrome (7): Title (1), Header (1), Dtype (1), Divider (1), Top Help Rule (1), Help Bar (1), Bottom Help Rule (1)
-            # Plus optional stats/shell drawer and optional pytae> prompt (50/50 split) or notice below the help ribbon
+            # Plus optional stats/shell drawer and optional pytae> prompt (60/40 split) or 1-3 line notice below the help ribbon
+            max_notice_lines = min(3, max(1, term_h - 8))
             prompt_extra = 0
             if find_mode or jump_mode or save_mode:
                 prompt_extra = 1
             elif cmd_mode or cmd_pane_open:
                 prompt_extra = max(4, min(int(term_h * 0.4), term_h - 10))
-            elif notice_msg or sel_anchor is not None or cur_filters or cur_sorts:
+            elif notice_msg:
+                prompt_extra = min(max_notice_lines, notice_msg.count("\n") + 1)
+            elif cur_filters or cur_sorts:
+                preview_notice = _format_view_cli_notice(
+                    cur_filters, cur_sorts, total_rows, term_w, max_lines=max_notice_lines
+                )
+                prompt_extra = min(max_notice_lines, preview_notice.count("\n") + 1)
+            elif sel_anchor is not None:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
             visible_data_rows = max(2, term_h - 7 - extra_rows)
@@ -670,7 +670,9 @@ def explore_dataframe(
                 and not save_mode
                 and (cur_filters or cur_sorts)
             ):
-                notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, total_rows, term_w)
+                notice_msg = _format_view_cli_notice(
+                    cur_filters, cur_sorts, total_rows, term_w, max_lines=max_notice_lines
+                )
 
             # Render Screen Buffer (hide cursor during redraw to avoid flicker)
             out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
@@ -861,14 +863,11 @@ def explore_dataframe(
                 ribbon_items.append(("Enter", "Save View"))
                 ribbon_tail = [("Esc", "Cancel")]
             else:
-                if cmd_pane_open:
-                    ribbon_items.append(("Ctrl+w", "Terminal"))
                 if len(real_tabs) > 1:
                     ribbon_items.append(("Tab", "Switch"))
                 if real_tabs:
                     ribbon_items.append(("o", "Output"))
-                if not cmd_pane_open:
-                    ribbon_items.append((":", "Terminal"))
+                ribbon_items.append((":", "Terminal"))
                 ribbon_items.extend([
                     ("/", "Find"),
                     ("v", "Sel"),
@@ -892,7 +891,7 @@ def explore_dataframe(
                 rem_for_cwd = max(8, term_hdr_w - 5)
                 cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
                 term_pill_txt = f" {cwd_lbl} "
-                term_pill_style = theme.header_sel if cmd_mode else "\x1b[37;40m"
+                term_pill_style = "\x1b[1;97;40m" if cmd_mode else "\x1b[2;37;40m"
                 term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
                 left_used = 1 + len(term_pill_txt)
                 left_pad = " " * max(1, term_hdr_w - left_used)
@@ -983,7 +982,8 @@ def explore_dataframe(
                 if cur_li >= max_vis_lines:
                     live_win_start = cur_li - max_vis_lines + 1
                 vis_live = c_lines[live_win_start : live_win_start + max_vis_lines]
-                live_style = theme.prompt if cmd_mode else theme.idx
+                prompt_prefix_style = "\x1b[1;97m" if cmd_mode else "\x1b[2;37m"
+                prompt_text_style = "\x1b[0;97m" if cmd_mode else "\x1b[2;37m"
 
                 for idx_v, line_txt in enumerate(vis_live):
                     abs_li = live_win_start + idx_v
@@ -997,7 +997,9 @@ def explore_dataframe(
                     else:
                         vis_txt = line_txt[:avail_line_w]
                     plain_l = len(prefix) + len(vis_txt)
-                    left_rendered.append((f"{live_style}{prefix}{vis_txt}\x1b[0m", plain_l))
+                    left_rendered.append(
+                        (f"{prompt_prefix_style}{prefix}{prompt_text_style}{vis_txt}\x1b[0m", plain_l)
+                    )
 
                 if show_notice_below:
                     n_style = (
@@ -1070,7 +1072,13 @@ def explore_dataframe(
                     if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
                     else theme.notice
                 )
-                out.append(f"\x1b[2K{n_style} {notice_msg.ljust(term_w - 1)[:term_w - 1]}\x1b[0m")
+                n_lines = notice_msg.splitlines()[:max_notice_lines]
+                out.append(
+                    "\n".join(
+                        f"\x1b[2K{n_style} {ln.ljust(term_w - 1)[:term_w - 1]}\x1b[0m"
+                        for ln in n_lines
+                    )
+                )
 
             try:
                 sys.stdout.write("".join(out))
@@ -1342,27 +1350,6 @@ def explore_dataframe(
                         else:
                             try:
                                 flat_expr = _flatten_pipeline_cmd(expr)
-                                if flat_expr.lower() == "theme" or flat_expr.lower().startswith("theme "):
-                                    all_themes = _load_all_themes(resolved_theme_path)
-                                    t_parts = flat_expr.split(None, 1)
-                                    if len(t_parts) == 1:
-                                        avail_t = ", ".join(all_themes)
-                                        theme_msg = f"Theme: '{theme.name}'  (available: {avail_t} — run: theme <name>)"
-                                    else:
-                                        req_t = t_parts[1].strip().lower()
-                                        if req_t not in all_themes:
-                                            raise ValueError(f"Unknown theme '{req_t}'; choose: {', '.join(all_themes)}")
-                                        theme = all_themes[req_t]
-                                        _save_theme(theme.name, resolved_theme_path)
-                                        theme_msg = f"Theme set to '{theme.name}' (saved)"
-                                    if not cmd_history or cmd_history[-1] != expr:
-                                        cmd_history.append(expr)
-                                    out_tdf = _text_to_output_df(theme_msg, col_name="output")
-                                    _set_tab_df(_OUTPUT_TAB, out_tdf, cmd_label=flat_expr)
-                                    notice_msg = ""
-                                    cmd_buf = ""
-                                    cmd_cursor = 0
-                                    continue
                                 at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
                                 if at_inspect_m is not None:
                                     v_name = at_inspect_m.group(1)
@@ -1571,7 +1558,7 @@ def explore_dataframe(
                                     if col_c not in comp_cols:
                                         comp_cols.append(col_c)
                         cmd_buf, cmd_cursor, notice_msg = _complete_cmd_token(
-                            cmd_buf, cmd_cursor, comp_cols or list(raw_df.columns), tab_names, list(all_themes)
+                            cmd_buf, cmd_cursor, comp_cols or list(raw_df.columns), tab_names
                         )
                 elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
                     if cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(cmd_buf)):
@@ -1669,7 +1656,7 @@ def explore_dataframe(
                             break
                         col_x += cw + 1
             elif key == "q":
-                notice_msg = "Press 'Q' (Shift+q) or Ctrl+C to exit"
+                notice_msg = "Press Q twice (Shift+q, Q) to exit"
             elif key in ("shift_down", "shift_up", "shift_right", "shift_left"):
                 if sel_anchor is None:
                     sel_anchor = (selected_row_idx, selected_col_idx)
@@ -1813,7 +1800,9 @@ def explore_dataframe(
                     display_df = _apply_quick_filters_and_sort(raw_df, cur_filters, cur_sorts)
                     selected_row_idx = 0
                     row_offset = 0
-                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="sort")
+                    notice_msg = _format_view_cli_notice(
+                        cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="sort", max_lines=max_notice_lines
+                    )
             elif key == "S":
                 # Clear all sorts on active tab immediately
                 if cur_sorts:
@@ -1823,7 +1812,9 @@ def explore_dataframe(
                     sel_visual_mode = False
                     selected_row_idx = 0
                     row_offset = 0
-                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="sort")
+                    notice_msg = _format_view_cli_notice(
+                        cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="sort", max_lines=max_notice_lines
+                    )
                 else:
                     notice_msg = "No active sorts"
             elif key == "f":
@@ -1852,7 +1843,7 @@ def explore_dataframe(
                             sel_visual_mode = False
                             selected_row_idx = 0
                             row_offset = 0
-                            notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="filter")
+                            notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="filter", max_lines=max_notice_lines)
                         except Exception as exc:
                             if prev_entry is None:
                                 cur_filters.pop(target_c, None)
@@ -1868,7 +1859,7 @@ def explore_dataframe(
                     sel_visual_mode = False
                     selected_row_idx = 0
                     row_offset = 0
-                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="filter")
+                    notice_msg = _format_view_cli_notice(cur_filters, cur_sorts, display_df.shape[0], term_w, cleared_kind="filter", max_lines=max_notice_lines)
                 else:
                     notice_msg = "No active quick filters"
             elif key == "\x19":
@@ -1877,7 +1868,7 @@ def explore_dataframe(
                 if not cli_snippet:
                     notice_msg = "No active filters or sorts to copy"
                 elif copy_fn(cli_snippet):
-                    notice_msg = f"Copied CLI: {cli_snippet}"
+                    notice_msg = _format_copied_cli_notice(cli_snippet, term_w)
                 else:
                     notice_msg = "Clipboard unavailable"
             elif key == "enter":
@@ -1924,14 +1915,8 @@ def explore_dataframe(
                     notice_msg = f"Match {find_match_pos + 1}/{len(find_matches)} at '{hit_col}'[{selected_row_idx + 1}]"
                 else:
                     notice_msg = f"Column {find_match_pos + 1}/{len(find_matches)}: '{hit_col}'"
-            elif key == "\x17" and cmd_pane_open:
-                # Ctrl-W in table focus: return focus to the open command pane (preserving draft)
-                sel_anchor = None
-                sel_visual_mode = False
-                show_stats = False
-                shell_overlay = []
-                cmd_mode = True
             elif key == ":":
+                # Focus Terminal (opens 60/40 split if closed; preserves draft if already open)
                 sel_anchor = None
                 sel_visual_mode = False
                 show_stats = False

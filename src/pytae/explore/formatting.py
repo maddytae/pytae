@@ -281,6 +281,15 @@ def _build_pytae_view_cli(
     return " ".join(parts)
 
 
+def _format_copied_cli_notice(cli_snippet: str, max_width: int = 120) -> str:
+    """Format 1-line `Copied CLI: ...` confirmation with Option 1 left-truncation when wider than terminal."""
+    prefix = "Copied CLI: "
+    avail = max(12, max_width - len(prefix) - 2)
+    if len(cli_snippet) <= avail:
+        return f"{prefix}{cli_snippet}"
+    return f"{prefix}…{cli_snippet[-(avail - 1):]}"
+
+
 def _format_view_cli_notice(
     quick_filters: dict[str, tuple[str, Any]],
     sorts: list[tuple[str, bool]],
@@ -288,18 +297,64 @@ def _format_view_cli_notice(
     max_width: int = 120,
     *,
     cleared_kind: str = "filter",
+    max_lines: int = 3,
 ) -> str:
-    """Format active quick filters & sorts as copyable Pytae CLI code for the bottom status bar."""
+    """Format active quick filters & sorts as copyable Pytae CLI code for the bottom status bar.
+
+    Wraps cleanly up to *max_lines* (default 3) when long, keeping the row-count / `Ctrl+y` suffix
+    visible on the final line.
+    """
     cmd = _build_pytae_view_cli(quick_filters, sorts)
     if not cmd:
         if cleared_kind == "sort":
             return "Cleared all sorts"
         return f"Cleared all filters ({row_count:,} r)"
     suffix = f" ({row_count:,} r · Ctrl+y copy)" if quick_filters else " (Ctrl+y copy)"
-    avail = max(16, max_width - len(suffix) - 2)
-    if len(cmd) > avail:
-        cmd = cmd[: avail - 1] + "…"
-    return f"{cmd}{suffix}"
+    line_w = max(20, max_width - 2)
+    full = f"{cmd}{suffix}"
+    if len(full) <= line_w:
+        return full
+    if max_lines <= 1:
+        avail = max(8, line_w - len(suffix))
+        if len(cmd) > avail:
+            cmd = "…" + cmd[-(avail - 1):]
+        return f"{cmd}{suffix}"
+
+    # Wrap `cmd` cleanly across up to `max_lines`, preferring breaks before `-arrange` or spaces
+    lines: list[str] = []
+    rem = cmd
+    while rem and len(lines) < max_lines - 1:
+        if len(rem) <= line_w:
+            lines.append(rem)
+            rem = ""
+            break
+        arr_idx = rem.find(" -arrange ")
+        if 0 < arr_idx <= line_w:
+            cut = arr_idx
+        else:
+            cut = rem.rfind(" ", 0, line_w + 1)
+            if cut <= 0:
+                cut = line_w
+        lines.append(rem[:cut].rstrip())
+        rem = rem[cut:].lstrip()
+
+    if rem:
+        last_avail = max(8, line_w - len(suffix))
+        if len(rem) > last_avail:
+            rem = "…" + rem[-(last_avail - 1):]
+        lines.append(f"{rem}{suffix}")
+    else:
+        if lines and len(lines[-1]) + len(suffix) <= line_w:
+            lines[-1] = f"{lines[-1]}{suffix}"
+        elif len(lines) < max_lines:
+            lines.append(suffix.lstrip())
+        else:
+            last_avail = max(8, line_w - len(suffix))
+            tail = lines[-1]
+            if len(tail) > last_avail:
+                tail = tail[: last_avail - 1] + "…"
+            lines[-1] = f"{tail}{suffix}"
+    return "\n".join(lines)
 
 
 def _build_column_breakdown(df: pl.DataFrame, col_name: str) -> tuple[pl.DataFrame, str]:
