@@ -676,10 +676,33 @@ def _complete_cmd_token(
     return new_buf, new_cur, f"Matches: {preview}"
 
 
+def _expand_at_vars(cmd: str, py_ns: dict[str, Any] | None) -> str:
+    """Substitute ``@var`` references from session ``py_ns`` (scalars/lists) into Pytae CLI commands.
+
+    Skips email-like tokens (preceded by alnum/underscore/dot).
+    """
+    if not py_ns or "@" not in cmd:
+        return cmd
+
+    def _repl(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name not in py_ns:
+            return match.group(0)
+        val = py_ns[name]
+        if isinstance(val, (str, bool, int, float)) or val is None:
+            return repr(val)
+        if isinstance(val, (list, tuple, set)):
+            return repr(list(val))
+        return match.group(0)
+
+    return re.sub(r"(?<![A-Za-z0-9_.])@([A-Za-z_][A-Za-z0-9_]*)", _repl, cmd)
+
+
 def _load_or_eval_tab_rhs(
     raw_df: pl.DataFrame,
     rhs: str,
     tables: dict[str, pl.DataFrame] | None = None,
+    py_ns: dict[str, Any] | None = None,
 ) -> tuple[pl.DataFrame | None, str | None]:
     """Evaluate the RHS of ``name = <path | sample:name | pipeline>`` inside the ``:`` prompt."""
     rhs_clean = rhs.strip()
@@ -697,20 +720,21 @@ def _load_or_eval_tab_rhs(
         import pytae as pt
 
         return _extract_polars(pt.read(path_tok)), None
-    return _run_pipeline_cmd(raw_df, rhs_clean, tables=tables)
+    return _run_pipeline_cmd(raw_df, rhs_clean, tables=tables, py_ns=py_ns)
 
 
 def _run_pipeline_cmd(
     raw_df: pl.DataFrame,
     cmd: str,
     tables: dict[str, pl.DataFrame] | None = None,
+    py_ns: dict[str, Any] | None = None,
 ) -> tuple[pl.DataFrame | None, str | None]:
     """Execute a Pytae CLI pipeline string against *raw_df* (exposed as ``data``) and optional named *tables*.
 
     Returns ``(result_polars_df, status_text)`` where ``result_polars_df`` is None if the
     command produced non-tabular output (e.g. ``-shape`` or ``-o file.parquet``).
     """
-    flat_cmd = _flatten_pipeline_cmd(cmd)
+    flat_cmd = _expand_at_vars(_flatten_pipeline_cmd(cmd), py_ns)
     if re.search(r"(?:^|\s)-(?:i|explore|browse)(?:\s|$)", flat_cmd):
         raise ValueError("nested -i is not supported inside ':' prompt")
 
@@ -766,6 +790,9 @@ def _run_pipeline_cmd(
         raise ValueError(err_text.splitlines()[-1])
     out_text = buf_out.getvalue().strip("\n")
     if out_text.strip():
+        first_stripped = out_text.lstrip()
+        if first_stripped.startswith(("pytae:", "pytae error:", "Error:")):
+            raise ValueError(out_text.strip().splitlines()[-1])
         return None, out_text
     if res is not None:
         return None, str(res)
@@ -778,12 +805,13 @@ def _apply_view(
     sort_col: str | None,
     sort_descending: bool,
     tables: dict[str, pl.DataFrame] | None = None,
+    py_ns: dict[str, Any] | None = None,
 ) -> tuple[pl.DataFrame | None, str | None]:
     """Apply active Pytae CLI pipeline (always against *raw_df* / *tables*) and sort order."""
     out: pl.DataFrame = raw_df
     status_text: str | None = None
     if pipeline_cmd:
-        res_df, status_text = _run_pipeline_cmd(raw_df, pipeline_cmd, tables=tables)
+        res_df, status_text = _run_pipeline_cmd(raw_df, pipeline_cmd, tables=tables, py_ns=py_ns)
         if res_df is None:
             return None, status_text
         out = res_df
@@ -1332,6 +1360,76 @@ def _text_to_output_df(text: str, cmd_hint: str = "", col_name: str = "output") 
     return pl.DataFrame({col_name: raw_lines})
 
 
+def _build_variables_pane_lines(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    pane_w: int,
+) -> list[tuple[str, bool]]:
+    """Build `(text, is_header_or_dim)` rows for the 25% right-hand Variables explorer."""
+    import types
+
+    rows: list[tuple[str, bool]] = [
+        ("Variables", True),
+        ("─" * max(4, pane_w), True),
+    ]
+    shown_names: set[str] = set()
+
+    # 1. All session tables (real tables first, then [output] if non-empty)
+    for t_name in tab_names:
+        t_df = tab_frames.get(t_name)
+        if t_df is None:
+            continue
+        if t_name == _OUTPUT_TAB and t_df.shape == (0, 0):
+            continue
+        shown_names.add(t_name)
+        r_n, c_n = t_df.shape
+        mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
+        meta = f"{r_n:,}x{c_n} {mem_s}"
+        name_budget = max(6, pane_w - len(meta) - 1)
+        disp_n = t_name if len(t_name) <= name_budget else (t_name[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_n) - len(meta))
+        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], False))
+
+    # 2. All %py session variables (scalars/collections first, imported modules last)
+    skip_keys = {"pt", "pl", "df", "__builtins__"}
+    var_entries: list[tuple[str, str]] = []
+    mod_entries: list[tuple[str, str]] = []
+    for k, v in py_ns.items():
+        if k in skip_keys or k in shown_names or k.startswith("_"):
+            continue
+        if isinstance(v, types.ModuleType):
+            mod_entries.append((k, "mod"))
+        elif callable(v):
+            mod_entries.append((k, "fn"))
+        elif isinstance(v, (list, tuple, set, dict)):
+            var_entries.append((k, f"{type(v).__name__}[{len(v)}]"))
+        elif isinstance(v, bool):
+            var_entries.append((k, f"bool {v}"))
+        elif isinstance(v, (int, float)):
+            var_entries.append((k, f"{type(v).__name__} {v:g}"))
+        elif isinstance(v, str):
+            v_s = v if len(v) <= 10 else v[:9] + "…"
+            var_entries.append((k, f"str {v_s!r}"))
+        else:
+            var_entries.append((k, type(v).__name__))
+
+    for k, meta in var_entries:
+        name_budget = max(6, pane_w - len(meta) - 1)
+        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_k) - len(meta))
+        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], False))
+    for k, meta in mod_entries:
+        name_budget = max(6, pane_w - len(meta) - 1)
+        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_k) - len(meta))
+        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], True))
+
+    if len(rows) == 2:
+        rows.append(("(empty)", True))
+    return rows
+
+
 def _format_help_overlay() -> list[str]:
     """Build a compact quick-help drawer for `?` inside `pytae -i`."""
     return [
@@ -1343,9 +1441,9 @@ def _format_help_overlay() -> list[str]:
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> tab)",
         " Select: v + Arrows (or Shift+Arrows) range select + live Count/Sum/Avg   Esc clear",
         " Copy:   c/C cell/col/block   r/R row   a/A table (WYSIWYG)   w save   Ctrl+y copy CLI",
-        " Cmd:    : 60/40 pytae> console  (2xEnter/Ctrl+d run, Ctrl+w table/cmd, Esc 100% table)",
-        "         PgUp/PgDn scroll log   Ctrl+l/clear clear log   Up/Down history   Ctrl+r search",
-        "         Tab complete/indent   !ls / !pwd / !cd   theme [name]   name = file | -filter ...",
+        " Cmd:    : 50/50 pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table/term, Esc 100% table)",
+        "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd   theme",
+        "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
         " Exit:   Q (Shift+q) or Ctrl+C",
     ]
@@ -1364,7 +1462,7 @@ def explore_dataframe(
     history_path: Path | None = None,
     theme_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
-    start_in_cmd: bool = True,
+    start_in_cmd: bool = False,
 ) -> None:
     """Launch full-screen alternate buffer interactive terminal data explorer.
 
@@ -1492,8 +1590,6 @@ def explore_dataframe(
     cmd_target_tab: str = last_source_tab if real_tab_names else ""
     cmd_buf: str = ""
     cmd_cursor: int = 0
-    cmd_transcript: list[str] = []
-    cmd_scroll_up: int = 0
     resolved_hist_path = history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
     resolved_theme_path = theme_path if theme_path is not None else (_default_theme_path() if input_fn is None else None)
     if resolved_theme_path is not None:
@@ -1721,7 +1817,7 @@ def explore_dataframe(
             if find_mode or jump_mode or save_mode:
                 prompt_extra = 1
             elif cmd_mode or cmd_pane_open:
-                prompt_extra = max(4, min(int(term_h * 0.4), term_h - 10))
+                prompt_extra = max(4, min(term_h // 2, term_h - 10))
             elif notice_msg or sel_anchor is not None or cur_filters or cur_sorts:
                 prompt_extra = 1
             extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
@@ -1845,11 +1941,8 @@ def explore_dataframe(
             # Render Screen Buffer (hide cursor during redraw to avoid flicker)
             out: list[str] = ["\x1b[?25l\x1b[H"]  # Move to Top-Left (1,1)
 
-            # 1. Header Banner: real tables + dims on left, `[output]` pill anchored flush-right
-            active_cmd = tab_cmds.get(title, "")
-            cmd_label = f" · {active_cmd}" if active_cmd else ""
-            row_count_label = f"{total_rows:,} r"
-            mem_label = _format_mem_size(int(display_df.estimated_size()))
+            # 1. Header Banner: pure tab names in `:` mode; `(col k/m)` only when a column is focused in table mode
+            table_focused = (not cmd_mode) and grid_cursor_visible
             brand = " "
             real_tabs = [t for t in tab_names if t != _OUTPUT_TAB]
             out_pill_ansi, out_pill_w = _format_tab_bar_ansi([_OUTPUT_TAB], 0 if title == _OUTPUT_TAB else -1, theme)
@@ -1860,8 +1953,12 @@ def explore_dataframe(
                 pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
                 out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
             else:
-                col_pos_label = f", col {selected_col_idx + 1}/{total_cols}" if total_cols > 0 else ""
-                stats_tail = f" ({row_count_label} x {total_cols} c, {mem_label}{col_pos_label}){sel_label}"
+                if (not cmd_pane_open) and table_focused and total_cols > 0:
+                    stats_tail = f" (col {selected_col_idx + 1}/{total_cols}){sel_label}"
+                elif (not cmd_pane_open) and sel_label:
+                    stats_tail = sel_label
+                else:
+                    stats_tail = ""
                 if real_tabs:
                     real_active_i = real_tabs.index(title) if title in real_tabs else -1
                     tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
@@ -1869,23 +1966,13 @@ def explore_dataframe(
                 else:
                     tabs_ansi, tabs_w = "", 0
                 used_w = len(brand) + tabs_w + len(stats_tail)
-                extra_cmd = ""
-                if cmd_label:
-                    rem_b = term_w - used_w - right_w - 1
-                    if rem_b >= len(cmd_label):
-                        extra_cmd = cmd_label
-                        used_w += len(cmd_label)
-                    elif rem_b >= 12:
-                        extra_cmd = cmd_label[: rem_b - 1] + "…"
-                        used_w += len(extra_cmd)
                 if used_w + right_w + 1 > term_w:
                     trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)
                     stats_tail = (stats_tail[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
-                    extra_cmd = ""
                     used_w = len(brand) + tabs_w + len(stats_tail)
                 pad_mid = " " * max(1, term_w - used_w - right_w)
                 out.append(
-                    f"\x1b[2K{_TOP_BANNER_STYLE}{brand}{tabs_ansi}{stats_tail}{extra_cmd}{pad_mid}{right_seg_ansi}\x1b[0m\n"
+                    f"\x1b[2K{_TOP_BANNER_STYLE}{brand}{tabs_ansi}{stats_tail}{pad_mid}{right_seg_ansi}\x1b[0m\n"
                 )
 
             # 2. Sticky Header Columns
@@ -1893,7 +1980,6 @@ def explore_dataframe(
             header_parts = [f"{theme.idx}{idx_header}\x1b[0m"]
             dtype_parts = [f"{theme.idx}{''.rjust(idx_w)}\x1b[0m"]
 
-            table_focused = (not cmd_mode) and grid_cursor_visible
             sort_rank: dict[str, tuple[int, bool]] = {
                 c: (idx + 1, is_desc) for idx, (c, is_desc) in enumerate(cur_sorts)
             }
@@ -2004,7 +2090,6 @@ def explore_dataframe(
                         ("Tab", "Complete"),
                         ("Ctrl+w", "Table"),
                         ("Ctrl+r", "History"),
-                        ("PgUp/Dn", "Scroll"),
                     ])
                     ribbon_tail = [("Esc", "100% Table")]
             elif find_mode:
@@ -2102,70 +2187,86 @@ def explore_dataframe(
                 c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
                 first_prefix = " pytae> "
                 cont_prefix = " " * len(first_prefix)
-                avail_line_w = max(10, term_w - len(first_prefix) - 1)
+                # 75/25 split on wide terminals (>= 100 cols): Left = pytae> code, Right = live Variables HUD
+                show_vars_pane = term_w >= 100
+                right_w = max(24, min(42, term_w // 4)) if show_vars_pane else 0
+                left_w = (term_w - right_w - 3) if show_vars_pane else term_w
+                avail_line_w = max(10, left_w - len(first_prefix) - 1)
+                var_rows: list[tuple[str, bool]] = (
+                    _build_variables_pane_lines(tab_names, tab_frames, py_ns, right_w) if show_vars_pane else []
+                )
+
+                # Build left-pane rows: (ansi_text, plain_len)
+                left_rendered: list[tuple[str, int]] = []
+                cur_term_row: int | None = None
+                cur_term_col: int | None = None
+                base_out_row = 1 + sum(seg.count("\n") for seg in out)
+
                 notice_rows = 0
+                show_notice_below = cmd_mode and bool(notice_msg) and prompt_extra >= 3
                 if (not cmd_mode) and notice_msg and prompt_extra >= 2:
                     n_style = (
                         theme.error
                         if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
                         else theme.notice
                     )
-                    out.append(f"\x1b[2K{n_style} {notice_msg.ljust(term_w - 1)[: term_w - 1]}\x1b[0m\n")
+                    n_txt = f" {notice_msg}"[:left_w]
+                    left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
                     notice_rows = 1
-                max_vis_lines = max(1, prompt_extra - notice_rows)
+                elif prompt_extra >= 2:
+                    left_rendered.append(("", 0))
+                    notice_rows = 1
 
-                # Pin live `pytae>` at the TOP of the console pane, newest-first recent log underneath
+                reserve_below = 2 if show_notice_below else 0
+                max_vis_lines = max(1, prompt_extra - notice_rows - reserve_below)
                 live_win_start = 0
                 if cur_li >= max_vis_lines:
                     live_win_start = cur_li - max_vis_lines + 1
                 vis_live = c_lines[live_win_start : live_win_start + max_vis_lines]
-
-                past_rows: list[tuple[str, str]] = []
-                for past_cmd in reversed(cmd_transcript):
-                    p_lines = past_cmd.splitlines() or [""]
-                    for pln in p_lines:
-                        past_rows.append(("  ", pln))
-
-                # Reserve 1 blank separator line between live prompt and recent log when both fit
-                rem_after_live = max(0, max_vis_lines - len(vis_live))
-                has_sep = bool(past_rows) and rem_after_live >= 2
-                past_slots = max(0, rem_after_live - (1 if has_sep else 0))
-                max_scroll = max(0, len(past_rows) - past_slots)
-                cmd_scroll_up = max(0, min(cmd_scroll_up, max_scroll))
-                vis_past = past_rows[cmd_scroll_up : cmd_scroll_up + past_slots]
-
-                rendered_rows: list[tuple[str, str, bool, int]] = []
-                for idx_l, bln in enumerate(vis_live):
-                    abs_li = live_win_start + idx_l
-                    rendered_rows.append((first_prefix if abs_li == 0 else cont_prefix, bln, True, abs_li))
-                if has_sep:
-                    rendered_rows.append(("", "", False, -1))
-                for p_pref, p_txt in vis_past:
-                    rendered_rows.append((p_pref, p_txt, False, -1))
-
-                cur_term_row: int | None = None
-                cur_term_col: int | None = None
                 live_style = theme.prompt if cmd_mode else theme.idx
-                for idx_v in range(max_vis_lines):
-                    is_last_pane_row = idx_v == max_vis_lines - 1
-                    if idx_v < len(rendered_rows):
-                        prefix, line_txt, is_live, abs_li = rendered_rows[idx_v]
-                        if not prefix and not line_txt and not is_live:
-                            rendered = "\x1b[2K"
-                        else:
-                            row_style = live_style if is_live else theme.idx
-                            if is_live and abs_li == cur_li:
-                                win_start = (cur_ci - avail_line_w + 1) if cur_ci >= avail_line_w else 0
-                                vis_txt = line_txt[win_start : win_start + avail_line_w]
-                                rel_cur = cur_ci - win_start
-                                cur_term_row = 1 + sum(seg.count("\n") for seg in out)
-                                cur_term_col = 1 + len(prefix) + rel_cur
-                            else:
-                                vis_txt = line_txt[:avail_line_w]
-                            rendered = f"\x1b[2K{row_style}{prefix}{vis_txt}\x1b[0m"
+
+                for idx_v, line_txt in enumerate(vis_live):
+                    abs_li = live_win_start + idx_v
+                    prefix = first_prefix if abs_li == 0 else cont_prefix
+                    if abs_li == cur_li:
+                        win_start = (cur_ci - avail_line_w + 1) if cur_ci >= avail_line_w else 0
+                        vis_txt = line_txt[win_start : win_start + avail_line_w]
+                        rel_cur = cur_ci - win_start
+                        cur_term_row = base_out_row + len(left_rendered)
+                        cur_term_col = 1 + len(prefix) + rel_cur
                     else:
-                        rendered = "\x1b[2K"
-                    out.append(rendered + ("" if is_last_pane_row else "\n"))
+                        vis_txt = line_txt[:avail_line_w]
+                    plain_l = len(prefix) + len(vis_txt)
+                    left_rendered.append((f"{live_style}{prefix}{vis_txt}\x1b[0m", plain_l))
+
+                if show_notice_below:
+                    n_style = (
+                        theme.error
+                        if notice_msg.startswith(("Command error:", "Save error:", "Reload error:", "Invalid regex:"))
+                        else theme.notice
+                    )
+                    left_rendered.append(("", 0))
+                    n_txt = f" {notice_msg}"[:left_w]
+                    left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
+
+                while len(left_rendered) < prompt_extra:
+                    left_rendered.append(("", 0))
+
+                for idx_r in range(prompt_extra):
+                    is_last_pane_row = idx_r == prompt_extra - 1
+                    l_ansi, l_len = left_rendered[idx_r]
+                    if show_vars_pane:
+                        l_pad = " " * max(0, left_w - l_len)
+                        if idx_r < len(var_rows):
+                            v_txt, v_dim = var_rows[idx_r]
+                            v_style = theme.header if idx_r == 0 else (theme.idx if v_dim else theme.prompt)
+                            r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
+                        else:
+                            r_seg = " " * right_w
+                        row_line = f"\x1b[2K{l_ansi}{l_pad}{theme.rule} │ \x1b[0m{r_seg}"
+                    else:
+                        row_line = f"\x1b[2K{l_ansi}"
+                    out.append(row_line + ("" if is_last_pane_row else "\n"))
                 if cmd_mode and cur_term_row is not None and cur_term_col is not None:
                     out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h")
             elif find_mode:
@@ -2460,19 +2561,11 @@ def explore_dataframe(
                     else:
                         expr = cmd_buf.strip()
                         cmd_hist_idx = None
-                        cmd_scroll_up = 0
                         if not expr:
                             notice_msg = ""
                         else:
                             try:
                                 flat_expr = _flatten_pipeline_cmd(expr)
-                                if flat_expr.lower() == "clear":
-                                    cmd_transcript.clear()
-                                    cmd_scroll_up = 0
-                                    cmd_buf = ""
-                                    cmd_cursor = 0
-                                    notice_msg = ""
-                                    continue
                                 if flat_expr.lower() == "theme" or flat_expr.lower().startswith("theme "):
                                     all_themes = _load_all_themes(resolved_theme_path)
                                     t_parts = flat_expr.split(None, 1)
@@ -2488,7 +2581,6 @@ def explore_dataframe(
                                         theme_msg = f"Theme set to '{theme.name}' (saved)"
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
-                                    cmd_transcript.append(expr)
                                     out_tdf = _text_to_output_df(theme_msg, col_name="output")
                                     if title in tab_frames:
                                         tab_views[title] = {
@@ -2521,7 +2613,6 @@ def explore_dataframe(
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
                                     sh_lines, sh_notice = _run_shell_cmd(flat_expr)
-                                    cmd_transcript.append(expr)
                                     sh_body = "\n".join(
                                         ln.lstrip() for ln in sh_lines if not ln.strip().startswith("[Press Esc")
                                     ) if sh_lines else sh_notice
@@ -2560,7 +2651,6 @@ def explore_dataframe(
                                     )
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
-                                    cmd_transcript.append(expr)
                                     focus_tab: str | None = None
                                     if py_out_df is None and py_text:
                                         py_out_df = _text_to_output_df(py_text, col_name="output")
@@ -2619,7 +2709,6 @@ def explore_dataframe(
                                     sql_df = _run_sql_magic(sql_body, tab_frames, cmd_target_tab or title)
                                     if not cmd_history or cmd_history[-1] != expr:
                                         cmd_history.append(expr)
-                                    cmd_transcript.append(expr)
                                     if title in tab_frames:
                                         tab_views[title] = {
                                             "display_df": display_df,
@@ -2663,7 +2752,9 @@ def explore_dataframe(
                                     rhs_s = t_rhs.strip()
                                     if rhs_s and rhs_s not in tab_frames and not rhs_s.startswith("-") and " -" not in rhs_s:
                                         assigned_source_path = rhs_s.strip("\"'")
-                                    new_df, status_text = _load_or_eval_tab_rhs(src_df, t_rhs, tables=tab_frames)
+                                    new_df, status_text = _load_or_eval_tab_rhs(
+                                        src_df, t_rhs, tables=tab_frames, py_ns=py_ns
+                                    )
                                     cmd_label_val = ""
                                 else:
                                     if not real_tabs:
@@ -2671,12 +2762,16 @@ def explore_dataframe(
                                     t_name = _OUTPUT_TAB
                                     real_tab_map = {k: v for k, v in tab_frames.items() if k != _OUTPUT_TAB}
                                     new_df, status_text = _apply_view(
-                                        src_df, expr, None, False, tables=real_tab_map if len(real_tab_map) > 1 else None
+                                        src_df,
+                                        expr,
+                                        None,
+                                        False,
+                                        tables=real_tab_map if len(real_tab_map) > 1 else None,
+                                        py_ns=py_ns,
                                     )
                                     cmd_label_val = flat_expr
                                 if not cmd_history or cmd_history[-1] != expr:
                                     cmd_history.append(expr)
-                                cmd_transcript.append(expr)
                                 if new_df is None:
                                     t_name = _OUTPUT_TAB
                                     new_df = _text_to_output_df(status_text or "(ok)", cmd_hint=flat_expr, col_name="output")
@@ -2720,44 +2815,13 @@ def explore_dataframe(
                             except Exception as exc:
                                 if not cmd_history or cmd_history[-1] != expr:
                                     cmd_history.append(expr)
-                                err_df = _text_to_output_df(str(exc), col_name="error")
-                                if title in tab_frames:
-                                    tab_views[title] = {
-                                        "display_df": display_df,
-                                        "selected_row_idx": selected_row_idx,
-                                        "row_offset": row_offset,
-                                        "selected_col_idx": selected_col_idx,
-                                        "col_offset": col_offset,
-                                    }
-                                tab_frames[_OUTPUT_TAB] = err_df
-                                tab_views.pop(_OUTPUT_TAB, None)
-                                tab_filters.pop(_OUTPUT_TAB, None)
-                                tab_sorts.pop(_OUTPUT_TAB, None)
-                                tab_zoom.pop(_OUTPUT_TAB, None)
-                                tab_sources.pop(_OUTPUT_TAB, None)
-                                tab_cmds[_OUTPUT_TAB] = "error"
-                                active_tab_idx = tab_names.index(_OUTPUT_TAB)
-                                title = _OUTPUT_TAB
-                                raw_df = err_df
-                                display_df = err_df
-                                selected_row_idx = 0
-                                row_offset = 0
-                                selected_col_idx = 0
-                                col_offset = 0
                                 cmd_mode = True
                                 cmd_buf = expr
                                 cmd_cursor = len(cmd_buf)
-                                notice_msg = ""
+                                notice_msg = f"Command error: {str(exc).splitlines()[0]}"
                                 continue
                         cmd_buf = ""
                         cmd_cursor = 0
-                elif key in ("page_down", "mouse_down"):
-                    cmd_scroll_up += 3
-                elif key in ("page_up", "mouse_up"):
-                    cmd_scroll_up = max(0, cmd_scroll_up - 3)
-                elif key == "\x0c":  # Ctrl-L inside console: clear visible transcript
-                    cmd_transcript.clear()
-                    cmd_scroll_up = 0
                 elif key == "up":
                     c_lines, cur_li, cur_ci = _cursor_line_col(cmd_buf, cmd_cursor)
                     if cur_li > 0:
@@ -2835,7 +2899,6 @@ def explore_dataframe(
                     c_lines[cur_li] = c_lines[cur_li][:cur_ci]
                     cmd_buf = "\n".join(c_lines)
                 elif len(key) == 1 and key.isprintable():
-                    cmd_scroll_up = 0
                     cmd_buf = cmd_buf[:cmd_cursor] + key + cmd_buf[cmd_cursor:]
                     cmd_cursor += 1
                 continue

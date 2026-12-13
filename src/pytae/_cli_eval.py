@@ -146,6 +146,20 @@ def eval_cli(
     exec_argv = _normalize_cli_args(cli_tokens)
     parser = build_parser(exit_on_error=False)
     parser.repl_output_fn = output_fn  # type: ignore[attr-defined]
+    known_flags = set(parser._option_string_actions.keys())
+    # Validate flag-like tokens up front so typos like `-histy` or `-hea` aren't hijacked by argparse `-h`
+    for tok in exec_argv:
+        if tok.startswith("-") and len(tok) > 1 and not tok[1].isdigit() and tok not in ("--", "-h", "--help"):
+            flag_key = tok.split("=", 1)[0]
+            if flag_key not in known_flags:
+                import difflib
+
+                bare_map = {f.lstrip("-"): f for f in sorted(known_flags)}
+                raw_m = difflib.get_close_matches(flag_key.lstrip("-"), sorted(bare_map), n=3, cutoff=0.6)
+                matches = [bare_map[m] for m in raw_m]
+                if matches:
+                    raise ValueError(f"Unknown flag '{flag_key}'. Did you mean: {', '.join(matches)}?")
+                raise ValueError(f"Unknown flag '{flag_key}'.")
     try:
         args, extras = parser.parse_known_args(exec_argv)
         if extras:
