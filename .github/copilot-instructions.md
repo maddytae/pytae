@@ -42,7 +42,7 @@ CRITICAL SYNTAX & USAGE RULES (NON-NEGOTIABLE):
      `pytae file -sql "WITH ranked AS (SELECT island, species, AVG(body_mass_g) AS avg_mass, ROW_NUMBER() OVER (PARTITION BY island ORDER BY AVG(body_mass_g) DESC) AS rnk FROM data GROUP BY island, species) SELECT island, species, avg_mass FROM ranked WHERE rnk <= 2"`
 
 5. IPYTHON & JUPYTER WORKBENCH (`import pytae as pt`):
-   - The standalone REPL (`pytae -i`) and `.pt` scripts are retired. Inside IPython/Jupyter, `import pytae as pt` automatically activates all magics (no `%load_ext` needed).
+   - `.pt` scripts are retired; `pytae -i` is the full-screen interactive terminal data explorer & live `:` workspace (`%py`, `%sql`, `@var`, Pytae CLI, `!shell`, `Variables` HUD; cannot be combined with `-o`). Inside IPython/Jupyter, `import pytae as pt` automatically activates all magics (no `%load_ext` needed).
    - `%pt` / `%%pt` runs full Pytae CLI pipelines in-process and is strictly immutable by default (`res = %pt df -filter ...` or `%%pt res`).
    - `%checkpoint <name>` atomically snapshots the entire workbench (all DataFrames to Arrow IPC + all user vars; selective table args are disallowed). `%restore [name]` performs strict rollback + OS RSS trim.
    - `%free [df | *]` deletes DataFrames, scrubs IPython `Out`/`_` refs, and trims OS RSS.
