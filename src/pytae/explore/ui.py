@@ -7,7 +7,13 @@ from typing import Any
 import polars as pl
 
 from .formatting import _format_mem_size
-from .themes import _DEFAULT_THEME, _OUTPUT_TAB, _TAB_ACTIVE_STYLE, _TOP_BANNER_STYLE, _Theme
+from .themes import (
+    _DEFAULT_BANNER_STYLES,
+    _DEFAULT_THEME,
+    _OUTPUT_TAB,
+    _BannerStyles,
+    _Theme,
+)
 
 
 def _format_tab_bar(tab_names: list[str], active_idx: int, max_chars: int = 44) -> str:
@@ -50,22 +56,24 @@ def _format_tab_bar_ansi(
     max_chars: int = 48,
     *,
     pane_focused: bool = True,
+    banner_styles: _BannerStyles | None = None,
 ) -> tuple[str, int]:
     """Render a 1-row ANSI tab bar with active tab pill consistent across all tabs.
 
     When *pane_focused* is False (Terminal pane has focus), the active tab renders with a calm
-    bold-underline cue so only the focused pane's pill lights up brightly.
+    bold cue so only the focused pane's pill lights up brightly.
 
     Returns ``(ansi_text, plain_visual_width)``.
     """
     if not tab_names:
         return "", 0
-    reg_active_style = _TAB_ACTIVE_STYLE if pane_focused else "\x1b[1;4;97;40m"
-    inactive_style = "\x1b[2;37;40m"
+    bs = banner_styles or _DEFAULT_BANNER_STYLES
+    reg_active_style = bs.tab_active if pane_focused else bs.tab_target
+    inactive_style = bs.tab_inactive
 
     def _style_tab(lbl: str, is_active: bool) -> str:
         st = reg_active_style if is_active else inactive_style
-        return f"{st}{lbl}\x1b[0m{_TOP_BANNER_STYLE}"
+        return f"{st}{lbl}\x1b[0m{bs.base}"
 
     if len(tab_names) == 1:
         lbl = f" {tab_names[0]} "
@@ -230,7 +238,7 @@ def _format_help_overlay() -> list[str]:
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
-        " Exit:   Q Q (press Shift+q twice; Ctrl+C clears/cancels without exiting)",
+        " Exit:   q then y (or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
     ]
 
 

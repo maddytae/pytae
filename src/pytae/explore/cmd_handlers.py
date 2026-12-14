@@ -29,7 +29,9 @@ from .formatting import (
 )
 from .state import _ExploreState
 from .terminal import _err_line
-from .themes import _OUTPUT_TAB
+from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
+
+_BANNER_COLOR_RE = re.compile(r"^\s*(banner_color|banner_text_color)\s*=\s*(.*?)\s*$", re.IGNORECASE)
 
 
 def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> bool:
@@ -373,8 +375,8 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     )
 
 
-def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) -> None:
-    """Handle one keypress while `:` Terminal mode (`st.cmd_mode`) is active."""
+def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) -> bool:
+    """Handle one keypress while `:` Terminal mode (`st.cmd_mode`) is active. Returns ``True`` on ``:q``."""
     st.notice_msg = ""
     if key == "ctrl_c":
         st.cmd_buf = ""
@@ -420,6 +422,40 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         else:
             expr = st.cmd_buf.strip()
             st.cmd_hist_idx = None
+            if expr == ":q":
+                st.cmd_buf = ""
+                st.cmd_cursor = 0
+                return True
+            m_bc = _BANNER_COLOR_RE.match(expr)
+            if m_bc:
+                setting_key = m_bc.group(1).lower()
+                raw_val = m_bc.group(2).strip()
+                if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ("'", '"'):
+                    raw_val = raw_val[1:-1].strip()
+                if not raw_val or raw_val.lower() in ("default", "reset", "none", "auto", "black"):
+                    if setting_key == "banner_color":
+                        st.banner_color = None
+                    else:
+                        st.banner_text_color = None
+                    _save_banner_config(st.banner_color, st.banner_text_color, st.config_path)
+                else:
+                    parsed_c = _parse_hex_color(raw_val)
+                    if parsed_c is None:
+                        example = "'#54B949'" if setting_key == "banner_color" else "'#FFFFFF'"
+                        st.notice_msg = (
+                            f"Command error: Invalid {setting_key}; use hex like {example} or 'default'"
+                        )
+                        return False
+                    if setting_key == "banner_color":
+                        st.banner_color = parsed_c[0]
+                    else:
+                        st.banner_text_color = parsed_c[0]
+                    _save_banner_config(st.banner_color, st.banner_text_color, st.config_path)
+                if not st.cmd_history or st.cmd_history[-1] != expr:
+                    st.cmd_history.append(expr)
+                st.cmd_buf = ""
+                st.cmd_cursor = 0
+                return False
             if expr:
                 try:
                     _exec_cmd_expr(st, expr)
@@ -431,7 +467,7 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     st.cmd_buf = expr
                     st.cmd_cursor = len(st.cmd_buf)
                     st.notice_msg = f"Command error: {_err_line(exc)}"
-                    return
+                    return False
             st.cmd_buf = ""
             st.cmd_cursor = 0
     elif key == "up":
@@ -513,3 +549,4 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
     elif len(key) == 1 and key.isprintable():
         st.cmd_buf = st.cmd_buf[: st.cmd_cursor] + key + st.cmd_buf[st.cmd_cursor :]
         st.cmd_cursor += 1
+    return False

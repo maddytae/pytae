@@ -17,7 +17,7 @@ from .formatting import (
     _selection_math_summary,
 )
 from .state import _ExploreState
-from .themes import _OUTPUT_TAB, _TOP_BANNER_STYLE
+from .themes import _OUTPUT_TAB, _build_banner_styles
 from .ui import _build_variables_pane_lines, _format_help_ribbon, _format_tab_bar_ansi
 
 
@@ -202,6 +202,7 @@ def render_frame(
     out: list[str] = ["\x1b[?25l\x1b[H"]
 
     # 1. Header Banner
+    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color)
     table_pane_focused = not st.cmd_mode
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
@@ -211,13 +212,14 @@ def render_frame(
         0 if st.title == _OUTPUT_TAB else -1,
         theme,
         pane_focused=table_pane_focused,
+        banner_styles=banner_styles,
     )
     right_seg_ansi = f"{out_pill_ansi} "
     right_w = out_pill_w + 1
     if not real_tabs and total_rows == 0 and total_cols == 0:
         left_txt = f"{brand}(no tables loaded)"
         pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
-        out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
+        out.append(f"\x1b[2K{banner_styles.base}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
     else:
         if (not st.cmd_pane_open) and table_focused and total_cols > 0:
             stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){sel_label}"
@@ -244,6 +246,7 @@ def render_frame(
                 theme,
                 max_chars=tab_budget,
                 pane_focused=real_pill_focused,
+                banner_styles=banner_styles,
             )
         else:
             tabs_ansi, tabs_w = "", 0
@@ -254,7 +257,7 @@ def render_frame(
             used_w = len(brand) + tabs_w + len(stats_tail)
         pad_mid = " " * max(1, term_w - used_w - right_w)
         out.append(
-            f"\x1b[2K{_TOP_BANNER_STYLE}{brand}{tabs_ansi}{stats_tail}{pad_mid}{right_seg_ansi}\x1b[0m\n"
+            f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{stats_tail}{pad_mid}{right_seg_ansi}\x1b[0m\n"
         )
 
     # 2. Sticky Header Columns
@@ -395,7 +398,7 @@ def render_frame(
         ])
         if real_tabs or total_rows > 0:
             ribbon_items.append(("X", "Clear" if st.title == _OUTPUT_TAB else "Close"))
-        ribbon_tail = [("?", "Help"), ("QQ", "Exit")]
+        ribbon_tail = [("?", "Help"), ("q", "Exit")]
     help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
     has_below = (
         bool(stats_lines)
@@ -415,19 +418,19 @@ def render_frame(
         rem_for_cwd = max(8, term_hdr_w - 5)
         cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
         term_pill_txt = f" {cwd_lbl} "
-        term_pill_style = "\x1b[1;97;40m" if st.cmd_mode else "\x1b[2;37;40m"
-        term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{_TOP_BANNER_STYLE}"
+        term_pill_style = banner_styles.title_bold if st.cmd_mode else banner_styles.tab_inactive
+        term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{banner_styles.base}"
         left_used = 1 + len(term_pill_txt)
         left_pad = " " * max(1, term_hdr_w - left_used)
         left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
         if show_vars_hdr:
             vars_hdr_txt = " Variables".ljust(vars_hdr_w)[:vars_hdr_w]
             out.append(
-                f"\x1b[2K{_TOP_BANNER_STYLE}{left_hdr_ansi} │ \x1b[1;97;40m{vars_hdr_txt}\x1b[0m"
+                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {banner_styles.title_bold}{vars_hdr_txt}\x1b[0m"
                 + ("\n" if has_below else "")
             )
         else:
-            out.append(f"\x1b[2K{_TOP_BANNER_STYLE}{left_hdr_ansi}\x1b[0m" + ("\n" if has_below else ""))
+            out.append(f"\x1b[2K{banner_styles.base}{left_hdr_ansi}\x1b[0m" + ("\n" if has_below else ""))
     else:
         out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
 
@@ -446,6 +449,7 @@ def render_frame(
             end_nl = "\n" if (not is_last_s or has_after_stats) else ""
             out.append(f"\x1b[2K{drawer_style}{s_line.ljust(term_w)[:term_w]}\x1b[0m{end_nl}")
 
+    cursor_seq = ""
     if st.cmd_mode and st.hist_search_mode:
         h_prefix = " History search> "
         h_avail = max(8, term_w - len(h_prefix) - 1)
@@ -471,7 +475,7 @@ def render_frame(
             else:
                 rendered = "\x1b[2K"
             out.append(rendered + ("" if is_last_p else "\n"))
-        out.append(f"\x1b[{h_row};{h_col}H\x1b[?25h")
+        cursor_seq = f"\x1b[{h_row};{h_col}H\x1b[?25h"
     elif (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
         st.cmd_cursor = max(0, min(st.cmd_cursor, len(st.cmd_buf)))
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
@@ -572,7 +576,9 @@ def render_frame(
                 row_line = f"\x1b[2K{l_ansi}"
             out.append(row_line + ("" if is_last_pane_row else "\n"))
         if st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
-            out.append(f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h")
+            cursor_seq = f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h"
+        else:
+            cursor_seq = ""
     elif st.find_mode:
         if st.find_scope == "col":
             f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
@@ -623,4 +629,6 @@ def render_frame(
         )
 
     out.append("\x1b[J")
+    if cursor_seq:
+        out.append(cursor_seq)
     return "".join(out), visible_data_rows, visible_cols, max_row_offset, max_notice_lines

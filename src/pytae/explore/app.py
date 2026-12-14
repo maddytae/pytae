@@ -20,7 +20,9 @@ from .terminal import _decode_escape_seq, _open_terminal_reader, _release_os_mem
 from .themes import (
     _EXCEL_MAX_ROWS,
     _OUTPUT_TAB,
+    _default_config_path,
     _default_history_path,
+    _load_banner_config,
     _load_cmd_history,
     _save_cmd_history,
 )
@@ -39,6 +41,7 @@ def explore_dataframe(
     tables: dict[str, Any] | None = None,
     allow_empty: bool = False,
     history_path: Path | None = None,
+    config_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
     start_in_cmd: bool = False,
     consume_input: bool = False,
@@ -131,7 +134,11 @@ def explore_dataframe(
     resolved_hist_path = (
         history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
     )
+    resolved_config_path = (
+        config_path if config_path is not None else (_default_config_path() if input_fn is None else None)
+    )
     cmd_history = _load_cmd_history(resolved_hist_path)
+    initial_banner_color, initial_banner_text_color = _load_banner_config(resolved_config_path)
     initial_hist_len = len(cmd_history)
     cmd_mode = start_in_cmd or (not real_tab_names)
     last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
@@ -154,6 +161,9 @@ def explore_dataframe(
             if not real_tab_names
             else ""
         ),
+        banner_color=initial_banner_color,
+        banner_text_color=initial_banner_text_color,
+        config_path=resolved_config_path,
         grid_cursor_visible=not cmd_mode,
     )
     # Drop local refs so tab_frames owns the sole reference to initial DataFrames
@@ -194,13 +204,12 @@ def explore_dataframe(
 
             if key == "eof":
                 break
-            if key != "Q":
-                st.quit_confirm = False
 
             if handle_submode_key(st, key, visible_data_rows):
                 continue
             if st.cmd_mode:
-                handle_cmd_key(st, key, copy_fn)
+                if handle_cmd_key(st, key, copy_fn):
+                    break
                 continue
             if handle_table_key(
                 st,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +13,107 @@ _DEFAULT_HISTORY_LIMIT = 10_000
 _OUTPUT_TAB = ">"
 _TOP_BANNER_STYLE = "\x1b[97;40m"  # crisp white text on black background
 _TAB_ACTIVE_STYLE = "\x1b[1;97;100m"  # bold bright white on clean grey background
+_HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
+
+
+@dataclass(frozen=True)
+class _BannerStyles:
+    """ANSI style bundle for the top table banner and middle terminal/Variables banner."""
+
+    base: str
+    tab_active: str
+    tab_target: str
+    tab_inactive: str
+    title_bold: str
+
+
+_DEFAULT_BANNER_STYLES = _BannerStyles(
+    base=_TOP_BANNER_STYLE,
+    tab_active=_TAB_ACTIVE_STYLE,
+    tab_target="\x1b[1;97;40m",
+    tab_inactive="\x1b[2;37;40m",
+    title_bold="\x1b[1;97;40m",
+)
+
+
+def _parse_hex_color(value: str) -> tuple[str, tuple[int, int, int]] | None:
+    """Parse ``#RRGGBB`` or ``#RGB`` into ``('#RRGGBB', (r, g, b))``, or ``None`` if invalid."""
+    raw = value.strip()
+    if not _HEX_COLOR_RE.match(raw):
+        return None
+    h = raw.lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"#{h.upper()}", (r, g, b)
+
+
+def _build_banner_styles(
+    banner_color: str | None,
+    banner_text_color: str | None = None,
+) -> _BannerStyles:
+    """Build ANSI banner styles for optional hex ``banner_color`` and ``banner_text_color``."""
+    parsed_bg = _parse_hex_color(banner_color) if banner_color else None
+    parsed_fg = _parse_hex_color(banner_text_color) if banner_text_color else None
+    if parsed_bg is None and parsed_fg is None:
+        return _DEFAULT_BANNER_STYLES
+
+    if parsed_bg is not None:
+        _, (r, g, b) = parsed_bg
+        bg = f"48;2;{r};{g};{b}"
+        lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        is_light_bg = lum >= 140.0
+    else:
+        r, g, b = 0, 0, 0
+        bg = "40"
+        lum = 0.0
+        is_light_bg = False
+
+    if parsed_fg is not None:
+        _, (tr, tg, tb) = parsed_fg
+        fg = f"38;2;{tr};{tg};{tb}"
+        fg_is_light = (0.2126 * tr + 0.7152 * tg + 0.0722 * tb) >= 128.0
+    else:
+        fg = "30" if is_light_bg else "97"
+        fg_is_light = not is_light_bg
+
+    if parsed_bg is not None:
+        if parsed_fg is None:
+            if is_light_bg:
+                pr, pg, pb = int(r * 0.6), int(g * 0.6), int(b * 0.6)
+            else:
+                pr = min(255, int(r + (255 - r) * 0.28))
+                pg = min(255, int(g + (255 - g) * 0.28))
+                pb = min(255, int(b + (255 - b) * 0.28))
+            pill_fg = "97"
+        else:
+            if fg_is_light:
+                if lum >= 50.0:
+                    pr, pg, pb = int(r * 0.6), int(g * 0.6), int(b * 0.6)
+                else:
+                    pr = min(255, int(r + (255 - r) * 0.28))
+                    pg = min(255, int(g + (255 - g) * 0.28))
+                    pb = min(255, int(b + (255 - b) * 0.28))
+            else:
+                if lum <= 220.0:
+                    pr = min(255, int(r + (255 - r) * 0.35))
+                    pg = min(255, int(g + (255 - g) * 0.35))
+                    pb = min(255, int(b + (255 - b) * 0.35))
+                else:
+                    pr, pg, pb = int(r * 0.78), int(g * 0.78), int(b * 0.78)
+            pill_fg = fg
+        pill_bg = f"48;2;{pr};{pg};{pb}"
+    else:
+        pill_bg = "100"
+        pill_fg = fg
+
+    return _BannerStyles(
+        base=f"\x1b[{fg};{bg}m",
+        tab_active=f"\x1b[1;{pill_fg};{pill_bg}m",
+        tab_target=f"\x1b[1;{fg};{bg}m",
+        tab_inactive=f"\x1b[2;{fg};{bg}m",
+        title_bold=f"\x1b[1;{fg};{bg}m",
+    )
 
 
 @dataclass(frozen=True)
@@ -92,6 +194,68 @@ def _load_cmd_history(path: Path | None) -> list[str]:
         return entries[-limit:]
     except Exception:
         return []
+
+
+def _default_config_path() -> Path:
+    base = Path(os.environ.get("PYTAE_HOME", Path.home() / ".pytae"))
+    return base / "config.json"
+
+
+def _load_banner_config(path: Path | None) -> tuple[str | None, str | None]:
+    """Load persisted ``(banner_color, banner_text_color)`` hex strings from ``config.json``."""
+    if path is None or not path.is_file():
+        return None, None
+    bg_c: str | None = None
+    fg_c: str | None = None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            raw_bg = data.get("banner_color")
+            if isinstance(raw_bg, str):
+                parsed = _parse_hex_color(raw_bg)
+                if parsed is not None:
+                    bg_c = parsed[0]
+            raw_fg = data.get("banner_text_color")
+            if isinstance(raw_fg, str):
+                parsed = _parse_hex_color(raw_fg)
+                if parsed is not None:
+                    fg_c = parsed[0]
+    except Exception:
+        pass
+    return bg_c, fg_c
+
+
+def _save_banner_config(
+    banner_color: str | None,
+    banner_text_color: str | None,
+    path: Path | None,
+) -> None:
+    """Persist ``banner_color`` and ``banner_text_color`` atomically to ``config.json``."""
+    if path is None:
+        return
+    try:
+        data: dict[str, object] = {}
+        if path.is_file():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+        if banner_color:
+            data["banner_color"] = banner_color
+        else:
+            data.pop("banner_color", None)
+        if banner_text_color:
+            data["banner_text_color"] = banner_text_color
+        else:
+            data.pop("banner_text_color", None)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        pass
 
 
 def _save_cmd_history(history: list[str], path: Path | None) -> None:

@@ -20,7 +20,7 @@ Explore one or more datasets interactively in your terminal with multi-file tabs
   - [Persistent Python (`%py`) & `@var` Expansion](#persistent-python-py--var-expansion)
   - [Quote-Free Multi-Line SQL (`%sql`)](#quote-free-multi-line-sql-sql)
   - [Loading Tables, Shell Commands & History](#loading-tables-shell-commands--history)
-- [Memory Management (`X`) & Safe Exit (`Q Q`)](#memory-management-x--safe-exit-q-q)
+- [Memory Management (`X`) & Safe Exit (`q` → `y` / `:q`)](#memory-management-x--safe-exit-q--y--q)
 - [Complete Keybinding Reference](#complete-keybinding-reference)
 
 ---
@@ -66,7 +66,7 @@ Focus switching is explicit and predictable:
 | `Esc` | From Table view when split is open (or from Terminal): close the split and return to 100% Table view |
 
 Visual focus cues:
-- The **active table tab** is highlighted in the top bar (and underlined when it is the active command target while typing in `:` or viewing `>`).
+- The **active table tab** is highlighted in the top bar (and bold when it is the active command target while typing in `:` or viewing `>`).
 - `pytae>` is **bold** when the Terminal has focus and **dimmed** when focus is in the Table.
 
 ---
@@ -181,7 +181,7 @@ Press **`:`** to open the 60/40 split with the `pytae>` prompt and the right-han
 
 ### Pytae CLI Pipelines
 
-Run any Pytae CLI pipeline directly against the active target table (underlined in the top bar) — results appear in the `>` output tab:
+Run any Pytae CLI pipeline directly against the active target table (bold in the top bar) — results appear in the `>` output tab:
 
 ```text
 pytae> -filter "fare > 50" -by pclass -agg "n=n(), avg_fare=mean(fare)" -arrange "avg_fare desc"
@@ -252,14 +252,26 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
+### Customizing Banner Colors (`banner_color` / `banner_text_color`)
+
+Give the top table-tabs banner and middle terminal/`Variables` banner a personal accent color directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic light/dark text contrast when `banner_text_color` is unset):
+
+```text
+pytae> banner_color = '#54B949'
+pytae> banner_text_color = '#FFFFFF'
+pytae> banner_color = default
+pytae> banner_text_color = default
+```
+
 ---
 
-## Memory Management (`X`) & Safe Exit (`Q Q`)
+## Memory Management (`X`) & Safe Exit (`q` → `y` / `:q`)
 
 - **Releasing RAM mid-session (`X`):** Closing a large table tab with `X` drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
-- **Accident-proof exit (`Q Q`):**
-  - Press **`Q`** (`Shift+q`) **twice** to exit.
-  - Lowercase `q`, `Esc`, `Ctrl+c`, `Ctrl+z`, and `Ctrl+\` are intentionally disabled from exiting or suspending the TUI so you never lose a long exploratory session by accident.
+- **Accident-proof exit (`q` → `y` or `:q`):**
+  - In **Table mode**, press **`q`** (or `Q`) to open `Exit pytae? [y/N]`, then press **`y`** to confirm (any other key cancels without running a table action, so even key-repeat on `q` never exits).
+  - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).
+  - `Esc`, `Ctrl+c`, `Ctrl+z`, and `Ctrl+\` are intentionally disabled from exiting or suspending the TUI so you never lose a long exploratory session by accident.
 
 ---
 
@@ -301,4 +313,4 @@ Command history persists across sessions (up to 10,000 entries) and is searchabl
 | | `Ctrl+w` | Focus Table (keep split & draft open) |
 | | `Ctrl+r` | Reverse history search |
 | | `Ctrl+c` | Clear draft / cancel submode (never exits) |
-| **Exit** | `Q Q` | Press `Shift+q` twice to exit |
+| **Exit** | `q` → `y` / `:q` | Press `q` then `y` in Table mode, or run `:q` in `:` Terminal |

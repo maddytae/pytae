@@ -36,7 +36,7 @@ def handle_table_key(
     copy_fn: Callable[[str], bool],
     max_copy_rows: int,
 ) -> bool:
-    """Handle one keypress in Table mode. Returns ``True`` when the user confirms exit (`Q Q`)."""
+    """Handle one keypress in Table mode. Returns ``True`` when the user confirms exit (`q` then `y`)."""
     display_df = st.display_df
     total_rows, total_cols = display_df.shape
     col_names = display_df.columns
@@ -53,6 +53,12 @@ def handle_table_key(
 
     # Clear transient notice on next navigation/action key
     st.notice_msg = ""
+
+    if st.quit_confirm:
+        st.quit_confirm = False
+        if key in ("y", "Y"):
+            return True
+        return False
 
     if st.shell_overlay and key in ("esc", "enter", "?", "ctrl_c"):
         st.shell_overlay = []
@@ -75,17 +81,15 @@ def handle_table_key(
         st.sel_kind = "block"
         return False
 
-    if key not in ("\t", "shift_tab", "o", "", "esc", "Q", "ctrl_c", ":", "\x17", "?"):
+    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "?"):
         st.grid_cursor_visible = True
 
-    if key == "Q":
-        if st.quit_confirm:
-            return True
+    if key in ("q", "Q"):
         st.quit_confirm = True
-        st.notice_msg = "Press Q again to exit (any other key to cancel)"
+        st.notice_msg = "Exit pytae? [y/N] (press y to exit, any other key to cancel)"
         return False
     if key == "ctrl_c":
-        st.notice_msg = "Press Q twice to exit"
+        st.notice_msg = "Press q then y to exit"
         return False
     if key == "esc" and st.cmd_pane_open:
         draft_clean = st.cmd_buf.strip()
@@ -99,9 +103,7 @@ def handle_table_key(
     if key in ("", "esc"):
         return False
 
-    if key == "q":
-        st.notice_msg = "Press Q twice (Shift+q, Q) to exit"
-    elif key == "v":
+    if key == "v":
         if st.sel_anchor is None:
             st.sel_anchor = (st.selected_row_idx, st.selected_col_idx)
             st.sel_kind = "block"

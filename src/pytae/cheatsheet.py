@@ -158,7 +158,7 @@ CHEATSHEET_TEXT = """\
   #   , / p / m / . / t / 0   : Per-tab formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, 0 reset to original)
   #   X                       : Clear '>' output or close active table tab & release OS RAM
   #   ?                       : Toggle quick-help drawer
-  #   Q Q                     : Press Q (Shift+q) twice to exit (q, Esc, Ctrl+c, Ctrl+z never exit)
+  #   q -> y / :q             : Press q then y (or ':q' in : terminal) to exit (Esc, Ctrl+c, Ctrl+z never exit)
 
 14. 📖 DOCUMENTATION SEARCH & MCP SERVER (-doc, -mcp)
 --------------------------------------------------------------------------------

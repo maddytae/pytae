@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -67,6 +68,9 @@ class _ExploreState:
     save_mode: bool = False
     save_buf: str = ""
     quit_confirm: bool = False
+    banner_color: str | None = None
+    banner_text_color: str | None = None
+    config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)
 
