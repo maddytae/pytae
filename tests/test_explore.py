@@ -2244,6 +2244,25 @@ def test_shell_history_command_reads_histfile(tmp_path, monkeypatch):
     assert ": 1700000001:0;" not in out_lines[0]
 
 
+def test_output_tab_clears_stale_formats_on_new_command(capsys):
+    """Regression: pressing `t` (UPPER) on `>` must not leak onto subsequent command outputs."""
+    df = pl.DataFrame({"a": [1, 2]})
+    keys = iter([
+        ":",
+        *"!echo hello_first", "enter", "enter",
+        "\x17",  # focus table (`>`)
+        "t",     # toggle UPPER on `output` col
+        ":",
+        *"!echo hello_second", "enter", "enter",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(df, title="fmt_leak", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "HELLO_FIRST" in plain
+    assert "hello_second" in plain
+    assert "HELLO_SECOND" not in plain
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

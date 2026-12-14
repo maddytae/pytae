@@ -165,7 +165,7 @@ class _ExploreState:
         if save_current:
             self.save_current_view()
         self.tab_frames[target_name] = new_df
-        self.clear_tab_meta(target_name)
+        self.clear_tab_meta(target_name, include_formats=(target_name == _OUTPUT_TAB))
         if source_path is not None:
             self.tab_sources[target_name] = source_path
         if cmd_label:
