@@ -20,7 +20,7 @@ Explore one or more datasets interactively in your terminal with multi-file tabs
   - [Persistent Python (`%py`) & `@var` Expansion](#persistent-python-py--var-expansion)
   - [Quote-Free Multi-Line SQL (`%sql`)](#quote-free-multi-line-sql-sql)
   - [Loading Tables, Shell Commands & History](#loading-tables-shell-commands--history)
-- [Memory Management (`X`) & Safe Exit (`q` → `y` / `:q`)](#memory-management-x--safe-exit-q--y--q)
+- [Memory Management (`X`) & Safe Exit (`qq` / `:q`)](#memory-management-x--safe-exit-qq--q)
 - [Complete Keybinding Reference](#complete-keybinding-reference)
 
 ---
@@ -265,11 +265,11 @@ pytae> banner_text_color = default
 
 ---
 
-## Memory Management (`X`) & Safe Exit (`q` → `y` / `:q`)
+## Memory Management (`X`) & Safe Exit (`qq` / `:q`)
 
 - **Releasing RAM mid-session (`X`):** Closing a large table tab with `X` drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
-- **Accident-proof exit (`q` → `y` or `:q`):**
-  - In **Table mode**, press **`q`** (or `Q`) to open `Exit pytae? [y/N]`, then press **`y`** to confirm (any other key cancels without running a table action, so even key-repeat on `q` never exits).
+- **Accident-proof exit (`qq` or `:q`):**
+  - In **Table mode**, press **`q`** twice (`qq`) to exit — the first `q` prompts `Press q again to exit (any other key to cancel)` and any other key cancels cleanly without running a table action.
   - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).
   - `Esc`, `Ctrl+c`, `Ctrl+z`, and `Ctrl+\` are intentionally disabled from exiting or suspending the TUI so you never lose a long exploratory session by accident.
 
@@ -313,4 +313,4 @@ pytae> banner_text_color = default
 | | `Ctrl+w` | Focus Table (keep split & draft open) |
 | | `Ctrl+r` | Reverse history search |
 | | `Ctrl+c` | Clear draft / cancel submode (never exits) |
-| **Exit** | `q` → `y` / `:q` | Press `q` then `y` in Table mode, or run `:q` in `:` Terminal |
+| **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |

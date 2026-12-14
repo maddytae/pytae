@@ -238,7 +238,7 @@ def _format_help_overlay() -> list[str]:
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
-        " Exit:   q then y (or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
+        " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
     ]
 
 

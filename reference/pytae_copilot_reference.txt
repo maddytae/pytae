@@ -14796,7 +14796,7 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+
 - **`i`**: Inline column stats drawer (2nd tap `i` promotes full `freq` or 10-bin `hist` with ASCII bars to `>`); **`?`**: Quick-help drawer
 - **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (focused col → all formats, filters, sorts & zoom)
 - **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
-- **`X`**: Clear `>` output or close active table tab & release OS RAM; **`q` → `y`** (or **`:q`** in `:` terminal): Accident-proof exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit)
+- **`X`**: Clear `>` output or close active table tab & release OS RAM; **`qq`** (or **`:q`** in `:` terminal): Accident-proof exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit)
 
 ---
 

@@ -278,12 +278,10 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         sh_lines, sh_notice = _run_shell_cmd(flat_expr)
-        sh_body = (
-            "\n".join(ln.lstrip() for ln in sh_lines if not ln.strip().startswith("[Press Esc"))
-            if sh_lines
-            else sh_notice
-        )
-        sh_df = _text_to_output_df(sh_body or "(ok)", col_name="output")
+        if not sh_lines and not sh_notice:
+            return
+        sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
+        sh_df = _text_to_output_df(sh_body, col_name="output")
         st.set_tab_df(_OUTPUT_TAB, sh_df, cmd_label=flat_expr)
         return
 
@@ -458,8 +456,8 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                 return False
             if expr:
                 try:
-                    _exec_cmd_expr(st, expr)
                     st.notice_msg = ""
+                    _exec_cmd_expr(st, expr)
                 except Exception as exc:
                     if not st.cmd_history or st.cmd_history[-1] != expr:
                         st.cmd_history.append(expr)

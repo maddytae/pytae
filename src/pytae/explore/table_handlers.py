@@ -36,7 +36,7 @@ def handle_table_key(
     copy_fn: Callable[[str], bool],
     max_copy_rows: int,
 ) -> bool:
-    """Handle one keypress in Table mode. Returns ``True`` when the user confirms exit (`q` then `y`)."""
+    """Handle one keypress in Table mode. Returns ``True`` when the user confirms exit (`qq`)."""
     display_df = st.display_df
     total_rows, total_cols = display_df.shape
     col_names = display_df.columns
@@ -56,7 +56,7 @@ def handle_table_key(
 
     if st.quit_confirm:
         st.quit_confirm = False
-        if key in ("y", "Y"):
+        if key in ("q", "Q"):
             return True
         return False
 
@@ -86,10 +86,10 @@ def handle_table_key(
 
     if key in ("q", "Q"):
         st.quit_confirm = True
-        st.notice_msg = "Exit pytae? [y/N] (press y to exit, any other key to cancel)"
+        st.notice_msg = "Press q again to exit (any other key to cancel)"
         return False
     if key == "ctrl_c":
-        st.notice_msg = "Press q then y to exit"
+        st.notice_msg = "Press q twice to exit"
         return False
     if key == "esc" and st.cmd_pane_open:
         draft_clean = st.cmd_buf.strip()

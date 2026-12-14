@@ -36,8 +36,44 @@ def _line_col_to_cursor(lines: list[str], line_idx: int, col_idx: int) -> int:
     return sum(len(lines[i]) + 1 for i in range(line_idx)) + col_idx
 
 
+_ZSH_HIST_PREFIX_RE = re.compile(r"^:\s*\d+:\d+;")
+
+
+def _read_shell_history(limit: int = 12) -> list[str]:
+    """Read recent OS shell history entries from $HISTFILE, ~/.zsh_history, or ~/.bash_history."""
+    candidates: list[Path] = []
+    histfile = os.environ.get("HISTFILE", "").strip()
+    if histfile:
+        candidates.append(Path(histfile).expanduser())
+    shell_name = os.path.basename(os.environ.get("SHELL", "")).lower()
+    if "bash" in shell_name:
+        candidates.extend([Path.home() / ".bash_history", Path.home() / ".zsh_history"])
+    else:
+        candidates.extend([Path.home() / ".zsh_history", Path.home() / ".bash_history"])
+    candidates.append(Path.home() / ".history")
+
+    hist_path = next((p for p in candidates if p.is_file()), None)
+    if hist_path is None:
+        return []
+    raw_lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    entries: list[str] = []
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s or (s.startswith("#") and s[1:].isdigit()):
+            continue
+        s = _ZSH_HIST_PREFIX_RE.sub("", s)
+        if s:
+            entries.append(s)
+    total = len(entries)
+    start = max(0, total - max(1, limit))
+    return [f"{idx:>5}  {cmd_s}" for idx, cmd_s in enumerate(entries[start:], start=start + 1)]
+
+
+_MAX_SHELL_OUTPUT_LINES = 10_000
+
+
 def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
-    """Run a `!shell` command inside `-explore`; returns ``(overlay_lines, notice_msg)``."""
+    """Run a `!shell` command inside `-i`; returns ``(output_lines, notice_msg)`` for the ``>`` tab."""
     cmd = raw_cmd.lstrip("!").strip()
     if not cmd:
         return [], "Empty shell command"
@@ -47,7 +83,14 @@ def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
         target = cmd[2:].strip() or "~"
         target_path = resolve_input_path(target.strip("\"'"))
         os.chdir(target_path)
-        return [], f"cwd: {os.getcwd()}"
+        return [], ""
+    m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
+    if m_hist:
+        limit = min(max(1, int(m_hist.group(1))), 5_000) if m_hist.group(1) else 50
+        h_lines = _read_shell_history(limit=limit)
+        if not h_lines:
+            return [], "No shell history found"
+        return h_lines, ""
     proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
     combined = (proc.stdout or "") + (proc.stderr or "")
     lines = [ln.rstrip() for ln in combined.splitlines() if ln.rstrip()]
@@ -55,12 +98,10 @@ def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
         return [], f"!{cmd} (exit {proc.returncode})"
     if len(lines) == 1:
         return [], lines[0]
-    overlay = [f" !{cmd} (exit {proc.returncode})"]
-    overlay.extend(f" {ln}" for ln in lines[:12])
-    if len(lines) > 12:
-        overlay.append(f" ... ({len(lines) - 12} more lines)")
-    overlay.append(" [Press Esc / Enter to close output]")
-    return overlay, ""
+    if len(lines) > _MAX_SHELL_OUTPUT_LINES:
+        extra = len(lines) - _MAX_SHELL_OUTPUT_LINES
+        lines = [*lines[:_MAX_SHELL_OUTPUT_LINES], f"... ({extra:,} more lines truncated)"]
+    return lines, ""
 
 
 def _flatten_pipeline_cmd(cmd: str) -> str:
