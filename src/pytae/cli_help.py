@@ -606,7 +606,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "- Quick find & cell peek: press `/` (`abc` substring, `\"exact\"`, `~regex`, `null`; `Tab` cycles col -> all -> header; `n`/`N` cycles matches), `z` zooms column width, and `Enter` peeks a cell's full untruncated value.\n"
             "- Live exploration: `f`/`F` AND-stacked quick cell filter (`==` -> `!=` keeping nulls -> remove), `s`/`S` cumulative multi-column sort (`▲1`/`▼2`), `Ctrl+y` copies the runnable `-filter ... -arrange ...` CLI snippet, and `i` opens column stats (2nd tap promotes full `freq` or 10-bin `hist` to `>`).\n"
             "- Per-tab instant formatting on the focused column: `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`-`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), and `0` universal reset (focused col -> all formats, filters, sorts & zoom).\n"
-            "- Selection, copy & export: `v` cycles **Block -> Full Row -> Full Column -> Off** with live `Count`/`Sum`/`Avg` math; `c` copies cell or highlighted selection (with headers), `a` copies all visible/filtered rows (with headers), `E` exports raw typed data to disk, `X` closes active tab & frees OS RAM (or clears `>`), `?` toggles quick help, and `qq` (or `:q` in `:` terminal) exits safely."
+            "- Selection, copy & export: `v` cycles **Block -> Full Row -> Full Column -> Off** with live `Count`/`Sum`/`Avg` math; `c` copies cell or highlighted selection (with headers), `a` copies all visible/filtered rows (with headers), `E` exports raw typed data to disk, `:drop` closes active/named tab(s) & frees OS RAM (or clears `>`), `?` toggles quick help, and `qq` (or `:q` in `:` terminal) exits safely."
         ),
         options=[
             "Arrow keys / h,j,k,l / [,] / g / G : Move cursor (`[`/`]` page cols, `g` 4-corner cycle, `G` jump row,col, `Enter` peek cell).",
@@ -618,7 +618,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "f / F, s / S : Quick AND-stacked cell filter (`f`/`F`) and cumulative multi-column sort (`s`/`S`).",
             "i / z : Inline stats drawer (2nd tap `i`: full `freq`/`hist` in `>`) and column zoom (`z`).",
             ", / p / m / . / t / 0 : Per-tab focused-column formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, `0` reset to original).",
-            "X : Clear `>` output or close active table tab and release OS RAM.",
+            ":drop [tab ...] : Clear `>` output or close active/named tab(s) and release OS RAM.",
             "? : Toggle quick-help keybinding drawer.",
             "qq / :q : Press `q` twice (or type `:q` in `:` terminal) to exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit accidentally).",
         ],

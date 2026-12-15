@@ -20,7 +20,7 @@ Explore one or more datasets interactively in your terminal with multi-file tabs
   - [Persistent Python (`%py`) & `@var` Expansion](#persistent-python-py--var-expansion)
   - [Quote-Free Multi-Line SQL (`%sql`)](#quote-free-multi-line-sql-sql)
   - [Loading Tables, Shell Commands & History](#loading-tables-shell-commands--history)
-- [Memory Management (`X`) & Safe Exit (`qq` / `:q`)](#memory-management-x--safe-exit-qq--q)
+- [Memory Management (`:drop`) & Safe Exit (`qq` / `:q`)](#memory-management-drop--safe-exit-qq--q)
 - [Complete Keybinding Reference](#complete-keybinding-reference)
 
 ---
@@ -77,9 +77,9 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
 - **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
-- **`X`**:
-  - On **`>`**: Clears the output tab and releases its RAM.
-  - On a **real table tab**: Closes the tab, removes its binding from the session namespace, and triggers an OS-level memory release (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
+- **`:drop [tab ...]`** (in `:` terminal):
+  - Bare **`:drop`** clears **`>`** if you're viewing `>`, or closes the active real table tab and releases its OS RAM (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
+  - **`:drop tab1 tab2`** closes one or more named tabs at once and frees their RAM.
 
 ---
 
@@ -251,6 +251,10 @@ Track and reload file-linked tables with `-i` session commands:
 | `:refresh` | Reloads the active file-backed table from disk (preserving saved `-opts` and surviving `!cd`) with a fresh view |
 | `:refresh <tab>` | Reloads a specific file-backed table (e.g. `:refresh sales`) with a fresh view |
 | `:refresh_all` | Reloads all file-backed tables with fresh views, clears `>` and derived tables (releasing RAM), and keeps `%py` variables untouched |
+| `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
+| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` |
+| `:help` | Displays all `:` terminal commands and syntax in `>` |
+| `:q` | Exits `pytae -i` (not saved to command history) |
 
 Visual cues for file-linked vs. derived tables:
 - **File-linked tables** appear upright in `Variables` and show **`sales*`** (in both the top bar and `Variables`) whenever quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` reset or `:refresh`.
@@ -279,9 +283,9 @@ pytae> banner_text_color = default
 
 ---
 
-## Memory Management (`X`) & Safe Exit (`qq` / `:q`)
+## Memory Management (`:drop`) & Safe Exit (`qq` / `:q`)
 
-- **Releasing RAM mid-session (`X`):** Closing a large table tab with `X` drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
+- **Releasing RAM mid-session (`:drop` / `:refresh_all`):** Closing large table tabs with `:drop` (or clearing derived tables with `:refresh_all`) drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
 - **Accident-proof exit (`qq` or `:q`):**
   - In **Table mode**, press **`q`** twice (`qq`) to exit — the first `q` prompts `Press q again to exit (any other key to cancel)` and any other key cancels cleanly without running a table action.
   - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).
@@ -301,7 +305,7 @@ pytae> banner_text_color = default
 | | `G` | Jump to `row` or `row,col` |
 | **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
 | | `o` | Toggle `>` output tab |
-| | `X` | Clear `>` or close active tab & release RAM |
+| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |

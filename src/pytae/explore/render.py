@@ -397,8 +397,6 @@ def render_frame(
             ("i", "Stats"),
             ("c/a", "Copy"),
         ])
-        if real_tabs or total_rows > 0:
-            ribbon_items.append(("X", "Clear" if st.title == _OUTPUT_TAB else "Close"))
         ribbon_tail = [("?", "Help"), ("qq", "Exit")]
     help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
     has_below = (

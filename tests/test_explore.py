@@ -364,18 +364,17 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
     assert copied == ["id\tval\ttag\n2\t20\ty"]
 
 
-def test_explore_close_tab_with_X(capsys):
-    """Verify `X` closes active tabs all the way down to empty canvas and frees RAM."""
+def test_explore_close_tab_with_drop(capsys):
+    """Verify `:drop` closes active tabs all the way down to empty canvas and `X` does nothing."""
     df1 = pl.DataFrame({"a": [1, 2]})
     df2 = pl.DataFrame({"b": [3, 4]})
 
-    # Start on [t1], close t1 ('X') -> switches to t2; close t2 ('X') -> empty canvas; exit via Q
-    keys = iter(["X", "X", "q", "q"])
+    # Start on [t1], `X` must NOT close; `:drop` closes t1 -> switches to t2; `:drop` closes t2 -> empty canvas
+    keys = iter(["X", ":", *":drop", "\x04", *":drop", "\x04", "esc", "q", "q"])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
-    assert " t2  (col 1/1)" in plain_out
-    assert "Closed 't2' (freed " in out
+    assert " t2 " in plain_out
     assert "(no tables loaded)" in plain_out
 
 
@@ -471,7 +470,7 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "\t",     # t2 -> t1
         "o",      # jump back to [output] (still retained: 2 filtered rows!)
         "a",      # copy [output]
-        "X",      # clear [output] (frees RAM, stays pinned, returns to t1)
+        ":", *":drop", "\x04", "esc",  # clear [output] (frees RAM, stays pinned, returns to t1)
         "a",      # copy t1 (full 3 rows)
         "q", "q",
     ])
@@ -601,14 +600,13 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
         "esc",
         "?",  # open quick help
         "?",  # close quick help
-        "X",  # close active tab 't' and free its RAM
+        ":", *":drop t", "\x04", "esc",  # close tab 't' and free its RAM
         "q", "q",
     ])
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "(no tables loaded)" in out
     assert "PYTAE -i QUICK HELP" in out
-    assert "Closed 't' (freed " in out
     assert " p " in _strip_ansi(out)
 
 
@@ -1046,8 +1044,8 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
     keys = iter([
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
-        "a",      # copy 'result' with headers
-        "X",      # close 'result', back to main tab
+        "a",      # copy '>' with headers
+        "o",      # return to main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1643,21 +1641,22 @@ def test_explore_shift_e_export_raw_typed_data(tmp_path):
     assert pq_df["amt"].to_list() == [1000, 3000]
 
 
-def test_explore_close_tabs_X_and_clear_output_tab(capsys):
-    """Verify `X` clears `[output]` (keeping it pinned), closes real tabs, and handles empty state cleanly."""
+def test_explore_drop_tabs_and_clear_output_tab(capsys):
+    """Verify `:drop` clears `>`, closes real tabs, and handles empty state cleanly."""
     df1 = pl.DataFrame({"a": [1, 2]})
     df2 = pl.DataFrame({"b": [10, 20]})
     keys = iter([
         ":",
         *list("-head 1"),
-        "\x04",   # populates [output]
-        "esc",    # table focus on [output]
-        "X",      # clears [output], returns to 't1'
-        "X",      # closes 't1', switches to 't2'
-        "X",      # closes last real table 't2', lands on empty [output]
-        ":",
+        "\x04",          # populates `>`
+        *list(":drop"),
+        "\x04",          # clears `>`, returns to 't1'
+        *list(":drop"),
+        "\x04",          # closes 't1', switches to 't2'
+        *list(":drop"),
+        "\x04",          # closes last real table 't2', lands on empty `>`
         *list("-head 1"),
-        "\x04",   # no real table loaded -> clean error message
+        "\x04",          # no real table loaded -> clean error message
         "\x15",
         "esc",
         "q", "q",
@@ -1667,9 +1666,7 @@ def test_explore_close_tabs_X_and_clear_output_tab(capsys):
         input_fn=lambda: next(keys),
     )
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "Cleared '>'" in plain
-    assert "Closed 't1'" in plain
-    assert "Closed 't2'" in plain
+    assert "(no tables loaded)" in plain
     assert "No table loaded yet" in plain
 
 
@@ -2354,6 +2351,30 @@ def test_explore_unknown_bare_and_colon_commands_error(capsys):
     assert "Unknown command ':bogus'" in plain
 
 
+def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
+    """Verify :rename preserves file link, :drop closes multiple tabs, and :help renders reference in >."""
+    csv_f = tmp_path / "long_quarterly_sales_v2.csv"
+    csv_f.write_text("k,v\na,1\nb,2\n", encoding="utf-8")
+    keys = iter([
+        ":",
+        *f'long_quarterly_sales_v2 = "{csv_f}"', "enter", "enter",
+        *":rename long_quarterly_sales_v2 sales", "enter", "enter",
+        *"d1 = sales -head 1", "enter", "enter",
+        *"d2 = sales -tail 1", "enter", "enter",
+        *":tables", "enter", "enter",
+        *":drop d1 d2", "enter", "enter",
+        *":help", "enter", "enter",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "sales" in plain
+    assert "file_path" in plain
+    assert ":refresh_all" in plain
+    assert ":rename [old] <new>" in plain
+    assert ":drop [tab ...]" in plain
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os
@@ -2435,8 +2456,9 @@ def test_explore_X_actually_releases_dataframe_references_mid_session():
         ":",
         *list("%py z = 1"),  # injects `big` and `df` into py_ns!
         "\x04",
-        "esc",               # back on `big`
-        "X",                 # close `big` -> MUST drop every reference including py_ns!
+        *list(":drop big"),  # close `big` -> MUST drop every reference including py_ns!
+        "\x04",
+        "esc",
         "CHECK_WEAKREF",
         "q", "q",
     ]

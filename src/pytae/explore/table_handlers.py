@@ -14,11 +14,10 @@ from .formatting import (
     _df_to_tsv,
     _format_cell_display,
     _format_copied_cli_notice,
-    _format_mem_size,
     _format_view_cli_notice,
 )
 from .state import _ExploreState
-from .terminal import _err_line, _release_os_memory
+from .terminal import _err_line
 from .themes import _OUTPUT_TAB
 from .ui import _format_help_overlay
 
@@ -555,39 +554,4 @@ def handle_table_key(
                     st.notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                 else:
                     st.notice_msg = "Clipboard unavailable"
-    elif key == "X":
-        if st.title == _OUTPUT_TAB:
-            freed_df = st.tab_frames.get(_OUTPUT_TAB)
-            freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
-            del freed_df
-            st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
-            st.clear_tab_meta(_OUTPUT_TAB, include_formats=True)
-            if real_tabs:
-                target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
-                st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
-            else:
-                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
-            st.chunk = pl.DataFrame()
-            _release_os_memory()
-            st.notice_msg = f"Cleared '{_OUTPUT_TAB}' (freed {_format_mem_size(freed_bytes)})"
-        else:
-            closed_name = st.tab_names.pop(st.active_tab_idx)
-            freed_df = st.tab_frames.pop(closed_name, None)
-            freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
-            del freed_df
-            st.py_ns.pop(closed_name, None)
-            st.py_ns.pop("df", None)
-            st.clear_tab_meta(closed_name, include_formats=True)
-            rem_real = st.real_tabs
-            if rem_real:
-                next_t = rem_real[min(st.active_tab_idx, len(rem_real) - 1)]
-                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
-            else:
-                st.last_source_tab = _OUTPUT_TAB
-                st.cmd_target_tab = ""
-                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
-                st.show_stats = False
-            st.chunk = pl.DataFrame()
-            _release_os_memory()
-            st.notice_msg = f"Closed '{closed_name}' (freed {_format_mem_size(freed_bytes)})"
     return False

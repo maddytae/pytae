@@ -156,7 +156,7 @@ CHEATSHEET_TEXT = """\
   #   f / F, s / S            : Quick AND-stacked cell filter (f/F) and cumulative multi-col sort (s/S)
   #   i / z                   : Column stats drawer (2x i: full freq/hist in '>') and column zoom (z)
   #   , / p / m / . / t / 0   : Per-tab formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, 0 reset to original)
-  #   X                       : Clear '>' output or close active table tab & release OS RAM
+  #   :drop [tab ...]         : Clear '>' output or close active/named tab(s) & release OS RAM
   #   ?                       : Toggle quick-help drawer
   #   qq / :q                 : Press q twice (or ':q' in : terminal) to exit (Esc, Ctrl+c, Ctrl+z never exit)
 

@@ -238,7 +238,7 @@ def _format_help_overlay() -> list[str]:
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
         " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
-        " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   X close/clear",
+        " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   :drop close/clear",
         ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
         " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
@@ -247,7 +247,7 @@ def _format_help_overlay() -> list[str]:
         " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
-        "         :tables (file-linked paths)   :refresh [tab]   :refresh_all (clears derived/>)",
+        "         :tables   :refresh [tab]   :refresh_all   :rename [old] <new>   :drop [tab]   :help",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
         " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
     ]

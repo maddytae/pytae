@@ -351,8 +351,135 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         _sync_py_ns_table(st, target_t, fresh_df)
         return
 
+    if flat_expr == ":rename" or flat_expr.startswith(":rename "):
+        parts = flat_expr[len(":rename") :].strip().split()
+        if len(parts) == 1:
+            old_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+            new_t = parts[0]
+        elif len(parts) == 2:
+            old_t, new_t = parts
+        else:
+            raise ValueError("Usage: :rename <old> <new>  (or :rename <new> for active table)")
+        if not old_t or old_t == _OUTPUT_TAB or old_t not in st.tab_frames:
+            raise ValueError(f"Unknown table '{old_t}'")
+        if not new_t.isidentifier() or new_t == _OUTPUT_TAB:
+            raise ValueError(f"Invalid table name '{new_t}' (use letters, digits, underscores)")
+        if new_t == old_t:
+            return
+        if new_t in st.tab_frames:
+            raise ValueError(f"Table '{new_t}' already exists")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        idx_old = st.tab_names.index(old_t)
+        st.tab_names[idx_old] = new_t
+        tab_dicts: tuple[dict[str, Any], ...] = (
+            st.tab_frames,
+            st.tab_views,
+            st.tab_filters,
+            st.tab_sorts,
+            st.tab_formats,
+            st.tab_zoom,
+            st.tab_cmds,
+            st.tab_sources,
+            st.tab_source_opts,
+        )
+        for mapping in tab_dicts:
+            if old_t in mapping:
+                mapping[new_t] = mapping.pop(old_t)
+        if old_t in st.py_ns:
+            st.py_ns[new_t] = st.py_ns.pop(old_t)
+        if st.title == old_t:
+            st.title = new_t
+        if st.last_source_tab == old_t:
+            st.last_source_tab = new_t
+        if st.cmd_target_tab == old_t:
+            st.cmd_target_tab = new_t
+        return
+
+    if flat_expr == ":drop" or flat_expr.startswith(":drop "):
+        raw_targets = flat_expr[len(":drop") :].replace(",", " ").split()
+        if not raw_targets:
+            if not st.title or st.title not in st.tab_frames:
+                raise ValueError("No active table to drop")
+            raw_targets = [st.title]
+        seen_drop: list[str] = []
+        for t_arg in raw_targets:
+            if t_arg == _OUTPUT_TAB:
+                if _OUTPUT_TAB not in seen_drop:
+                    seen_drop.append(_OUTPUT_TAB)
+                continue
+            if t_arg not in st.tab_frames:
+                raise ValueError(f"Unknown table '{t_arg}'")
+            if t_arg not in seen_drop:
+                seen_drop.append(t_arg)
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        for t_arg in seen_drop:
+            if t_arg == _OUTPUT_TAB:
+                st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+                st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+            else:
+                if t_arg in st.tab_names:
+                    st.tab_names.remove(t_arg)
+                st.tab_frames.pop(t_arg, None)
+                st.py_ns.pop(t_arg, None)
+                st.clear_tab_meta(t_arg, include_formats=True, include_sources=True)
+        st.py_ns.pop("df", None)
+        rem_real = st.real_tabs
+        if st.title not in st.tab_names or (st.title == _OUTPUT_TAB and _OUTPUT_TAB in seen_drop and rem_real):
+            if rem_real:
+                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+            else:
+                st.last_source_tab = _OUTPUT_TAB
+                st.cmd_target_tab = ""
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+                st.show_stats = False
+        else:
+            st.active_tab_idx = st.tab_names.index(st.title)
+            if st.cmd_target_tab not in rem_real:
+                st.cmd_target_tab = rem_real[0] if rem_real else ""
+            if st.last_source_tab not in rem_real:
+                st.last_source_tab = rem_real[0] if rem_real else _OUTPUT_TAB
+        st.chunk = pl.DataFrame()
+        _release_os_memory()
+        return
+
+    if flat_expr == ":help":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        help_rows = [
+            (":tables", "List file-linked tables (table | file_path)"),
+            (":refresh [tab]", "Reload active (or named) file-linked table with fresh view"),
+            (":refresh_all", "Reload all file-linked tables; clear > and derived tables; keep %py vars"),
+            (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
+            (":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
+            (":help", "Show this terminal command reference"),
+            (":q", "Exit pytae -i (not saved to history)"),
+            ("banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
+            ("banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
+            ("name = file | sample:x", "Load a file (supports -opts) or sample dataset into a new tab"),
+            ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
+            ("-filter / -agg / ...", "Run a Pytae CLI pipeline against the active target table (-> >)"),
+            ("%py <python>", "Run persistent Python (DataFrames auto-open as tabs; del x removes var)"),
+            ("%sql <query>", "Run quote-free multi-line Polars SQL across all open tabs"),
+            ("@var", "Inspect a %py variable in > (or expand @var inside CLI expressions)"),
+            ("!<shell>", "Run shell command (!cd updates cwd; !history reads shell history)"),
+        ]
+        help_df = pl.DataFrame(
+            {
+                "command": [c for c, _ in help_rows],
+                "description": [d for _, d in help_rows],
+            }
+        )
+        st.set_tab_df(_OUTPUT_TAB, help_df, cmd_label=":help")
+        return
+
     if flat_expr.startswith(":"):
-        raise ValueError(f"Unknown command '{flat_expr}' (available: :tables, :refresh [tab], :refresh_all, :q)")
+        raise ValueError(
+            f"Unknown command '{flat_expr}' "
+            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :help, :q)"
+        )
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:
         v_name = at_inspect_m.group(1)
