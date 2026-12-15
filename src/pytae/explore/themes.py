@@ -12,7 +12,7 @@ _EXCEL_MAX_ROWS = 1_048_576
 _DEFAULT_HISTORY_LIMIT = 10_000
 _OUTPUT_TAB = ">"
 _TOP_BANNER_STYLE = "\x1b[97;40m"  # crisp white text on black background
-_TAB_ACTIVE_STYLE = "\x1b[1;97;100m"  # bold bright white on clean grey background
+_TAB_ACTIVE_STYLE = "\x1b[1;97;40m"  # bold white on black banner (consistent with inactive non-bold)
 _HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
 
 
@@ -30,9 +30,9 @@ class _BannerStyles:
 _DEFAULT_BANNER_STYLES = _BannerStyles(
     base=_TOP_BANNER_STYLE,
     tab_active=_TAB_ACTIVE_STYLE,
-    tab_target="\x1b[1;97;40m",
-    tab_inactive="\x1b[2;37;40m",
-    title_bold="\x1b[1;97;40m",
+    tab_target=_TAB_ACTIVE_STYLE,
+    tab_inactive=_TOP_BANNER_STYLE,
+    title_bold=_TAB_ACTIVE_STYLE,
 )
 
 
@@ -52,7 +52,10 @@ def _build_banner_styles(
     banner_color: str | None,
     banner_text_color: str | None = None,
 ) -> _BannerStyles:
-    """Build ANSI banner styles for optional hex ``banner_color`` and ``banner_text_color``."""
+    """Build ANSI banner styles for optional hex ``:banner_color`` and ``:banner_text_color``.
+
+    Active and inactive tabs share the exact same background and text color; only bold differs.
+    """
     parsed_bg = _parse_hex_color(banner_color) if banner_color else None
     parsed_fg = _parse_hex_color(banner_text_color) if banner_text_color else None
     if parsed_bg is None and parsed_fg is None:
@@ -64,55 +67,23 @@ def _build_banner_styles(
         lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
         is_light_bg = lum >= 140.0
     else:
-        r, g, b = 0, 0, 0
         bg = "40"
-        lum = 0.0
         is_light_bg = False
 
     if parsed_fg is not None:
         _, (tr, tg, tb) = parsed_fg
         fg = f"38;2;{tr};{tg};{tb}"
-        fg_is_light = (0.2126 * tr + 0.7152 * tg + 0.0722 * tb) >= 128.0
     else:
         fg = "30" if is_light_bg else "97"
-        fg_is_light = not is_light_bg
 
-    if parsed_bg is not None:
-        if parsed_fg is None:
-            if is_light_bg:
-                pr, pg, pb = int(r * 0.6), int(g * 0.6), int(b * 0.6)
-            else:
-                pr = min(255, int(r + (255 - r) * 0.28))
-                pg = min(255, int(g + (255 - g) * 0.28))
-                pb = min(255, int(b + (255 - b) * 0.28))
-            pill_fg = "97"
-        else:
-            if fg_is_light:
-                if lum >= 50.0:
-                    pr, pg, pb = int(r * 0.6), int(g * 0.6), int(b * 0.6)
-                else:
-                    pr = min(255, int(r + (255 - r) * 0.28))
-                    pg = min(255, int(g + (255 - g) * 0.28))
-                    pb = min(255, int(b + (255 - b) * 0.28))
-            else:
-                if lum <= 220.0:
-                    pr = min(255, int(r + (255 - r) * 0.35))
-                    pg = min(255, int(g + (255 - g) * 0.35))
-                    pb = min(255, int(b + (255 - b) * 0.35))
-                else:
-                    pr, pg, pb = int(r * 0.78), int(g * 0.78), int(b * 0.78)
-            pill_fg = fg
-        pill_bg = f"48;2;{pr};{pg};{pb}"
-    else:
-        pill_bg = "100"
-        pill_fg = fg
-
+    regular = f"\x1b[{fg};{bg}m"
+    bold = f"\x1b[1;{fg};{bg}m"
     return _BannerStyles(
-        base=f"\x1b[{fg};{bg}m",
-        tab_active=f"\x1b[1;{pill_fg};{pill_bg}m",
-        tab_target=f"\x1b[1;{fg};{bg}m",
-        tab_inactive=f"\x1b[2;{fg};{bg}m",
-        title_bold=f"\x1b[1;{fg};{bg}m",
+        base=regular,
+        tab_active=bold,
+        tab_target=bold,
+        tab_inactive=regular,
+        title_bold=bold,
     )
 
 

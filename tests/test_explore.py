@@ -31,7 +31,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table  (col 1/3)" in _strip_ansi(captured.out)
-    assert "\x1b[2;37;40m > \x1b[0m" in captured.out
+    assert "\x1b[97;40m > \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
 
@@ -1530,7 +1530,8 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" not in bar_term_focus
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_term_focus
+    assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
     )
@@ -2185,16 +2186,18 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
 
     # 1. Set bright green '#54B949' -> dark fg (30) on 24-bit bg 48;2;84;185;73,
     #    then override text color to '#FFFFFF' -> 38;2;255;255;255 on 48;2;84;185;73
+    #    (active tab bold, inactive tab regular weight, exact same fg/bg)
     keys1 = iter([
         ":",
-        *"banner_color='#54B949'", "enter", "enter",
-        *"banner_text_color='#FFFFFF'", "enter", "enter",
+        *":banner_color='#54B949'", "enter", "enter",
+        *":banner_text_color='#FFFFFF'", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
-    assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out1
+    assert "\x1b[1;38;2;255;255;255;48;2;84;185;73m t1 \x1b[0m" in out1  # active bold
+    assert "\x1b[38;2;255;255;255;48;2;84;185;73m > \x1b[0m" in out1     # inactive non-bold, same color
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
@@ -2204,13 +2207,13 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     #    invalid color error, text-only color on default black banner, and full reset
     keys2 = iter([
         ":",
-        *"banner_text_color = default", "enter", "enter",
-        *"banner_color = '#1E3A5F'", "enter", "enter",
-        *"banner_color = 'nope'", "enter", "enter",
+        *":banner_text_color = default", "enter", "enter",
+        *":banner_color = '#1E3A5F'", "enter", "enter",
+        *":banner_color = 'nope'", "enter", "enter",
         "\x15",  # Ctrl+u clear invalid draft
-        *"banner_color = default", "enter", "enter",
-        *"banner_text_color = '#54B949'", "enter", "enter",
-        *"banner_text_color = default", "enter", "enter",
+        *":banner_color = default", "enter", "enter",
+        *":banner_text_color = '#54B949'", "enter", "enter",
+        *":banner_text_color = default", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys2), config_path=cfg)

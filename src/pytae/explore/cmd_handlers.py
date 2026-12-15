@@ -34,7 +34,7 @@ from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 
-_BANNER_COLOR_RE = re.compile(r"^\s*(banner_color|banner_text_color)\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_BANNER_COLOR_RE = re.compile(r"^\s*:(banner_color|banner_text_color)(?:\s*=\s*|\s+)(.*?)\s*$", re.IGNORECASE)
 
 
 def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> bool:
@@ -456,8 +456,8 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             (":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
             (":help", "Show this terminal command reference"),
             (":q", "Exit pytae -i (not saved to history)"),
-            ("banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
-            ("banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
+            (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
+            (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             ("name = file | sample:x", "Load a file (supports -opts) or sample dataset into a new tab"),
             ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
             ("-filter / -agg / ...", "Run a Pytae CLI pipeline against the active target table (-> >)"),
@@ -478,7 +478,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr.startswith(":"):
         raise ValueError(
             f"Unknown command '{flat_expr}' "
-            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :help, :q)"
+            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :banner_color, :banner_text_color, :help, :q)"
         )
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:
