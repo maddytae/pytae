@@ -1,6 +1,6 @@
 ================================================================================
 PYTAE COMPREHENSIVE KNOWLEDGE BASE & AGENT TRAINING REFERENCE MANUAL
-RELEASE VERSION: 3.15.4
+RELEASE VERSION: 4.0.3
 ================================================================================
 
 TABLE OF CONTENTS
@@ -189,7 +189,7 @@ RULE 7: THE "TWIN PROOF" RULE (GROUND ON SAMPLE DATASETS)
 
 1. OVERVIEW & CORE PHILOSOPHY
 --------------------------------------------------------------------------------
-Package: pytae (Current Release Version: 3.15.4)
+Package: pytae (Current Release Version: 4.0.3)
 
 `pytae` is an ergonomic, high-performance tabular data manipulation library and 
 command-line tool powered by a 100% native multithreaded SIMD Polars engine with 
@@ -229,8 +229,8 @@ Key principles:
 
 2. PACKAGE ARCHITECTURE & IMPORT PATTERNS
 --------------------------------------------------------------------------------
-Installation (PyPI: https://pypi.org/project/pytae/3.15.4/):
-  pip install pytae==3.15.4
+Installation (PyPI: https://pypi.org/project/pytae/4.0.3/):
+  pip install pytae==4.0.3
   pip install 'pytae[plot]'    # includes matplotlib, scipy
 
 Importing:
@@ -2611,6 +2611,7 @@ Compare schemas, dimensions, added/removed columns, data type drift, null count 
   - [5. Value Mismatches Across Matching Rows](#5-value-mismatches-across-matching-rows)
 - [Filtering / Transforming Before Diffing](#filtering--transforming-before-diffing)
 - [Key-Aware Diffing (`on=key`)](#key-aware-diffing-onkey)
+- [Row-Level Diff DataFrame & Export (`rows` / `as_df=True`)](#row-level-diff-dataframe--export-rows--as_dftrue)
 - [Python API (`df.diff` / `pt.diff`)](#python-api-dfdiff--ptdiff)
 - [Copying Diff Reports to Clipboard (`-o clip`)](#copying-diff-reports-to-clipboard--o-clip)
 - [Batch Diffing Across Multiple Files](#batch-diffing-across-multiple-files)
@@ -2744,6 +2745,28 @@ When `on=` is specified:
 1. Keys present only in the left or right dataset are identified and reported.
 2. Matching keys are aligned directly to compare cell values across common non-key columns, regardless of physical row order.
 
+All diffing (schema, null counts, key alignment, and numeric tolerance checks) runs natively in Polars without converting datasets to Pandas.
+
+---
+
+## Row-Level Diff DataFrame & Export (`rows` / `as_df=True`)
+
+To inspect, filter, or export the exact differing rows rather than a text summary, append `,rows` (or `,as_df=true`) to `-diff` in the CLI or pass `as_df=True` in Python:
+
+```bash
+# Export all added, removed, and changed rows to Parquet
+pytae v1.parquet -diff "v2.parquet,on=id,tol=1e-4,rows" -o mismatches.parquet
+
+# Chain downstream pipeline verbs on differing rows
+pytae v1.parquet -diff "v2.parquet,on=id,rows" -filter "_diff_status == 'changed'" -head 20
+```
+
+The resulting DataFrame includes:
+- `_diff_status`: `"added_in_left"`, `"removed_in_left"`, or `"changed"`
+- The key column(s) (when `on=` is set) or `_row_idx` (0-based row index for positional diffs)
+- `_diff_cols`: comma-separated list of columns that differed on that row
+- Side-by-side `<col>_left` and `<col>_right` columns for each compared column
+
 ---
 
 ## Python API (`df.diff` / `pt.diff`)
@@ -2763,6 +2786,10 @@ print(report)
 # Key-aware diff with tolerance:
 report = pt.diff(left, right, on="id", tol=1e-3)
 print(report)
+
+# Return a DataFrame of differing rows instead of a text summary:
+mismatches = left.diff(right, on="id", tol=1e-3, as_df=True)
+mismatches.filter("_diff_status == 'changed'").to("mismatches.parquet")
 
 # Or via the pt accessor:
 report = df.pt.diff(df_ref, on=["user_id", "date"], tol=0.01)
@@ -7204,283 +7231,6 @@ INNER JOIN y ON x.id = y.id
 
 # 4. Chain further Python or %pt operations on `k`:
 k.filter("a > 10").head(5)
-```
-
-################################################################################
-# FILE: docs/ipython.md
-################################################################################
-# Pytae IPython & Jupyter Workbench
-
-Pytae's interactive workbench runs natively inside **IPython** and **Jupyter** (JupyterLab, VS Code Notebooks, Google Colab).
-
-There is no separate shell to launch and no `%load_ext` command to remember — just import `pytae`:
-
-```python
-import pytae as pt
-```
-
-The moment `import pytae as pt` runs inside an active IPython or Jupyter session, Pytae silently registers:
-- Workbench magics (`%pt` / `%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`)
-- Persistent display formatters for `pytae.DataFrame` (both terminal plain-text and Jupyter HTML)
-- Context-aware Tab completion (CLI `-flags`, DataFrame names, column names, and checkpoint names)
-
-*(Outside IPython — e.g., CLI commands or plain `python script.py` — IPython is never imported, so there is zero startup overhead. Set `PYTAE_NO_IPYTHON_EXT=1` if you ever want to import `pytae` inside IPython without registering magics.)*
-
----
-
-## Quick Start
-
-```python
-import pytae as pt
-
-# Load data with Python or %pt
-df = pt.sample("penguins")
-# or: df = %pt sales.parquet
-
-# Save an ephemeral disk checkpoint (0 MB RAM)
-%checkpoint raw
-
-# Run any Pytae CLI pipeline in-process (immutable by default!)
-heavy = %pt df -filter "body_mass_g > 4000" -arrange "body_mass_g desc"
-
-# Inspect tracked tables, checkpoints, OS process RSS, and settings
-%status
-
-# Roll back DataFrame state strictly and reclaim RAM
-%restore raw
-
-# Delete a large DataFrame AND scrub hidden IPython Out/_ cache references
-%free heavy
-
-# Export clean, runnable .py or .ipynb (auto-prunes errors, rollbacks & previews)
-%export analysis.py
-```
-
----
-
-## Magic Reference
-
-### 1. `%pt` and `%%pt` — Full In-Process CLI Pipelines (Immutable)
-
-`%pt` executes Pytae's full CLI grammar (`-filter`, `-mutate`, `-select`, `-by`, `-agg`, `-pivot`, `-long`, `-wide`, `-join`, `-concat`, `-outliers`, `-dups`, `-distinct`, `-mask`, `-alias`, `-freq`, `-hist`, `-bar`, `-scatter`, `-corr`, `-plot`, `-browse`, `-diff`, `-meta`, `-schema`, `-glimpse`, `-sql`, `-doc`, `-cheatsheet`, `-o`, etc.) **in-process** with zero subprocess overhead.
-
-- **Immutable by default**: `%pt` never mutates an existing DataFrame in-place. Assign explicitly with `res = %pt ...` or `%%pt res`.
-- **Works on RAM DataFrames, disk paths, and `clip`**: Pass a variable name (`df`), a file path (`sales.parquet`), `sample:penguins`, or `clip`.
-- **Supports `@var` interpolation**: Reference Python scalars/lists in expressions (`cutoff = 4000; %pt df -filter "body_mass_g > @cutoff"`).
-
-#### Line magic (`%pt`)
-```python
-# Explore without modifying `df`
-%pt df -filter "species == 'Adelie'" -head 5
-
-# Assign result to a new DataFrame
-adelie = %pt df -filter "species == 'Adelie'" -mutate "mass_kg = body_mass_g / 1000"
-
-# Load from disk + filter in one step
-recent = %pt sales.parquet -filter "year == 2025" -select "id,region,amount"
-
-# Terminal visualizations & exports
-%pt df -hist body_mass_g
-%pt df -freq island
-%pt df -o out/penguins.parquet
-%pt df -o clip
-
-# SQL across all DataFrames in IPython's namespace
-top = %pt -sql "SELECT island, COUNT(*) AS n, AVG(body_mass_g) AS avg_mass FROM df GROUP BY island"
-
-# In-memory multi-table joins, concats, docs & TUI browser
-joined = %pt orders -join "right=customers, on=cust_id, how=left"
-%pt -doc "diff on key"
-%pt df -browse
-```
-
-#### Cell magic (`%%pt` and `%%pt [var] -sql`)
-Write readable multi-line pipelines without `\` continuations. Put an optional target variable name on the `%%pt` header line, or add `-sql` for full multi-line SQL across all live DataFrames (without colliding with `jupysql`'s `%%sql`):
-
-```python
-%%pt summary
-df
--dropna "body_mass_g"
--filter "species != 'Gentoo'"
--by "species, island"
--agg "avg_mass = mean(body_mass_g), n = count()"
-```
-
-```sql
-%%pt top_customers -sql
-SELECT c.name, SUM(o.amount) AS total
-FROM orders o
-JOIN customers c ON o.cust_id = c.id
-WHERE o.amount > @min_amt
-GROUP BY c.name
-ORDER BY total DESC
-```
--arrange "avg_mass desc"
-```
-
-Multi-line SQL via `%%pt`:
-```python
-%%pt top_islands
--sql "
-SELECT island, COUNT(*) AS n, AVG(body_mass_g) AS avg_mass
-FROM df
-GROUP BY island
-ORDER BY avg_mass DESC
-"
-```
-
----
-
-### 2. `%checkpoint` & `%restore` — Atomic Workbench Time-Machine
-
-Checkpoints always capture the **entire workbench state** — every DataFrame (`pytae`, `polars`, `pandas`) spilled to fast Arrow IPC on disk (**0 MB RAM overhead**) plus all user data variables (scalars, lists, dicts, sets, `Path`, dates). Selective per-table checkpointing is intentionally disallowed so `%restore` is always atomic and consistent.
-
-```python
-%checkpoint raw                  # Snapshot entire workbench (all DataFrames + user variables)
-%checkpoint list                 # List saved checkpoints & disk size
-%checkpoint diff df raw          # Compare current `df` against checkpoint `raw`
-%checkpoint rm raw               # Delete a checkpoint (or `*` for all)
-```
-
-**Strict Restore (`%restore`)**:
-```python
-%restore raw    # Restore checkpoint `raw`
-%restore        # Restore the most recent checkpoint
-```
-`%restore` always performs a **strict restore** of workbench state:
-1. Restores all snapshotted DataFrames (in their exact original Python types) and all snapshotted user variables.
-2. Drops any DataFrames or user variables created *after* the checkpoint.
-3. Scrubs stale references from IPython's `Out` / `_` cache and trims OS RSS.
-4. Keeps your Python imports, functions, and classes intact.
-
----
-
-### 3. `%status` — Workbench & Memory Overview
-
-```python
-%status                  # All tracked DataFrames (type, shape, RAM), checkpoints, OS RSS, settings
-%status -v               # Include total DataFrame RAM
-%status df               # Detailed shape, RAM, null counts, and columns for `df`
-%status df -v            # Full column-by-column schema & null breakdown
-%status checkpoint       # List all checkpoints
-%status checkpoint raw   # Inspect tables inside checkpoint `raw`
-```
-
----
-
-### 4. `%free` — Delete DataFrames & Variables and Reclaim OS RAM
-
-In IPython, plain `del df` often fails to free RAM because IPython's output cache (`Out[N]`, `_`, `_N`) still holds strong references to previously displayed DataFrames, and OS allocators retain freed pages.
-
-`%free` deletes the target DataFrame(s) and/or user variable(s), **scrubs all hidden references from `Out` / `_`**, runs `gc.collect()`, trims the OS working set, and reports the RSS change — **while always keeping your imports (`pt`, `pd`, `pl`, `np`) and function/class definitions intact**:
-
-```python
-%free big_df             # Delete `big_df`, scrub Out/_ cache, trim OS RSS
-%free df1 x              # Delete specific DataFrame(s) or variable(s)
-%free -df                # Delete all DataFrames (keeps user vars, imports, functions)
-%free -vars              # Delete all user variables (keeps DataFrames, imports, functions)
-%free *                  # Delete all DataFrames AND user variables (keeps imports & functions)
-%free                    # Keep named variables; scrub stale Out/_ DataFrame refs + trim RAM
-```
-
-#### Cleanup Quick Reference (`%free` vs. `%restore` vs. native `%reset`)
-
-Day to day, you only need **`%free`** (delete & reclaim RAM) and **`%restore`** (undo to a checkpoint):
-
-| Command | Source | Removes DFs? | Removes User Vars? | Keeps Imports (`pt`, `pd`)? | Scrubs `Out`/`_` & Trims OS RAM? |
-|---|---|---|---|---|---|
-| `%free df1 x` | **Pytae** | Target(s) | Target(s) | Yes | **Yes** |
-| `%free -df` | **Pytae** | **All** | No | Yes | **Yes** |
-| `%free -vars` | **Pytae** | No | **All** | Yes | **Yes** |
-| `%free *` | **Pytae** | **All** | **All** | Yes | **Yes** |
-| `%free` *(bare)* | **Pytae** | No | No | Yes | **Yes** |
-| `%restore [cp]` | **Pytae** | Reverts to checkpoint | Reverts to checkpoint | Yes | **Yes** |
-| `%reset -f` | Native IPython | **All** | **All** | **No** *(wipes `pt`, `pd`)* | Clears `Out`, no OS trim |
-
----
-
-### 5. `%set` — Persistent Display Formatting
-
-Configure DataFrame rendering for both terminal IPython (`text/plain`) and Jupyter (`text/html`):
-
-```python
-%set                                              # Show current settings
-%set max_rows=20 max_cols=12                      # Update for current session
-%set float_precision=2 comma=true                 # Format floats & thousands separators
-%set save                                         # Persist permanently to ~/.pytae/config.json
-%set reset                                        # Reset to defaults
-```
-
----
-
-### 6. `%export` & `%exit -s` — Clean Script / Notebook Export
-
-Export your session history to a standalone `.py` script or `.ipynb` notebook:
-
-```python
-%export analysis.py      # Standalone runnable Python script
-%export analysis.ipynb   # Valid Jupyter notebook (nbformat v4)
-%exit -s analysis.py     # Export and exit IPython cleanly
-%exit -s                 # Export to ./session.py and exit
-```
-
-What `%export` automatically cleans up:
-- **Errored cells** (syntax errors, failed magics, raised exceptions)
-- **Rolled-back cells** (everything executed between `%checkpoint` and `%restore`)
-- **Duplicate & dead overwritten assignments** (e.g. consecutive duplicate cells or `x = ...` immediately overwritten without being read, while preserving `.to(...)` / `-o` side effects)
-- **Workbench & inspection noise** (`%status`, `%checkpoint`, `%restore`, `%free`, `%set`, `%exit`, bare `df`, unassigned `df.head()`, unassigned `%pt df -head`)
-- **Standalone Python rewrite** (for `.py`): converts `df = %pt sample:penguins` → `df = pt.sample('penguins')` and `res = %pt ...` → `res = pt.eval_cli(..., locals())` so `python analysis.py` runs out of the box.
-
-#### CLI History: Inspect, Search, Export & Reload Past Sessions
-Forgot to run `%export`, want to look up what you ran yesterday, or resume a past session? `pytae -history` reads `~/.ipython/profile_default/history.sqlite` directly:
-
-```bash
-pytae -history                           # List last 25 IPython sessions (ID, timestamp, cmds, preview)
-pytae -history -n 50                     # List last 50 sessions
-pytae -history 42                        # View raw cells of session #42
-pytae -history ~1                        # View latest session (~2 for two ago)
-pytae -history 42 -clean                 # Print cleaned/pruned Python to stdout
-pytae -history -search "penguins"        # Search across all sessions
-pytae -history 42 -o code.py             # Export session #42 to standalone Python
-pytae -history ~1 -o nb.ipynb            # Export latest session to Jupyter notebook
-pytae -history 42 -load                  # Replay cleaned session #42 into IPython (populates %history)
-pytae code.py -load                      # Replay a .py script into IPython (populates %history)
-pytae nb.ipynb -load                     # Replay a .ipynb notebook into IPython (populates %history)
-pytae -history -db ~/alt/history.sqlite  # One-off history DB path override
-pytae -history -set-db ~/alt/history.sqlite  # Persist custom history DB path in ~/.pytae/config.json
-pytae -history -set-db reset             # Reset history DB path back to IPython default
-```
-
-> **Tip (`-load` vs. IPython's built-in `%run`):**
-> - Use **`pytae analysis.py -load`** / **`pytae analysis.ipynb -load`** (or `pytae -history 42 -load`) when you want each cell replayed into `%history`, ↑ arrow, and `%export`.
-> - Inside an already-running IPython or Jupyter session, use IPython's built-in `%run` to execute a `.py` or `.ipynb` file and load its variables/DataFrames directly into your namespace without adding its lines to `%history`:
->
-> ```python
-> %run script.py                # Run .py in a fresh namespace, then expose its vars/DFs
-> %run -i script.py             # Run .py inside your current namespace (can read existing vars)
->
-> %run other_notebook.ipynb     # Run all code cells in another .ipynb and expose its vars/DFs
-> %run -i other_notebook.ipynb  # Same, sharing your current namespace
->
-> %load script.py               # Pull .py code into the cell to inspect/edit before running
-> ```
-
----
-
-## Themes & Syntax Highlighting in IPython
-
-IPython + Pygments natively provides 49+ color themes and 24-bit true-color syntax highlighting:
-
-```python
-%colors gruvbox-dark     # Switch live (neutral, linux, lightbg, gruvbox-dark, nocolor)
-```
-
-To set a permanent theme in `~/.ipython/profile_default/ipython_config.py`:
-```python
-c = get_config()
-c.TerminalInteractiveShell.true_color = True
-c.InteractiveShell.colors = "linux"
-c.TerminalInteractiveShell.highlighting_style = "dracula"  # monokai, nord, one-dark, etc.
 ```
 
 ################################################################################
@@ -14576,6 +14326,7 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Multi-File** | **[join.ipynb](notebooks/library/join.ipynb)** | **[multi_file.md](guides/multi_file.md)** | Multi-table pipelines (`alias=source`), multi-file globbing (`*.parquet`), multi-table joining, batch inputs, pipes, Unix redirection |
 | **SQL Engine** | **[sql.ipynb](notebooks/library/sql.ipynb)** | **[sql.md](guides/sql.md)** | `df.sql()`, `pt.sql()`, `-sql` native Polars SQL engine (SQLContext) on data and files |
 | **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `pt.plot()`, `Plotter(..., style={...}).plot(df, kind=...)`, `.set()`, CLI `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
+| **Interactive Explorer** | — | **[interactive.md](interactive.md)** | `pytae -i`, multi-table tabs, `>` output tab, 60/40 `:` Pytae/`%py`/`%sql` Terminal + `Variables` HUD, quick filter/sort + `Ctrl+y`, `v`/`c`/`a` copy, `0` reset, `X` RAM release, `qq`/`:q` exit |
 | **Doc Search & MCP** | — | — | `pytae -doc <query>`, `pt.doc()`, `pytae -mcp` stdio JSON-RPC 2.0 server for Copilot/Cursor |
 | **Comparisons** | **[vs. Pandas](comparisons/comparison_to_pandas.md)**<br>**[vs. dplyr](comparisons/comparison_to_dplyr.md)**<br>**[vs. SAS](comparisons/comparison_to_sas.md)** | — | Pytae vs. Pandas vs. dplyr vs. SAS, core architecture, "one and only one obvious way" |
 | **Benchmarks** | **[benchmarks.ipynb](benchmarks/benchmarks.ipynb)** | **[run_benchmarks.py](benchmarks/run_benchmarks.py)**<br>**[README](benchmarks/README.md)** | Reproducible 5M-row speed benchmarks: Pytae vs. Pandas/dplyr/SAS, timings & plots |
@@ -14619,8 +14370,8 @@ Inspect Parquet, CSV, TSV, JSONL, and SAS7BDAT datasets with zero startup overhe
 # Print row and column dimensions (zero-cost on Parquet)
 pytae data.parquet -shape
 
-# Interactive full-screen terminal data grid browser (sticky headers, arrow/vi navigation, live column sort)
-pytae data.parquet -browse
+# Interactive full-screen terminal data explorer (tabs, live ':' CLI prompt, range copy, stats)
+pytae data.parquet -i
 
 # Preview the first or last 5 rows (custom limit optional)
 pytae data.parquet -head
@@ -14725,6 +14476,20 @@ pytae data.parquet -mutate "size = if_else(body_mass_g > 4000, 'Large', 'Small')
 # Multi-condition branching: case_when
 pytae data.parquet -mutate "tier = case_when(body_mass_g > 5000, 'Heavy', body_mass_g > 3500, 'Medium', default='Light')"
 
+# Fixed-break bucketing: cut(col, [breaks], [labels], left_closed=False)
+# k breaks define k+1 bins:
+#   - left_closed=False (default): (-inf, 18], (18, 35], (35, 65], (65, +inf)
+#   - left_closed=True:            [-inf, 18), [18, 35), [35, 65), [65, +inf)
+pytae data.parquet -mutate "age_band = cut(age, [18, 35, 65])"
+pytae data.parquet -mutate "age_band = cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)"
+
+# Equal-count quantile bucketing: qcut(col, q, [labels], left_closed=False, allow_duplicates=True)
+#   - Integer q >= 2 (e.g. 4 = quartiles, 10 = deciles) requires q labels
+#   - Probability list (e.g. [0.25, 0.75]) requires len(probs)+1 labels
+pytae data.parquet -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
+pytae data.parquet -mutate "tier = qcut(body_mass_g, [0.25, 0.75], ['Low', 'Mid', 'High'])"
+pytae data.parquet -by species -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
+
 # Categorical mapping & recoding: map(col, {dict}, default=...)
 # (Strict boolean safety: mapping booleans preserves Boolean dtype)
 pytae data.parquet -mutate "is_heavy = map(species, {'Gentoo': True}, default=False)"
@@ -14787,7 +14552,7 @@ pytae data.parquet -hist body_mass_g
 pytae data.parquet -hist body_mass_g:20
 
 # In-terminal scatter plot
-pytae data.parquet -scatter "bill_length_mm,bill_depth_mm"
+pytae data.parquet -scatter "bill_length_mm:bill_depth_mm"
 
 # Correlation matrix
 pytae data.parquet -corr
@@ -14945,6 +14710,9 @@ pytae baseline.parquet -diff current.parquet -tol 1e-4
 pytae baseline.parquet -diff "current.parquet,on=id,tol=1e-4"
 pytae baseline.parquet -diff "current.parquet,on=id:cust_id,tol=0.01"
 
+# Export row-level mismatches as a DataFrame (or chain -filter / -head)
+pytae baseline.parquet -diff "current.parquet,on=id,rows" -o mismatches.parquet
+
 # Compare with custom delimiter or encoding
 pytae left.csv -diff right.csv -dlim "," -tol 0.001
 ```
@@ -15010,65 +14778,28 @@ pytae customers.csv -mask "email=hash, ssn=encrypt, name=tokenize" -key "SecretK
 
 ---
 
-## 13. 💬 IPython & Jupyter Workbench (`import pytae as pt`)
+## 13. 🖥️ Interactive Terminal Data Explorer (`-i`)
 
-Just `import pytae as pt` inside IPython or Jupyter — all workbench magics, display formatters, and Tab completions activate automatically:
-
-```python
-import pytae as pt
-
-# 1. Load & transform immutably in-process (`%pt` / `%%pt`)
-df = pt.sample("penguins")                             # or: df = %pt sales.parquet
-heavy = %pt df -filter "body_mass_g > 4000" -arrange "body_mass_g desc"
-joined = %pt df1 -join "right=df2, on=id, how=left"    # In-memory join/concat
-top = %pt -sql "SELECT island, COUNT(*) AS n FROM df GROUP BY island"
-%pt -doc "diff on key"                                 # Instant in-process doc search
-%pt -cheatsheet                                        # Instant in-process cheat sheet
-%pt df -browse                                         # Interactive terminal TUI grid
-
-%%pt summary
-df
--dropna "body_mass_g"
--by "species, island"
--agg "avg_mass = mean(body_mass_g), n = count()"
-
-%%pt top_islands -sql
-SELECT island, COUNT(*) AS n FROM df GROUP BY island ORDER BY n DESC
-
-# 2. Checkpoints, Strict Restore & Memory Reclaim
-%checkpoint raw                  # Ephemeral Arrow IPC snapshot (0 MB RAM)
-%checkpoint list                 # List saved checkpoints & disk size
-%checkpoint diff df raw          # Compare current `df` vs checkpoint `raw`
-%checkpoint rm raw               # Delete a checkpoint (or `*` for all)
-%restore [raw]                   # Strict DataFrame rollback + Out/_ scrub + OS RSS trim
-%status [df | checkpoint] [-v]   # Tables, shapes, RAM, checkpoints, OS RSS, settings
-%free heavy                      # Delete `heavy`, scrub IPython Out/_ cache & trim RAM
-%free -df                        # Delete all DataFrames (keeps vars, imports, functions)
-%free -vars                      # Delete all user variables (keeps DataFrames, imports, functions)
-%free *                          # Delete all DataFrames AND user variables (keeps imports & functions)
-%free                            # Scrub stale Out/_ DataFrame refs & trim RAM
-
-# 3. Persistent Display Settings, Clean Export & Native %run
-%set max_rows=20 float_precision=2 comma=true
-%set save                        # Persist to ~/.pytae/config.json
-%export analysis.py              # Standalone runnable .py (prunes errors, rollbacks, previews)
-%export analysis.ipynb           # Jupyter notebook (nbformat v4)
-%exit -s analysis.py             # Export and exit IPython cleanly
-%run -i analysis.py              # Built-in IPython: load vars/DFs silently without %history
-```
+Explore one or more datasets interactively in your terminal with multi-file tabs, an on-demand 60/40 `:` Pytae/`%py`/`%sql` Terminal + live `Variables` HUD, quick filter/sort, smart selection, and Excel-ready copy:
 
 ```bash
-# 4. Terminal CLI History & Session/Script Replay (`-history`, `-load`)
-pytae -history [-n 50]                  # List recent IPython sessions
-pytae -history 42 [-clean]              # View session #42 (raw or cleaned Python)
-pytae -history -search "penguins"       # Search across all sessions
-pytae -history 42 -o analysis.py        # Export session #42 to .py or .ipynb
-pytae -history 42 -load                 # Replay cleaned session #42 into IPython (%history populated)
-pytae analysis.ipynb -load              # Replay .py or .ipynb into IPython (%history populated)
-pytae -history -db <path> | -set-db <path|reset>  # One-off or persistent history.sqlite path
+pytae -i                                         # Start empty, run !ls or load via ':'
+pytae data.parquet -i
+pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+Tab / o)
 ```
 
-👉 Full guide: [**docs/ipython.md**](ipython.md)
+**Inside `-i`:**
+- **`Arrows` / `h,j,k,l` / `[` `]` / `g` / `G`**: Move cursor (`[`/`]` pages wide columns, `g` cycles 4 corners, `G` jumps `row,col`, `Enter` peeks full cell, `z` zooms column)
+- **`Tab` / `Shift+Tab` / `o`**: Cycle real table tabs (`Tab`/`Shift+Tab`) or toggle the pinned `>` output tab (`o`)
+- **`:` / `Ctrl+w` / `Esc`**: Open/focus 60/40 `pytae>` Terminal + 25% live `Variables` HUD (`:` runs Pytae CLI pipelines, `%py` persistent Python with `@var` expansion/inspection & DataFrame auto-tabs, quote-free multi-line `%sql`, `!shell`, `name = ...`; `2xEnter`/`Ctrl+d` runs; `Ctrl+r` searches 10k persistent history; `Ctrl+c` clears draft; `Ctrl+w` moves focus to Table; `Esc` returns to 100% Table view)
+- **`/` / `n` / `N`**: Find (`abc` substring, `"exact"`, `~regex`, `null`; `Tab` cycles col → all → header)
+- **`f` / `F` & `s` / `S`**: AND-stacked quick cell filter (`==` → `!=` keeping nulls → remove) and cumulative multi-column sort (`▲1`/`▼2`), with live runnable `-filter ... -arrange ...` CLI bar (`Ctrl+y` copies full CLI)
+- **`i`**: Inline column stats drawer (2nd tap `i` promotes full `freq` or 10-bin `hist` with ASCII bars to `>`); **`?`**: Quick-help drawer
+- **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (focused col → all formats, filters, sorts & zoom)
+- **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
+- **`X`**: Clear `>` output or close active table tab & release OS RAM; **`qq`** (or **`:q`** in `:` terminal): Accident-proof exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit)
+
+👉 **Full Guide:** [Interactive Terminal Explorer (`-i`) Guide](interactive.md)
 
 ---
 
@@ -15114,6 +14845,330 @@ pytae --completion fish
 ---
 
 👉 **For Python Library Reference**: See [docs/pytae.md](pytae.md) or import directly via `import pytae as pt`.
+
+================================================================================
+INTERACTIVE TERMINAL EXPLORER GUIDE (docs/interactive.md)
+================================================================================
+
+################################################################################
+# FILE: docs/interactive.md
+################################################################################
+# CLI Feature Guide: Interactive Terminal Explorer (`-i`)
+
+[← Back to Master Reference](pytae.md)
+
+Explore one or more datasets interactively in your terminal with multi-file tabs, an on-demand 60/40 `:` Pytae/`%py`/`%sql` Terminal + live `Variables` HUD, quick filter/sort with CLI code generation, smart selection, WYSIWYG Excel-ready copy, and accident-proof exit.
+
+---
+
+## Contents
+
+- [Launching the Explorer](#launching-the-explorer)
+- [Layout & Focus Model](#layout--focus-model)
+- [Multi-Table Tabs & Output Tab (`>`)](#multi-table-tabs--output-tab-)
+- [Navigation, Search & Inspection](#navigation-search--inspection)
+- [Per-Tab Display Formatting & Universal Reset (`0`)](#per-tab-display-formatting--universal-reset-0)
+- [Quick Filter (`f`), Sort (`s`) & CLI Export (`Ctrl+y`)](#quick-filter-f-sort-s--cli-export-ctrly)
+- [Selection (`v`), Copy (`c` / `a`) & File Export (`E`)](#selection-v-copy-c--a--file-export-e)
+- [Interactive `:` Terminal & `Variables` HUD](#interactive--terminal--variables-hud)
+  - [Pytae CLI Pipelines](#pytae-cli-pipelines)
+  - [Persistent Python (`%py`) & `@var` Expansion](#persistent-python-py--var-expansion)
+  - [Quote-Free Multi-Line SQL (`%sql`)](#quote-free-multi-line-sql-sql)
+  - [Loading Tables, Shell Commands & History](#loading-tables-shell-commands--history)
+- [Memory Management (`X`) & Safe Exit (`qq` / `:q`)](#memory-management-x--safe-exit-qq--q)
+- [Complete Keybinding Reference](#complete-keybinding-reference)
+
+---
+
+## Launching the Explorer
+
+Launch `pytae -i` on an empty workspace, a single file, a built-in sample dataset, or multiple aliased files at once:
+
+```bash
+# Start empty (run !ls or load files from the ':' terminal)
+pytae -i
+
+# Explore a single file or built-in sample dataset
+pytae sales.parquet -i
+pytae sample:penguins -i
+
+# Explore multiple tables side-by-side with aliases
+pytae ord=orders.parquet cust=customers.csv -i
+
+# Pre-transform data before opening the TUI
+pytae sales.parquet -filter "amount > 0" -arrange "date desc" -i
+```
+
+> **Note:** `-i` is an interactive session and cannot be combined with `-o` (file output). To save data from inside `-i`, use `E` (export active table) or `-o` inside the `:` terminal.
+
+---
+
+## Layout & Focus Model
+
+The explorer adapts cleanly to both light and dark terminals with two layout states:
+
+- **100% Table View (default):** Full-screen spreadsheet view of the active table with top tab bar, column headers, dtypes, and bottom status/help ribbon.
+- **60/40 Split View (opened with `:`):**
+  - **Top 60%:** The active data table.
+  - **Bottom 40%:** Split horizontally into the **`pytae>` Terminal** (left 75%) and the live **`Variables` HUD** (right 25%, showing all loaded tables with dimensions & memory usage plus `%py` scalars, collections, functions, and modules).
+
+Focus switching is explicit and predictable:
+
+| Key | Action |
+|---|---|
+| `:` | Open (or focus) the `pytae>` Terminal pane |
+| `Ctrl+w` | Move focus from Terminal back to the Table (keeps the 60/40 split and any unfinished draft open) |
+| `Esc` | From Table view when split is open (or from Terminal): close the split and return to 100% Table view |
+
+Visual focus cues:
+- The **active table tab** is highlighted in the top bar (and bold when it is the active command target while typing in `:` or viewing `>`).
+- `pytae>` is **bold** when the Terminal has focus and **dimmed** when focus is in the Table.
+
+---
+
+## Multi-Table Tabs & Output Tab (`>`)
+
+When you load multiple files (at startup or via `name = ...` / `%py` inside `:`), each table gets its own tab in the top bar, alongside a pinned **`>`** output tab:
+
+- **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
+- **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
+- **`X`**:
+  - On **`>`**: Clears the output tab and releases its RAM.
+  - On a **real table tab**: Closes the tab, removes its binding from the session namespace, and triggers an OS-level memory release (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
+
+---
+
+## Navigation, Search & Inspection
+
+### Cursor & Viewport Movement
+
+| Key | Action |
+|---|---|
+| `Arrows` or `h` `j` `k` `l` | Move one cell left / down / up / right |
+| `PgUp` / `PgDn` or `u` / `d` | Page up / down by one screen |
+| `[` / `]` | Page left / right across wide column sets |
+| `Home` / `End` | Jump to first / last row |
+| `g` | Cycle through the 4 corners of the table (top-left → top-right → bottom-right → bottom-left) |
+| `G` | Jump directly to a row or cell (`row` or `row,col`, 1-based) |
+| `Enter` | Peek full untruncated cell value (useful for long strings, JSON, or lists) |
+| `z` | Toggle full-width zoom on the focused column |
+| `i` | Open inline column stats drawer; tap `i` a **second time** to promote full `freq` (categorical) or 10-bin `hist` with ASCII bars (numeric) into the `>` tab |
+| `?` | Toggle the in-app Quick Help drawer |
+
+### Finding Values & Columns (`/`)
+
+Press `/` to open the find bar:
+- **`Tab`** cycles search scope: **Current Column → All Columns → Column Header Names**.
+- Search syntax:
+  - `abc` — case-insensitive substring match
+  - `"exact"` — exact match
+  - `~regex` — regular expression match
+  - `null` — match null / missing values
+- **`n` / `N`** jump to the next / previous match.
+
+---
+
+## Per-Tab Display Formatting & Universal Reset (`0`)
+
+Format the focused column on the fly without mutating the underlying data. Every formatting toggle is stored **per tab** and applies to both on-screen rendering and WYSIWYG clipboard copy (`c` / `a`):
+
+| Key | Effect on Focused Column |
+|---|---|
+| `,` | Toggle thousands separators (`1,234,567`) |
+| `p` | Cycle rate formatting: `%` → `bps` → off |
+| `m` | Cycle magnitude scaling: `K` → `M` → `B` → off |
+| `.` | Cycle fixed decimal precision: `0dp` → `1dp` → `2dp` → `3dp` → `4dp` → `5dp` → `6dp` → auto |
+| `t` | Cycle string case (auto-trimmed): `UPPER` → `lower` → `Proper` → raw |
+| `0` | **Universal reset**: 1st press clears formatting on the focused column (if any); next press resets **all** column formats, quick filters, sorts, and column zoom back to the table's original state |
+
+---
+
+## Quick Filter (`f`), Sort (`s`) & CLI Export (`Ctrl+y`)
+
+Interactively slice and sort tables directly from the grid while Pytae builds the exact reproducible CLI command for you:
+
+- **`f`** (Filter on focused cell): Cycles through **include (`==`) → exclude (`!=`, preserving nulls) → remove filter** for the focused column. Filtering on multiple columns stacks with `AND`.
+  - If a filter produces 0 rows (for example, filtering out `null` on an all-null column), an inline hint reminds you that **`f`** undoes the last filter and **`F`** clears all filters.
+- **`F`**: Clear all quick filters on the active tab.
+- **`s`**: Cycle cumulative multi-column sort on the focused column (`▲1` ascending → `▼1` descending → remove). Multiple sorted columns show their sort priority (`▲1`, `▼2`, …).
+- **`S`**: Clear all quick sorts on the active tab.
+- **Live CLI Bar & `Ctrl+y`**: Whenever quick filters or sorts are active, the bottom status area displays the equivalent runnable `-filter ... -arrange ...` pipeline (wrapping cleanly up to 3 lines). Press **`Ctrl+y`** to copy the complete single-line `pytae ... -filter ... -arrange ...` command to your clipboard.
+
+---
+
+## Selection (`v`), Copy (`c` / `a`) & File Export (`E`)
+
+Selection uses a single cross-platform, keyboard-first workflow (native terminal mouse selection and scrollback remain untouched):
+
+1. Press **`v`** to cycle selection mode from the current anchor cell:
+   - **1st press:** Block (rectangular range) — extend with `Arrows` / `h,j,k,l`
+   - **2nd press:** Full Row(s)
+   - **3rd press:** Full Column(s)
+   - **4th press:** Off
+   - While a selection is active, the status bar displays live **`Count` / `Sum` / `Avg`** for the highlighted cells.
+2. Copy or export:
+   - **`c`**: Copy the focused cell (no selection) or the highlighted selection **with column headers** as Excel-ready WYSIWYG TSV. Keeps the selection highlighted so you can verify what was copied.
+   - **`a`**: Copy **all visible rows** (respecting active filters/sorts/formatting) **with column headers** as TSV.
+   - **`E`**: Export the active table's **raw typed data** (unformatted underlying values, respecting filters/sorts) to disk (`.parquet`, `.csv`, `.xlsx`, `.json`, etc.).
+3. Press **`Esc`** (or **`Ctrl+c`**) to clear the selection and snap the cursor cleanly back to the anchor cell where the selection started.
+
+---
+
+## Interactive `:` Terminal & `Variables` HUD
+
+Press **`:`** to open the 60/40 split with the `pytae>` prompt and the right-hand `Variables` HUD.
+
+### Running & Editing Commands
+
+| Key | Action |
+|---|---|
+| `Enter` | Insert newline in multi-line input; **press `Enter` twice** (on an empty trailing line) to execute |
+| `Ctrl+d` | Execute immediately (single-line or multi-line) |
+| `Tab` | Context-aware completion for flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
+| `Up` / `Down` | Navigate multi-line draft or recall command history |
+| `Ctrl+r` | Interactive reverse search across persistent 10,000-entry history |
+| `Ctrl+a` / `Ctrl+e` | Jump to start / end of current line |
+| `Ctrl+u` / `Ctrl+k` | Clear entire buffer / clear to end of line |
+| `Ctrl+y` | Copy current command buffer to clipboard |
+| `Ctrl+c` | Clear current draft (never exits the TUI) |
+| `Ctrl+w` | Switch focus to the Table pane while keeping the split & draft open |
+| `Esc` | Close the split and return to 100% Table view |
+
+### Pytae CLI Pipelines
+
+Run any Pytae CLI pipeline directly against the active target table (bold in the top bar) — results appear in the `>` output tab:
+
+```text
+pytae> -filter "fare > 50" -by pclass -agg "n=n(), avg_fare=mean(fare)" -arrange "avg_fare desc"
+```
+
+Assign the result to a new tab (or overwrite an existing tab) using `name = ...`:
+
+```text
+pytae> high_fare = -filter "fare > 50" -select pclass,sex,age,fare
+```
+
+Join or query across multiple open tabs by name:
+
+```text
+pytae> joined = ord cust -join "on=cust_id, how=left"
+```
+
+### Persistent Python (`%py`) & `@var` Expansion
+
+Prefix a command with `%py` to execute Python in a persistent session namespace where `pt` (`pytae`), `pl` (`polars`), `df` (current target table), and every open table by name are pre-bound:
+
+```text
+pytae> %py
+cutoff = 50
+summary = titanic.filter(f"fare > {cutoff}").by("pclass").agg(n="n()")
+```
+
+- Any DataFrame assigned to a variable (like `summary` above) automatically appears as a **new table tab** and in the `Variables` HUD.
+- Scalar/collection variables (like `cutoff`) appear in the `Variables` HUD and can be referenced in Pytae pipelines via `@cutoff` or inspected directly in `>` by typing `@cutoff`:
+  ```text
+  pytae> -filter "fare > @cutoff"
+  pytae> @cutoff
+  ```
+- Remove a `%py` variable at any time with standard Python `del`:
+  ```text
+  pytae> %py del cutoff
+  ```
+
+### Quote-Free Multi-Line SQL (`%sql`)
+
+Prefix a query with `%sql` to run native Polars SQL across any loaded tabs without shell quoting:
+
+```text
+pytae> %sql
+SELECT pclass, COUNT(*) AS n, ROUND(AVG(fare), 2) AS avg_fare
+FROM titanic
+WHERE age IS NOT NULL
+GROUP BY pclass
+ORDER BY pclass
+```
+
+### Loading Tables, Shell Commands & History
+
+Load files or built-in sample datasets into new tabs at any time:
+
+```text
+pytae> penguins = sample:penguins
+pytae> q1 = sales_q1.parquet
+```
+
+Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
+
+```text
+pytae> !ls -lh
+pytae> !history 30
+pytae> !cd ../data
+```
+
+Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
+
+### Customizing Banner Colors (`banner_color` / `banner_text_color`)
+
+Give the top table-tabs banner and middle terminal/`Variables` banner a personal accent color directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic light/dark text contrast when `banner_text_color` is unset):
+
+```text
+pytae> banner_color = '#54B949'
+pytae> banner_text_color = '#FFFFFF'
+pytae> banner_color = default
+pytae> banner_text_color = default
+```
+
+---
+
+## Memory Management (`X`) & Safe Exit (`qq` / `:q`)
+
+- **Releasing RAM mid-session (`X`):** Closing a large table tab with `X` drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
+- **Accident-proof exit (`qq` or `:q`):**
+  - In **Table mode**, press **`q`** twice (`qq`) to exit — the first `q` prompts `Press q again to exit (any other key to cancel)` and any other key cancels cleanly without running a table action.
+  - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).
+  - `Esc`, `Ctrl+c`, `Ctrl+z`, and `Ctrl+\` are intentionally disabled from exiting or suspending the TUI so you never lose a long exploratory session by accident.
+
+---
+
+## Complete Keybinding Reference
+
+| Category | Key | Action |
+|---|---|---|
+| **Navigation** | `Arrows` / `h,j,k,l` | Move cursor |
+| | `PgUp` / `PgDn` (`u` / `d`) | Page rows |
+| | `[` / `]` | Page columns |
+| | `Home` / `End` | First / last row |
+| | `g` | Cycle 4 table corners |
+| | `G` | Jump to `row` or `row,col` |
+| **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
+| | `o` | Toggle `>` output tab |
+| | `X` | Clear `>` or close active tab & release RAM |
+| **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `Tab` switches scope) |
+| | `n` / `N` | Next / previous match |
+| | `Enter` | Peek full cell content |
+| | `z` | Zoom focused column |
+| | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
+| | `?` | Quick Help drawer |
+| **Filter & Sort** | `f` / `F` | Quick cell filter (`==` → `!=` → off) / clear all filters |
+| | `s` / `S` | Cumulative column sort (`▲` → `▼` → off) / clear all sorts |
+| | `Ctrl+y` | Copy active `-filter ... -arrange ...` CLI command |
+| **Formatting** | `,` | Toggle thousands separators |
+| | `p` | Cycle `%` / `bps` / off |
+| | `m` | Cycle `K` / `M` / `B` / off |
+| | `.` | Cycle `0dp`–`6dp` / auto |
+| | `t` | Cycle `UPPER` / `lower` / `Proper` / raw |
+| | `0` | Reset focused column format → reset all formats, filters, sorts & zoom |
+| **Select & Copy** | `v` | Cycle Block → Row → Column → Off (live `Count`/`Sum`/`Avg`) |
+| | `c` | Copy cell or selection (with headers, WYSIWYG TSV) |
+| | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
+| | `E` | Export raw typed table to disk |
+| | `Esc` | Clear selection & snap back to anchor (or close split) |
+| **Terminal** | `:` | Open / focus `pytae>` Terminal + `Variables` HUD |
+| | `2xEnter` / `Ctrl+d` | Execute command |
+| | `Ctrl+w` | Focus Table (keep split & draft open) |
+| | `Ctrl+r` | Reverse history search |
+| | `Ctrl+c` | Clear draft / cancel submode (never exits) |
+| **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |
 
 ================================================================================
 10. ECOSYSTEM COMPARISONS & MIGRATION GUIDES (Pandas, dplyr, SAS)
@@ -16239,7 +16294,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytae"
-version = "3.15.4"
+version = "4.0.3"
 description = "Fast, ergonomic pandas tools and zero-code CLI for tabular data manipulation and plotting"
 authors = [{ name = "Madhukar Kumar Jha", email = "madhukar.k.jha@gmail.com" }]
 readme = "readme.md"
@@ -16249,7 +16304,6 @@ dependencies = [
     "pyarrow>=15.0.0",
     "polars>=1.0.0",
     "openpyxl>=3.1.0",
-    "ipython>=8.0.0",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -16316,6 +16370,5 @@ exclude = ["src/pytae/plotting.py"]
 module = [
     "pytae.dataframe",
     "pytae.plotting",
-    "pytae.polars_engine",
 ]
 ignore_errors = true

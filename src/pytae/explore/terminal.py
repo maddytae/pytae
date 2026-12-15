@@ -1,0 +1,192 @@
+"""Low-level POSIX/Windows terminal input, escape-sequence decoding, and OS memory helpers."""
+
+from __future__ import annotations
+
+import gc
+import os
+import sys
+from collections.abc import Callable
+from typing import Any
+
+
+def _err_line(exc: BaseException) -> str:
+    """Return a non-empty first line from *exc* (safe even when str(exc) is empty)."""
+    lines = str(exc).splitlines()
+    return lines[0] if lines else type(exc).__name__
+
+
+def _release_os_memory() -> None:
+    """Run Python GC and ask the OS allocator (macOS/Linux/Windows) to return freed pages to the OS."""
+    gc.collect()
+    try:
+        import ctypes
+
+        if sys.platform == "darwin":
+            lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            lib.malloc_zone_pressure_relief(None, 0)
+        elif sys.platform.startswith("linux"):
+            libc = ctypes.CDLL("libc.so.6")
+            libc.malloc_trim(0)
+        elif sys.platform == "win32":
+            try:
+                ctypes.CDLL("ucrtbase")._heapmin()
+            except Exception:
+                pass
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None:
+                k32 = windll.kernel32
+                k32.GetCurrentProcess.restype = ctypes.c_void_p
+                k32.SetProcessWorkingSetSize.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                    ctypes.c_size_t,
+                ]
+                proc = k32.GetCurrentProcess()
+                k32.SetProcessWorkingSetSize(proc, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+    except Exception:
+        pass
+
+
+def _decode_escape_seq(seq: str) -> str:
+    """Decode a POSIX terminal escape sequence (after leading ``\\x1b``) into a canonical key name."""
+    if seq in ("[A", "OA"):
+        return "up"
+    if seq in ("[B", "OB"):
+        return "down"
+    if seq in ("[C", "OC"):
+        return "right"
+    if seq in ("[D", "OD"):
+        return "left"
+    if seq in ("[Z", "[9;2u"):
+        return "shift_tab"
+    if seq in ("[5~", "[I"):
+        return "page_up"
+    if seq in ("[6~", "[G"):
+        return "page_down"
+    if seq in ("[H", "OH", "[1~", "[7~"):
+        return "home"
+    if seq in ("[F", "OF", "[4~", "[8~"):
+        return "end"
+    if seq == "[3~":
+        return "delete"
+    return ""
+
+
+def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
+    """Configure POSIX cbreak / Windows msvcrt input and return ``(get_key, restore_fn)``."""
+    fd: int | None = None
+    old_termios: Any = None
+
+    def _restore() -> None:
+        if fd is not None and old_termios is not None:
+            try:
+                import termios
+
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_termios)
+            except Exception:
+                pass
+
+    if sys.platform != "win32":
+        import termios
+        import tty
+
+        fd = sys.stdin.fileno()
+        old_termios = termios.tcgetattr(fd)
+        tty.setcbreak(fd, when=termios.TCSADRAIN)
+        # Disable suspend (VSUSP=Ctrl+Z, VDSUSP=Ctrl+Y), quit (VQUIT=Ctrl+\), and IEXTEN
+        # so accidental Ctrl+z / Ctrl+\ never suspend or kill the TUI, and Ctrl+y reaches it.
+        raw_attrs = termios.tcgetattr(fd)
+        raw_attrs[3] &= ~getattr(termios, "IEXTEN", 0)
+        for cc_name in ("VDSUSP", "VSUSP", "VQUIT"):
+            cc_idx = getattr(termios, cc_name, None)
+            if isinstance(cc_idx, int) and cc_idx < len(raw_attrs[6]):
+                raw_attrs[6][cc_idx] = b"\x00"
+        termios.tcsetattr(fd, termios.TCSADRAIN, raw_attrs)
+
+        def _read_key() -> str:
+            assert fd is not None
+            try:
+                raw_b = os.read(fd, 1)
+            except OSError:
+                return "eof"
+            except KeyboardInterrupt:
+                return "ctrl_c"
+            if not raw_b:
+                return "eof"
+            if raw_b[0] >= 0xC0:
+                import select
+
+                need = 1 if raw_b[0] < 0xE0 else (2 if raw_b[0] < 0xF0 else 3)
+                buf_b = bytearray(raw_b)
+                for _ in range(need):
+                    if not select.select([fd], [], [], 0.02)[0]:
+                        break
+                    nxt_b = os.read(fd, 1)
+                    if not nxt_b:
+                        break
+                    buf_b.extend(nxt_b)
+                try:
+                    return buf_b.decode("utf-8")
+                except UnicodeDecodeError:
+                    return buf_b.decode("latin1")
+            ch = raw_b.decode("latin1")
+            if ch == "\x1b":
+                import select
+
+                if select.select([fd], [], [], 0.05)[0]:
+                    first_b = os.read(fd, 1).decode("latin1")
+                    if first_b == "[":
+                        seq_chars = ["["]
+                        for _ in range(24):
+                            if not select.select([fd], [], [], 0.02)[0]:
+                                break
+                            nxt = os.read(fd, 1).decode("latin1")
+                            seq_chars.append(nxt)
+                            if "@" <= nxt <= "~":
+                                break
+                        seq = "".join(seq_chars)
+                    elif first_b == "O" and select.select([fd], [], [], 0.02)[0]:
+                        seq = "O" + os.read(fd, 1).decode("latin1")
+                    else:
+                        seq = first_b
+                    return _decode_escape_seq(seq)
+                return "esc"
+            if ch in ("\r", "\n"):
+                return "enter"
+            if ch == "\x03":
+                return "ctrl_c"
+            if ch in ("\x7f", "\b"):
+                return "backspace"
+            return ch
+
+        return _read_key, _restore
+
+    import msvcrt
+
+    def _win_read_key() -> str:
+        ch = msvcrt.getch()
+        if ch in (b"\x00", b"\xe0"):
+            ch2 = msvcrt.getch()
+            mapping = {
+                b"H": "up",
+                b"P": "down",
+                b"M": "right",
+                b"K": "left",
+                b"I": "page_up",
+                b"Q": "page_down",
+                b"G": "home",
+                b"O": "end",
+                b"S": "delete",
+            }
+            return mapping.get(ch2, "")
+        if ch in (b"\r", b"\n"):
+            return "enter"
+        if ch == b"\x1b":
+            return "esc"
+        if ch == b"\x03":
+            return "ctrl_c"
+        if ch == b"\x08":
+            return "backspace"
+        return ch.decode("latin1", "replace")
+
+    return _win_read_key, _restore

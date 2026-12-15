@@ -14,13 +14,18 @@ import os
 import re
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pa_parquet
 
+from pytae._pandas_compat import is_pandas_df, lazy_pd
 from pytae.other_utilities import safe_reset_index
+
+if TYPE_CHECKING:
+    import pandas as pd
+else:
+    pd = lazy_pd
 
 DEFAULT_CHUNK_SIZE = 200_000
 CHUNK_SIZE = DEFAULT_CHUNK_SIZE
@@ -500,8 +505,8 @@ class ExcelReader:
     def sheet_names(self) -> list[str]:
         import pandas as pd
 
-        excel = pd.ExcelFile(self.path)
-        return list(excel.sheet_names)
+        with pd.ExcelFile(self.path) as excel:
+            return list(excel.sheet_names)
 
     def head(self, n: int) -> Any:
         df = self._load()
@@ -695,8 +700,11 @@ class StdinReader:
         fmt = (self.fmt or "").lower().strip()
         if fmt in ("parquet", "pq") or (not fmt and self.data.startswith(b"PAR1")):
             return pd.read_parquet(io.BytesIO(self.data))
-        if fmt in ("jsonl", "ndjson") or (not fmt and self.data.lstrip()[:1] in (b"{", b"[")):
+        stripped = self.data.lstrip()
+        if fmt in ("jsonl", "ndjson") or (not fmt and stripped[:1] == b"{"):
             return pd.read_json(io.BytesIO(self.data), orient="records", lines=True)
+        if fmt == "json" or (not fmt and stripped[:1] == b"["):
+            return pd.read_json(io.BytesIO(self.data), orient="records")
         # Delimited text (CSV, TSV, etc.)
         sep = self.sep
         if sep is None:
@@ -1094,13 +1102,13 @@ def _normalize_source(source: Any, *, _force_nt: bool = False) -> Any:
     if is_db_or_cloud_uri(source):
         return _normalize_uri(source)
     if isinstance(source, (str, Path)):
-        from pytae.cli_parsing import normalize_git_bash_path
+        from pytae.cli_parsing import resolve_input_path
 
-        return normalize_git_bash_path(str(source), _force_nt=_force_nt)
+        return resolve_input_path(str(source), _force_nt=_force_nt)
     elif isinstance(source, (list, tuple)):
-        from pytae.cli_parsing import normalize_git_bash_path
+        from pytae.cli_parsing import resolve_input_path
 
-        return [normalize_git_bash_path(str(s), _force_nt=_force_nt) for s in source]
+        return [resolve_input_path(str(s), _force_nt=_force_nt) for s in source]
     return source
 
 
@@ -1467,7 +1475,12 @@ def get_reader(
     **reader_kwargs: Any,
 ):
     if is_db_or_cloud_uri(path):
-        p, df = read_uri(path, sep=sep, encoding=encoding, chunk_size=chunk_size, sheet_name=sheet_name, **reader_kwargs)
+        uri_opts = dict(reader_kwargs)
+        if sep is not None:
+            uri_opts["separator"] = sep
+        if sheet_name is not None:
+            uri_opts["sheet_name"] = sheet_name
+        p, df = read_uri(path, **uri_opts)
         return DataFrameReader(df, path=p)
     path = Path(_normalize_source(path))
     if (path.exists() and path.is_dir()) or (not path.exists() and any(ch in str(path) for ch in "*?[")):
@@ -1584,7 +1597,7 @@ def write_dataframe(
                         pddf = frame._to_pandas_internal()
                     elif hasattr(frame, "to_pandas"):
                         pddf = frame.to_pandas()
-                    elif isinstance(frame, pd.DataFrame):
+                    elif is_pandas_df(frame):
                         pddf = frame
                     else:
                         pddf = pd.DataFrame(frame)
@@ -1853,7 +1866,6 @@ def read(source: Any, *args: Any, **kwargs: Any) -> Any:
         df = pt.read("lake_dir/")
         df = pt.read("logs/*.parquet")
     """
-    import pandas as pd
     import polars as pl
 
     from pytae.dataframe import DataFrame
@@ -1861,7 +1873,7 @@ def read(source: Any, *args: Any, **kwargs: Any) -> Any:
     if isinstance(source, DataFrame):
         return source
 
-    if isinstance(source, (pl.DataFrame, pl.LazyFrame, pd.DataFrame)):
+    if isinstance(source, (pl.DataFrame, pl.LazyFrame)) or is_pandas_df(source):
         return DataFrame(source)
 
     # Check for explicit format override
@@ -1910,10 +1922,10 @@ def read(source: Any, *args: Any, **kwargs: Any) -> Any:
                     return DataFrame(pl.read_parquet(norm_src, *args, **kwargs))
                 except Exception:
                     pass
-            return get_reader(p, **kwargs).to_dataframe()
+            return DataFrame(get_reader(p, **kwargs).to_polars())
 
         if any(ch in str(norm_src) for ch in "*?["):
-            return get_reader(p, **kwargs).to_dataframe()
+            return DataFrame(get_reader(p, **kwargs).to_polars())
 
         suffix, _ = _split_path_suffixes(p)
         if suffix in (".parquet", ".pq"):
@@ -1929,10 +1941,10 @@ def read(source: Any, *args: Any, **kwargs: Any) -> Any:
         elif suffix in (".xlsx", ".xls"):
             return _read_excel_impl(norm_src, *args, **kwargs)
         elif suffix == ".sas7bdat":
-            return get_reader(p, **kwargs).to_dataframe()
+            return DataFrame(get_reader(p, **kwargs).to_polars())
         else:
             try:
-                return get_reader(p, **kwargs).to_dataframe()
+                return DataFrame(get_reader(p, **kwargs).to_polars())
             except Exception:
                 return _read_csv_impl(norm_src, *args, **kwargs)
 
@@ -2011,9 +2023,12 @@ def scan(source: Any, *args: Any, **kwargs: Any) -> Any:
             kwargs["separator"] = "\t"
         if suffix in (".txt", ".dat") and "separator" not in kwargs and "sep" not in kwargs and p and p.exists():
             try:
-                first_line = p.read_text(encoding="utf-8", errors="ignore").splitlines()[0]
+                with p.open("r", encoding="utf-8", errors="ignore") as fh:
+                    first_line = fh.readline(4096)
                 if "\t" in first_line and "," not in first_line:
                     kwargs["separator"] = "\t"
+                elif "|" in first_line and "," not in first_line:
+                    kwargs["separator"] = "|"
             except Exception:
                 pass
         if "sep" in kwargs and "separator" not in kwargs:
@@ -2054,6 +2069,24 @@ def _read_csv_impl(source: Any, *args: Any, **kwargs: Any) -> Any:
     import polars as pl
 
     from pytae.dataframe import DataFrame
+
+    if "sep" in kwargs and "separator" not in kwargs:
+        kwargs["separator"] = kwargs.pop("sep")
+    if "separator" not in kwargs and isinstance(source, (str, Path)):
+        p = Path(str(source))
+        suf, _ = _split_path_suffixes(p)
+        if suf == ".tsv":
+            kwargs["separator"] = "\t"
+        elif suf in (".txt", ".dat") and p.exists():
+            try:
+                with p.open("r", encoding="utf-8", errors="ignore") as fh:
+                    first_line = fh.readline(4096)
+                if "\t" in first_line and "," not in first_line:
+                    kwargs["separator"] = "\t"
+                elif "|" in first_line and "," not in first_line:
+                    kwargs["separator"] = "|"
+            except Exception:
+                pass
     kwargs.setdefault("infer_schema_length", 10000)
     try:
         return DataFrame(pl.read_csv(source, *args, **kwargs))

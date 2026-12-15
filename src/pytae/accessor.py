@@ -6,13 +6,17 @@ Allows entering Pytae's fluent grammar directly:
 
 from __future__ import annotations
 
+import importlib.abc
+import sys
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
 import polars as pl
 
 from pytae.dataframe import DataFrame, GroupedDataFrame, _plot_impl
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 class _BasePtAccessor:
@@ -61,8 +65,10 @@ class _BasePtAccessor:
         rtol: float = 0.0,
         *,
         on: str | Sequence[str] | None = None,
-    ) -> str:
-        return DataFrame(self._obj).diff(other, on=on, tol=tol, rtol=rtol)
+        schema: bool = False,
+        as_df: bool = False,
+    ) -> Any:
+        return DataFrame(self._obj).diff(other, on=on, tol=tol, rtol=rtol, schema=schema, as_df=as_df)
 
     def head(
         self,
@@ -285,7 +291,6 @@ class PolarsPtAccessor(_BasePtAccessor):
     pass
 
 
-@pd.api.extensions.register_dataframe_accessor("pt")
 class PandasPtAccessor(_BasePtAccessor):
     """Pandas DataFrame accessor providing a seamless zero-friction bridge into Pytae's Polars engine."""
 
@@ -293,3 +298,66 @@ class PandasPtAccessor(_BasePtAccessor):
         from pytae.other_utilities import safe_reset_index
 
         return safe_reset_index(self._obj)
+
+
+_pandas_accessor_registered = False
+
+
+def register_pandas_accessor() -> None:
+    """Register ``df.pt`` on ``pandas.DataFrame`` (idempotent, requires pandas already imported)."""
+    global _pandas_accessor_registered
+    if _pandas_accessor_registered:
+        return
+    pd = sys.modules.get("pandas")
+    if pd is None:
+        return
+    try:
+        pd.api.extensions.register_dataframe_accessor("pt")(PandasPtAccessor)
+        from pytae.dataframe import _register_pandas_interop
+
+        _register_pandas_interop()
+        _pandas_accessor_registered = True
+    except Exception:
+        pass
+
+
+class _PandasPostImportLoader(importlib.abc.Loader):
+    """Wrapper loader that registers PandasPtAccessor immediately after pandas finishes loading."""
+
+    def __init__(self, wrapped: Any) -> None:
+        self._wrapped = wrapped
+
+    def create_module(self, spec: Any) -> Any:
+        if hasattr(self._wrapped, "create_module"):
+            return self._wrapped.create_module(spec)
+        return None
+
+    def exec_module(self, module: Any) -> None:
+        self._wrapped.exec_module(module)
+        register_pandas_accessor()
+
+
+class _PandasAccessorImportHook(importlib.abc.MetaPathFinder):
+    """Zero-overhead import hook that registers ``df.pt`` if the user imports pandas after pytae."""
+
+    def find_spec(self, fullname: str, path: Any, target: Any = None) -> Any:
+        if fullname != "pandas":
+            return None
+        # Remove self immediately to avoid recursion and leave zero ongoing overhead
+        try:
+            sys.meta_path.remove(self)
+        except ValueError:
+            pass
+        for finder in list(sys.meta_path):
+            if hasattr(finder, "find_spec"):
+                spec = finder.find_spec(fullname, path, target)
+                if spec is not None and spec.loader is not None and hasattr(spec.loader, "exec_module"):
+                    spec.loader = _PandasPostImportLoader(spec.loader)
+                    return spec
+        return None
+
+
+if "pandas" in sys.modules:
+    register_pandas_accessor()
+else:
+    sys.meta_path.insert(0, _PandasAccessorImportHook())

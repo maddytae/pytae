@@ -32,7 +32,7 @@ SYNONYMS: dict[str, list[str]] = {
     "unmask": ["decrypt", "de-tokenize", "revert masking", "reveal"],
     "join": ["merge", "lookup", "inner join", "left join", "anti join", "semi join", "relational"],
     "concat": ["stack", "union", "append", "vstack", "hstack", "vertical", "horizontal"],
-    "repl": ["interactive", "shell", "checkpoint", "session", "history", "reset"],
+    "repl": ["interactive", "explore", "tui", "grid"],
     "plot": ["chart", "graph", "visualization", "histogram", "scatter", "bar chart", "correlation", "heatmap"],
     "clean_columns": ["sanitize headers", "clean names", "snake case", "dedupe columns", "column names"],
 }
@@ -138,17 +138,27 @@ def _extract_doc_chunks() -> list[dict[str, str]]:
             "title": "Python API: pt.mutate() / df.pt.mutate() — Column Creation",
             "category": "python_api",
             "syntax": "df.mutate(new_col='expr', ...) / pt.mutate(df, ...)",
-            "keywords": "mutate assign create column feature engineering transform with_columns calculation",
+            "keywords": "mutate assign create column feature engineering transform with_columns calculation cut qcut bin bucket quantile decile quartile",
             "content": (
                 "Create or overwrite columns with expressions or multi-column formulas.\n\n"
                 "### Single & Multi-Column Assignment\n"
                 "- Single assignment: df.mutate(mass_kg='body_mass_g / 1000')\n"
                 "- Multi-column placeholder '_': df.mutate('(c1, c2)_log'='log(_ + 1)')\n"
                 "- Prefix/suffix mapping: df.mutate('log_(c1, c2)'='log(_)')\n\n"
+                "### Bucketing with cut() and qcut()\n"
+                "- `cut(x, breaks, labels=None, left_closed=False)`: `k` breaks define `k+1` bins: "
+                "`(-inf, b1], (b1, b2], ..., (bk, +inf)` (or `[a, b)` when `left_closed=True`).\n"
+                "- `qcut(x, quantiles, labels=None, left_closed=False, allow_duplicates=True)`: "
+                "equal-count quantile bins (`quantiles=4` for quartiles, `10` for deciles, or `[0.25, 0.75]`).\n\n"
                 "### Examples\n"
                 "```python\n"
                 "df.mutate(ratio='bill_length_mm / bill_depth_mm')\n"
                 "df.mutate(is_heavy='body_mass_g > 4500')\n"
+                "# 3 breaks -> 4 bins: [-inf, 18), [18, 35), [35, 65), [65, +inf)\n"
+                "df.mutate(age_band=\"cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)\")\n"
+                "# Quartiles overall or per group:\n"
+                "df.mutate(mass_q=\"qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])\")\n"
+                "df.by('species').mutate(mass_q=\"qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])\")\n"
                 "```"
             ),
         },
@@ -256,26 +266,6 @@ def _extract_doc_chunks() -> list[dict[str, str]]:
                 "# Two-way frequency count:\n"
                 "df.pt.pivot(r='island', c='species', a='count')\n"
                 "```"
-            ),
-        },
-        {
-            "topic": "ipython",
-            "title": "IPython / Jupyter Workbench: import pytae as pt",
-            "category": "ipython",
-            "syntax": "import pytae as pt  # inside IPython or Jupyter",
-            "keywords": "ipython jupyter repl interactive workbench magic checkpoint restore status free set export pt",
-            "content": (
-                "Stateful in-memory exploratory data analysis directly inside IPython and Jupyter notebooks.\n"
-                "Magics and display formatters activate automatically on `import pytae as pt` (set `PYTAE_NO_IPYTHON_EXT=1` to opt out).\n\n"
-                "### Core Magics\n"
-                "- `%pt` / `%%pt`: Run full Pytae CLI pipelines in-process (immutable by default; `res = %pt ...` or `%%pt res`).\n"
-                "- `%checkpoint <name>`: Save atomic workbench snapshot (all DataFrames + user variables; 0 MB RAM).\n"
-                "- `%restore [name]`: Strictly roll back DataFrame state + scrub `Out`/`_` cache + trim OS RSS.\n"
-                "- `%status [table|checkpoint] [-v]`: Inspect tables, RAM, checkpoints, OS RSS, and display settings.\n"
-                "- `%free [df1 ... | *]`: Delete DataFrame(s), scrub IPython `Out`/`_` refs, and return RAM to OS.\n"
-                "- `%set [max_rows=20 ... | save | reset]`: Configure and persist display formatting (`~/.pytae/config.json`).\n"
-                "- `%export <path.py|path.ipynb>`: Export clean script/notebook with rolled-back cells pruned.\n"
-                "- `%exit [-s [path]]`: Exit IPython, optionally exporting session history first.\n"
             ),
         },
     ]
@@ -463,7 +453,7 @@ def format_search_results(results: list[DocResult], query: str = "") -> str:
     """Format documentation search results as clean Markdown."""
     if not results:
         msg = f"No documentation found matching '{query}'." if query else "No documentation found."
-        msg += "\nTry searching for core verbs (filter, mutate, by, agg, explode, diff, assert, pivot, long, wide, ipython)."
+        msg += "\nTry searching for core verbs (filter, mutate, by, agg, explode, diff, assert, pivot, long, wide, explore)."
         return msg
 
     out: list[str] = []

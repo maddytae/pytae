@@ -12,8 +12,8 @@ Inspect Parquet, CSV, TSV, JSONL, and SAS7BDAT datasets with zero startup overhe
 # Print row and column dimensions (zero-cost on Parquet)
 pytae data.parquet -shape
 
-# Interactive full-screen terminal data grid browser (sticky headers, arrow/vi navigation, live column sort)
-pytae data.parquet -browse
+# Interactive full-screen terminal data explorer (tabs, live ':' CLI prompt, range copy, stats)
+pytae data.parquet -i
 
 # Preview the first or last 5 rows (custom limit optional)
 pytae data.parquet -head
@@ -118,6 +118,20 @@ pytae data.parquet -mutate "size = if_else(body_mass_g > 4000, 'Large', 'Small')
 # Multi-condition branching: case_when
 pytae data.parquet -mutate "tier = case_when(body_mass_g > 5000, 'Heavy', body_mass_g > 3500, 'Medium', default='Light')"
 
+# Fixed-break bucketing: cut(col, [breaks], [labels], left_closed=False)
+# k breaks define k+1 bins:
+#   - left_closed=False (default): (-inf, 18], (18, 35], (35, 65], (65, +inf)
+#   - left_closed=True:            [-inf, 18), [18, 35), [35, 65), [65, +inf)
+pytae data.parquet -mutate "age_band = cut(age, [18, 35, 65])"
+pytae data.parquet -mutate "age_band = cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)"
+
+# Equal-count quantile bucketing: qcut(col, q, [labels], left_closed=False, allow_duplicates=True)
+#   - Integer q >= 2 (e.g. 4 = quartiles, 10 = deciles) requires q labels
+#   - Probability list (e.g. [0.25, 0.75]) requires len(probs)+1 labels
+pytae data.parquet -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
+pytae data.parquet -mutate "tier = qcut(body_mass_g, [0.25, 0.75], ['Low', 'Mid', 'High'])"
+pytae data.parquet -by species -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
+
 # Categorical mapping & recoding: map(col, {dict}, default=...)
 # (Strict boolean safety: mapping booleans preserves Boolean dtype)
 pytae data.parquet -mutate "is_heavy = map(species, {'Gentoo': True}, default=False)"
@@ -180,7 +194,7 @@ pytae data.parquet -hist body_mass_g
 pytae data.parquet -hist body_mass_g:20
 
 # In-terminal scatter plot
-pytae data.parquet -scatter "bill_length_mm,bill_depth_mm"
+pytae data.parquet -scatter "bill_length_mm:bill_depth_mm"
 
 # Correlation matrix
 pytae data.parquet -corr
@@ -338,6 +352,9 @@ pytae baseline.parquet -diff current.parquet -tol 1e-4
 pytae baseline.parquet -diff "current.parquet,on=id,tol=1e-4"
 pytae baseline.parquet -diff "current.parquet,on=id:cust_id,tol=0.01"
 
+# Export row-level mismatches as a DataFrame (or chain -filter / -head)
+pytae baseline.parquet -diff "current.parquet,on=id,rows" -o mismatches.parquet
+
 # Compare with custom delimiter or encoding
 pytae left.csv -diff right.csv -dlim "," -tol 0.001
 ```
@@ -403,65 +420,28 @@ pytae customers.csv -mask "email=hash, ssn=encrypt, name=tokenize" -key "SecretK
 
 ---
 
-## 13. 💬 IPython & Jupyter Workbench (`import pytae as pt`)
+## 13. 🖥️ Interactive Terminal Data Explorer (`-i`)
 
-Just `import pytae as pt` inside IPython or Jupyter — all workbench magics, display formatters, and Tab completions activate automatically:
-
-```python
-import pytae as pt
-
-# 1. Load & transform immutably in-process (`%pt` / `%%pt`)
-df = pt.sample("penguins")                             # or: df = %pt sales.parquet
-heavy = %pt df -filter "body_mass_g > 4000" -arrange "body_mass_g desc"
-joined = %pt df1 -join "right=df2, on=id, how=left"    # In-memory join/concat
-top = %pt -sql "SELECT island, COUNT(*) AS n FROM df GROUP BY island"
-%pt -doc "diff on key"                                 # Instant in-process doc search
-%pt -cheatsheet                                        # Instant in-process cheat sheet
-%pt df -browse                                         # Interactive terminal TUI grid
-
-%%pt summary
-df
--dropna "body_mass_g"
--by "species, island"
--agg "avg_mass = mean(body_mass_g), n = count()"
-
-%%pt top_islands -sql
-SELECT island, COUNT(*) AS n FROM df GROUP BY island ORDER BY n DESC
-
-# 2. Checkpoints, Strict Restore & Memory Reclaim
-%checkpoint raw                  # Ephemeral Arrow IPC snapshot (0 MB RAM)
-%checkpoint list                 # List saved checkpoints & disk size
-%checkpoint diff df raw          # Compare current `df` vs checkpoint `raw`
-%checkpoint rm raw               # Delete a checkpoint (or `*` for all)
-%restore [raw]                   # Strict DataFrame rollback + Out/_ scrub + OS RSS trim
-%status [df | checkpoint] [-v]   # Tables, shapes, RAM, checkpoints, OS RSS, settings
-%free heavy                      # Delete `heavy`, scrub IPython Out/_ cache & trim RAM
-%free -df                        # Delete all DataFrames (keeps vars, imports, functions)
-%free -vars                      # Delete all user variables (keeps DataFrames, imports, functions)
-%free *                          # Delete all DataFrames AND user variables (keeps imports & functions)
-%free                            # Scrub stale Out/_ DataFrame refs & trim RAM
-
-# 3. Persistent Display Settings, Clean Export & Native %run
-%set max_rows=20 float_precision=2 comma=true
-%set save                        # Persist to ~/.pytae/config.json
-%export analysis.py              # Standalone runnable .py (prunes errors, rollbacks, previews)
-%export analysis.ipynb           # Jupyter notebook (nbformat v4)
-%exit -s analysis.py             # Export and exit IPython cleanly
-%run -i analysis.py              # Built-in IPython: load vars/DFs silently without %history
-```
+Explore one or more datasets interactively in your terminal with multi-file tabs, an on-demand 60/40 `:` Pytae/`%py`/`%sql` Terminal + live `Variables` HUD, quick filter/sort, smart selection, and Excel-ready copy:
 
 ```bash
-# 4. Terminal CLI History & Session/Script Replay (`-history`, `-load`)
-pytae -history [-n 50]                  # List recent IPython sessions
-pytae -history 42 [-clean]              # View session #42 (raw or cleaned Python)
-pytae -history -search "penguins"       # Search across all sessions
-pytae -history 42 -o analysis.py        # Export session #42 to .py or .ipynb
-pytae -history 42 -load                 # Replay cleaned session #42 into IPython (%history populated)
-pytae analysis.ipynb -load              # Replay .py or .ipynb into IPython (%history populated)
-pytae -history -db <path> | -set-db <path|reset>  # One-off or persistent history.sqlite path
+pytae -i                                         # Start empty, run !ls or load via ':'
+pytae data.parquet -i
+pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+Tab / o)
 ```
 
-👉 Full guide: [**docs/ipython.md**](ipython.md)
+**Inside `-i`:**
+- **`Arrows` / `h,j,k,l` / `[` `]` / `g` / `G`**: Move cursor (`[`/`]` pages wide columns, `g` cycles 4 corners, `G` jumps `row,col`, `Enter` peeks full cell, `z` zooms column)
+- **`Tab` / `Shift+Tab` / `o`**: Cycle real table tabs (`Tab`/`Shift+Tab`) or toggle the pinned `>` output tab (`o`)
+- **`:` / `Ctrl+w` / `Esc`**: Open/focus 60/40 `pytae>` Terminal + 25% live `Variables` HUD (`:` runs Pytae CLI pipelines, `%py` persistent Python with `@var` expansion/inspection & DataFrame auto-tabs, quote-free multi-line `%sql`, `!shell`, `name = ...`; `2xEnter`/`Ctrl+d` runs; `Ctrl+r` searches 10k persistent history; `Ctrl+c` clears draft; `Ctrl+w` moves focus to Table; `Esc` returns to 100% Table view)
+- **`/` / `n` / `N`**: Find (`abc` substring, `"exact"`, `~regex`, `null`; `Tab` cycles col → all → header)
+- **`f` / `F` & `s` / `S`**: AND-stacked quick cell filter (`==` → `!=` keeping nulls → remove) and cumulative multi-column sort (`▲1`/`▼2`), with live runnable `-filter ... -arrange ...` CLI bar (`Ctrl+y` copies full CLI)
+- **`i`**: Inline column stats drawer (2nd tap `i` promotes full `freq` or 10-bin `hist` with ASCII bars to `>`); **`?`**: Quick-help drawer
+- **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (focused col → all formats, filters, sorts & zoom)
+- **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
+- **`X`**: Clear `>` output or close active table tab & release OS RAM; **`qq`** (or **`:q`** in `:` terminal): Accident-proof exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit)
+
+👉 **Full Guide:** [Interactive Terminal Explorer (`-i`) Guide](interactive.md)
 
 ---
 

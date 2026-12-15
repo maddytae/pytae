@@ -18,6 +18,7 @@ Compare schemas, dimensions, added/removed columns, data type drift, null count 
   - [5. Value Mismatches Across Matching Rows](#5-value-mismatches-across-matching-rows)
 - [Filtering / Transforming Before Diffing](#filtering--transforming-before-diffing)
 - [Key-Aware Diffing (`on=key`)](#key-aware-diffing-onkey)
+- [Row-Level Diff DataFrame & Export (`rows` / `as_df=True`)](#row-level-diff-dataframe--export-rows--as_dftrue)
 - [Python API (`df.diff` / `pt.diff`)](#python-api-dfdiff--ptdiff)
 - [Copying Diff Reports to Clipboard (`-o clip`)](#copying-diff-reports-to-clipboard--o-clip)
 - [Batch Diffing Across Multiple Files](#batch-diffing-across-multiple-files)
@@ -151,6 +152,28 @@ When `on=` is specified:
 1. Keys present only in the left or right dataset are identified and reported.
 2. Matching keys are aligned directly to compare cell values across common non-key columns, regardless of physical row order.
 
+All diffing (schema, null counts, key alignment, and numeric tolerance checks) runs natively in Polars without converting datasets to Pandas.
+
+---
+
+## Row-Level Diff DataFrame & Export (`rows` / `as_df=True`)
+
+To inspect, filter, or export the exact differing rows rather than a text summary, append `,rows` (or `,as_df=true`) to `-diff` in the CLI or pass `as_df=True` in Python:
+
+```bash
+# Export all added, removed, and changed rows to Parquet
+pytae v1.parquet -diff "v2.parquet,on=id,tol=1e-4,rows" -o mismatches.parquet
+
+# Chain downstream pipeline verbs on differing rows
+pytae v1.parquet -diff "v2.parquet,on=id,rows" -filter "_diff_status == 'changed'" -head 20
+```
+
+The resulting DataFrame includes:
+- `_diff_status`: `"added_in_left"`, `"removed_in_left"`, or `"changed"`
+- The key column(s) (when `on=` is set) or `_row_idx` (0-based row index for positional diffs)
+- `_diff_cols`: comma-separated list of columns that differed on that row
+- Side-by-side `<col>_left` and `<col>_right` columns for each compared column
+
 ---
 
 ## Python API (`df.diff` / `pt.diff`)
@@ -170,6 +193,10 @@ print(report)
 # Key-aware diff with tolerance:
 report = pt.diff(left, right, on="id", tol=1e-3)
 print(report)
+
+# Return a DataFrame of differing rows instead of a text summary:
+mismatches = left.diff(right, on="id", tol=1e-3, as_df=True)
+mismatches.filter("_diff_status == 'changed'").to("mismatches.parquet")
 
 # Or via the pt accessor:
 report = df.pt.diff(df_ref, on=["user_id", "date"], tol=0.01)

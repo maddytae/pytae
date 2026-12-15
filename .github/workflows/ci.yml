@@ -68,6 +68,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify tagged commit is on master
+        run: |
+          git fetch origin master:refs/remotes/origin/master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Refusing to publish: tagged commit ($GITHUB_SHA) is not on origin/master. Merge feature/dev into master first."
+            exit 1
+          fi
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:

@@ -14,6 +14,8 @@ import matplotlib.ticker as mticker
 import numpy as np
 import pandas as pd
 
+from pytae._text import format_column_hint as _format_column_hint
+
 
 def _check_no_aggregation(kwargs: dict[str, Any]) -> None:
     if "aggfunc" in kwargs or "aggregate" in kwargs:
@@ -989,7 +991,10 @@ class Plotter:
         with self._style_context():
             if group_col is not None:
                 if group_col not in layer_df.columns:
-                    raise KeyError(f"Plotter: column '{group_col}' for 'by' not found in DataFrame")
+                    raise KeyError(
+                        f"Plotter: column '{group_col}' for 'by' not found in DataFrame"
+                        f"{_format_column_hint(group_col, list(layer_df.columns))}"
+                    )
                 groups = list(pd.unique(layer_df[group_col].dropna()))
                 color_map = self._get_palette_colors(groups, palette=palette, explicit_colors=explicit_color)
                 for grp in groups:
@@ -1164,9 +1169,15 @@ class Plotter:
 
         if color_col is not None or shape_col is not None:
             if color_col is not None and color_col not in k.columns:
-                raise KeyError(f"Plotter: column '{color_col}' for 'by' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{color_col}' for 'by' not found in DataFrame"
+                    f"{_format_column_hint(color_col, list(k.columns))}"
+                )
             if shape_col is not None and shape_col not in k.columns:
-                raise KeyError(f"Plotter: column '{shape_col}' for 'shape' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{shape_col}' for 'shape' not found in DataFrame"
+                    f"{_format_column_hint(shape_col, list(k.columns))}"
+                )
 
             def _ordered_unique(col: Any) -> list[Any]:
                 if isinstance(k[col].dtype, pd.CategoricalDtype):
@@ -1388,7 +1399,10 @@ class Plotter:
             if self.y is None:
                 raise ValueError(f"Plotter: kind='line' with linetype='{lt_col}' needs y=")
             if color_col is not None and color_col not in plot_data.columns:
-                raise KeyError(f"Plotter: column '{color_col}' for 'by'/'color' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{color_col}' for 'by'/'color' not found in DataFrame"
+                    f"{_format_column_hint(color_col, list(plot_data.columns))}"
+                )
 
             def _ordered_unique(col: Any) -> list[Any]:
                 if isinstance(plot_data[col].dtype, pd.CategoricalDtype):
@@ -1460,7 +1474,10 @@ class Plotter:
 
         if color_col is not None:
             if color_col not in plot_data.columns:
-                raise KeyError(f"Plotter: column '{color_col}' for 'by' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{color_col}' for 'by' not found in DataFrame"
+                    f"{_format_column_hint(color_col, list(plot_data.columns))}"
+                )
             if self.y is None:
                 raise ValueError(f"Plotter: kind='line' with by='{color_col}' needs y=")
             if self.x is not None:
@@ -1526,7 +1543,10 @@ class Plotter:
 
         if cat_col is not None:
             if cat_col not in self.df.columns:
-                raise KeyError(f"Plotter: column '{cat_col}' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{cat_col}' not found in DataFrame"
+                    f"{_format_column_hint(cat_col, list(self.df.columns))}"
+                )
             if isinstance(self.df[cat_col].dtype, pd.CategoricalDtype):
                 present = set(self.df[cat_col].dropna().unique())
                 categories = [c for c in self.df[cat_col].cat.categories if c in present]
@@ -1624,7 +1644,10 @@ class Plotter:
         plot_data = self.df.copy()
         if self.by is not None:
             if self.by not in plot_data.columns:
-                raise KeyError(f"Plotter: column '{self.by}' for 'by' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{self.by}' for 'by' not found in DataFrame"
+                    f"{_format_column_hint(self.by, list(plot_data.columns))}"
+                )
             if self.y is None:
                 raise ValueError(f"Plotter: kind='{self.kind}' with by='{self.by}' needs y=")
             if self.x is not None:
@@ -1681,7 +1704,10 @@ class Plotter:
         self._store_plot_kwargs(ax, plot_dict)
         if self.by is not None:
             if self.by not in self.df.columns:
-                raise KeyError(f"Plotter: column '{self.by}' for 'by' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{self.by}' for 'by' not found in DataFrame"
+                    f"{_format_column_hint(self.by, list(self.df.columns))}"
+                )
             sub = self.df[[self.by, self.column]].copy()
             if self.dropna:
                 sub = sub.dropna(subset=[self.by])
@@ -1714,7 +1740,10 @@ class Plotter:
         self._store_plot_kwargs(ax, plot_dict)
         if self.by is not None:
             if self.by not in self.df.columns:
-                raise KeyError(f"Plotter: column '{self.by}' for 'by' not found in DataFrame")
+                raise KeyError(
+                    f"Plotter: column '{self.by}' for 'by' not found in DataFrame"
+                    f"{_format_column_hint(self.by, list(self.df.columns))}"
+                )
             sub = self.df[[self.by, self.column]].copy()
             if self.dropna:
                 sub = sub.dropna(subset=[self.by])

@@ -52,6 +52,8 @@ CHEATSHEET_TEXT = """\
   pytae data.parquet -mutate "kg = body_mass_g / 1000, lbs = kg * 2.20462"
   pytae data.parquet -mutate "size = if_else(body_mass_g > 4000, 'Large', 'Small')"
   pytae data.parquet -mutate "tier = case_when(body_mass_g > 5000, 'H', body_mass_g > 3500, 'M', default='L')"
+  pytae data.parquet -mutate "band = cut(age, [18, 35, 65], ['<18', '18-34', '35-64', '65+'], left_closed=True)"
+  pytae data.parquet -mutate "mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])"
   pytae data.parquet -mutate "is_gentoo = map(species, {'Gentoo': True}, default=False)"
   pytae data.parquet -mutate "region = map(island, {'Biscoe': 'South'}, default='Other')"
   pytae data.parquet -mutate "species_lower = species.str.lower()"
@@ -74,7 +76,7 @@ CHEATSHEET_TEXT = """\
   pytae data.parquet -freq species -bar                           # ASCII bar chart
   pytae data.parquet -hist body_mass_g                            # Histogram
   pytae data.parquet -hist body_mass_g:20                         # 20-bin histogram
-  pytae data.parquet -scatter "bill_length_mm,bill_depth_mm"     # ASCII scatter
+  pytae data.parquet -scatter "bill_length_mm:bill_depth_mm"     # ASCII scatter
   pytae data.parquet -corr                                        # Correlation matrix
   pytae data.parquet -by species -agg "avg=mean(body_mass_g)" \\
     -plot "kind=bar, x=species, y=avg" -o chart.png                # PNG figure
@@ -118,6 +120,7 @@ CHEATSHEET_TEXT = """\
   pytae baseline.parquet -diff current.parquet                    # Schema + cell diff
   pytae baseline.parquet -diff current.parquet -tol 1e-4          # Numerical tolerance
   pytae baseline.parquet -diff "current.parquet,on=id,tol=1e-4"   # Key-aligned row diff
+  pytae baseline.parquet -diff "current.parquet,on=id,rows" -o diff.parquet # Export diff rows
   pytae left.csv -diff right.csv -dlim "," -tol 0.001
 
 11. 🚰 UNIX SHELL PIPING
@@ -138,34 +141,24 @@ CHEATSHEET_TEXT = """\
   pytae sales.parquet -alias "customer=company, rep=name" -seed 42 # Readable deterministic aliases
   pytae hashed.parquet -mutate "disp = cust" -alias "disp=company" -seed 42 # Keep hash + add readable alias
 
-13. 💬 IPYTHON & JUPYTER WORKBENCH (import pytae as pt)
+13. 🖥️ INTERACTIVE TERMINAL DATA EXPLORER (-i)
 --------------------------------------------------------------------------------
-  # Inside IPython or Jupyter — magics activate automatically on import:
-  import pytae as pt
-  df = pt.sample("penguins")                         # Or: df = %pt sales.parquet
-  heavy = %pt df -filter "body_mass_g > 4000"        # Full CLI in-process (immutable)
-  joined = %pt df1 -join "right=df2, on=id, how=left"# In-memory multi-table join/concat
-  %%pt summary                                       # Multi-line pipeline cell magic
-  %%pt top_rows -sql                                 # Multi-line SQL across all live DataFrames
-  %pt -doc "diff on key"                             # In-process offline documentation search
-  %pt df -browse                                     # Interactive terminal TUI table browser
-  %checkpoint raw                                    # Ephemeral IPC snapshot (0 MB RAM)
-  %checkpoint diff df raw                            # Diff table vs checkpoint
-  %restore [raw]                                     # Strict DataFrame rollback + OS RSS trim
-  %status [df | checkpoint] [-v]                     # Tables, RAM, checkpoints, RSS, settings
-  %free [df1 | -df | -vars | *]                      # Delete DFs/vars, scrub Out/_ & trim RAM (keeps imports)
-  %set max_rows=20 float_precision=2 comma=true      # Display formatting (`%set save` persists)
-  %export analysis.py                                # Clean runnable .py or .ipynb (prunes errors/rollbacks)
-  %exit -s [analysis.py]                             # Export session and exit IPython
-  %run -i analysis.py                                # Built-in IPython: load vars/DFs from .py/.ipynb silently
-  # From the terminal — inspect, search, export, or reload past IPython sessions:
-  pytae -history [-n 50]                             # List recent IPython sessions
-  pytae -history 42 [-clean]                         # View session 42 (raw or cleaned Python)
-  pytae -history -search "penguins"                  # Search across all IPython sessions
-  pytae -history 42 -o analysis.py                   # Export session 42 to .py or .ipynb
-  pytae -history 42 -load                            # Load cleaned session 42 into IPython (populates %history)
-  pytae analysis.py -load                            # Load a .py or .ipynb file into IPython (populates %history)
-  pytae -history -db <path> | -set-db <path|reset>   # One-off or persistent history.sqlite path
+  pytae -i                                                        # Launch empty explorer (load files via ':')
+  pytae data.parquet -i                                           # Launch interactive explorer
+  pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer (Tab / Shift+Tab / o)
+  # Inside -i:
+  #   Arrows / h,j,k,l / [,]  : Move cursor ([ / ] page cols; g corners; G jump row,col; Enter peeks cell)
+  #   Tab / Shift+Tab / o     : Switch real tables (Tab/Shift+Tab) or toggle '>' output tab (o)
+  #   : / Ctrl+w / Esc        : 60/40 pytae> Terminal + Variables HUD (:), focus Table (Ctrl+w), 100% Table (Esc)
+  #   v                       : Cycle Block -> Row -> Col -> Off + live Count/Sum/Avg (Esc snaps to anchor)
+  #   c / a / E / Ctrl+y      : Copy cell/selection (+headers), all (+headers), export raw (E), copy CLI (Ctrl+y)
+  #   / / n / N               : Find (abc | "exact" | ~regex | null; Tab cycles col -> all -> header)
+  #   f / F, s / S            : Quick AND-stacked cell filter (f/F) and cumulative multi-col sort (s/S)
+  #   i / z                   : Column stats drawer (2x i: full freq/hist in '>') and column zoom (z)
+  #   , / p / m / . / t / 0   : Per-tab formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, 0 reset to original)
+  #   X                       : Clear '>' output or close active table tab & release OS RAM
+  #   ?                       : Toggle quick-help drawer
+  #   qq / :q                 : Press q twice (or ':q' in : terminal) to exit (Esc, Ctrl+c, Ctrl+z never exit)
 
 14. 📖 DOCUMENTATION SEARCH & MCP SERVER (-doc, -mcp)
 --------------------------------------------------------------------------------

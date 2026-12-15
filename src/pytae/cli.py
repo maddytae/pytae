@@ -189,12 +189,10 @@ _CLI_FLAGS = {
     "-facet",
     "-plot",
     "-set",
-    "-browse",
+    "-i",
     "-doc",
     "-mcp",
     "-check",
-    "-history",
-    "-load",
 }
 
 
@@ -334,7 +332,11 @@ class PytaeParser(argparse.ArgumentParser):
         if args is None:
             args = sys.argv[1:]
         args_list = list(args)
+        skip_next = False
         for arg in args_list:
+            if skip_next:
+                skip_next = False
+                continue
             if arg.startswith("--"):
                 base = arg.split("=")[0]
                 single_name = "-" + base.lstrip("-")
@@ -344,6 +346,10 @@ class PytaeParser(argparse.ArgumentParser):
                     self.error(f"'{arg}' uses double hyphens; pytae uses single hyphen '{single_name}'.")
                 else:
                     self.error(f"'{arg}' is not recognized; pytae flags use single hyphen (e.g. '{single_name}').")
+            elif arg.startswith("-") and "=" not in arg:
+                act = self._option_string_actions.get(arg)
+                if act is not None and act.nargs != 0:
+                    skip_next = True
         normalized = _normalize_cli_args(args_list)
         return super().parse_known_args(normalized, namespace)
 
@@ -443,10 +449,10 @@ def build_parser(exit_on_error: bool = True) -> argparse.ArgumentParser:
         help="print pandas describe() summary (count/mean/std/min/quartiles/max)",
     )
     parser.add_argument(
-        "-browse",
-        dest="browse",
+        "-i",
+        dest="interactive",
         action=_OrderedFlag,
-        help="launch interactive terminal data grid browser with sticky headers and live sorting",
+        help="launch interactive terminal data explorer with multi-file tabs, live ':' CLI prompt, range copy, and stats",
     )
     parser.add_argument(
         "-glimpse",
@@ -1034,38 +1040,17 @@ def main(argv: list[str] | None = None) -> int:
         return run_mcp_server()
 
     # Retired REPL / .pt script flags
-    if raw_argv and raw_argv[0] in ("-i", "--interactive", "-interactive", "-repl", "--repl"):
+    if raw_argv and raw_argv[0] in ("--interactive", "-interactive", "-repl", "--repl"):
         parser = build_parser()
-        parser.error("'pytae -i' has been retired; use IPython with 'import pytae as pt'.")
+        parser.error("The standalone REPL has been retired; use 'pytae <path> -i' for interactive exploration.")
 
     if raw_argv and raw_argv[0] in ("-run", "--run"):
         parser = build_parser()
         parser.error("'.pt' scripts and '-run' have been retired; use Python scripts ('.py') or IPython ('%export').")
 
     if raw_argv and raw_argv[0] in ("-save", "--save"):
-        sys.stderr.write("pytae error: '-save' is not a CLI option; use '-o <file>' or '%export' in IPython.\n")
+        sys.stderr.write("pytae error: '-save' is not a CLI option; use '-o <file>'.\n")
         return 1
-
-    if raw_argv and raw_argv[0] in ("-history", "--history"):
-        from pytae.workbench import run_cli_history
-
-        return run_cli_history(raw_argv[1:])
-
-    if len(raw_argv) == 2 and raw_argv[1] in ("-load", "--load") and not raw_argv[0].startswith("-"):
-        from pytae.workbench import run_cli_load
-
-        return run_cli_load(raw_argv[0])
-
-    if raw_argv and raw_argv[0] in ("-load", "--load"):
-        parser = build_parser()
-        parser.error(
-            "put the target before '-load' (e.g. 'pytae analysis.py -load', 'pytae analysis.ipynb -load', "
-            "or 'pytae -history <id> -load')."
-        )
-
-    if raw_argv and raw_argv[0] in ("-export", "--export"):
-        parser = build_parser()
-        parser.error("'-export' has been removed; use 'pytae -history [id|~1] -o <out.py|out.ipynb>' instead.")
 
     if len(raw_argv) == 1 and raw_argv[0].lower().endswith(".py"):
         sys.stderr.write(f"pytae error: '{raw_argv[0]}' is a Python script; run with 'python {raw_argv[0]}'.\n")
@@ -1091,9 +1076,11 @@ def main(argv: list[str] | None = None) -> int:
         (("-od",), "'-od' is not recognized; use '-out_dir <dir>' instead"),
         (("-out-dir",), "'-out-dir' is not recognized; use '-out_dir <dir>' instead"),
         (("-examples",), "'-examples' is not recognized; use '-cheatsheet' instead"),
+        (("-browse",), "'-browse' has been retired; use '-i' instead"),
+        (("-explore",), "'-explore' has been renamed to '-i'"),
         (("-limit",), "'-limit' is not recognized; use '-nrows <N>' instead"),
         (("-tolerance",), "'-tolerance' is not recognized; use '-tol <threshold>' instead"),
-        (("-i", "-repl", "-interactive"), "The standalone REPL has been retired; use IPython with 'import pytae as pt'"),
+        (("-repl", "-interactive"), "The standalone REPL has been retired; use 'pytae <path> -i' instead"),
         (("-query",), "'-query' has been removed; use '-filter' instead"),
         (("-qry",), "'-qry' has been removed; use '-filter' instead"),
         (("-unique",), "'-unique' has been removed; use '-distinct' instead"),
@@ -1141,11 +1128,25 @@ def main(argv: list[str] | None = None) -> int:
             "'-diff_schema' is not recognized; use '-diff \"<target>,schema\"' instead",
         ),
     ]
+    # Check retired flags only on actual flag positions (skip values of preceding option flags)
+    flag_position_tokens: list[str] = []
+    skip_val = False
+    for tok in raw_argv:
+        if skip_val:
+            skip_val = False
+            continue
+        flag_position_tokens.append(tok)
+        if tok.startswith("-") and "=" not in tok:
+            act = parser._option_string_actions.get(tok)
+            if act is not None and act.nargs not in (0, "?"):
+                skip_val = True
     for aliases, msg in retired_redirects:
-        if any(arg in aliases or any(arg.startswith(f"{a}=") for a in aliases) for arg in raw_argv):
+        if any(arg in aliases or any(arg.startswith(f"{a}=") for a in aliases) for arg in flag_position_tokens):
             parser.error(msg)
 
     args, extras = parser.parse_known_args(argv)
+    if args.interactive and args.output:
+        parser.error("-i cannot be combined with -o; export inside -i with E or -o in ':'")
     if extras:
         path_extras = [e for e in extras if _is_path_like(e)]
         if path_extras:
@@ -1174,8 +1175,13 @@ def main(argv: list[str] | None = None) -> int:
 
     op_order = getattr(args, "op_order", [])
     last_idx = len(op_order) - 1
+    diff_produces_df = False
+    if "diff" in op_order:
+        from pytae.cli_run import _diff_spec_wants_rows
+
+        diff_produces_df = _diff_spec_wants_rows(str(args.diff or ""))
     for idx, op in enumerate(op_order):
-        if op in NON_DF_TERMINAL_OPS and idx != last_idx:
+        if op in NON_DF_TERMINAL_OPS and not (op == "diff" and diff_produces_df) and idx != last_idx:
             parser.error(
                 f"-{op} does not return a DataFrame/Series, so no flag may follow it "
                 f"(except '-o clip'; matches pandas: you can't chain another call off "
@@ -1199,22 +1205,35 @@ def main(argv: list[str] | None = None) -> int:
         args.out_dir.mkdir(parents=True, exist_ok=True)
 
     if is_file and any(op in NON_DF_TERMINAL_OPS for op in op_order):
-        bad_op = next(op for op in op_order if op in NON_DF_TERMINAL_OPS)
-        parser.error(
-            f"-{bad_op} does not produce a tabular DataFrame, so it cannot be exported to a file; "
-            f"use '-o clip' or view in terminal"
-        )
+        from pytae.cli_run import _diff_spec_wants_rows
+
+        non_df_ops = [
+            op
+            for op in op_order
+            if op in NON_DF_TERMINAL_OPS and not (op == "diff" and _diff_spec_wants_rows(str(args.diff or "")))
+        ]
+        if non_df_ops:
+            bad_op = non_df_ops[0]
+            parser.error(
+                f"-{bad_op} does not produce a tabular DataFrame, so it cannot be exported to a file; "
+                f"use '-o clip' or view in terminal"
+            )
 
     raw_paths = args.path if isinstance(args.path, list) else ([args.path] if args.path else [])
 
     if not raw_paths:
+        if args.interactive:
+            from pytae.explore import explore_dataframe
+
+            explore_dataframe(None, title="pytae", allow_empty=True)
+            return 0
         if _is_stdin_piped():
             raw_paths = ["-"]
             args.path = ["-"]
         else:
             parser.error("the following arguments are required: path")
 
-    is_relational = bool(args.join or args.concat or (args.sql and len(raw_paths) > 1))
+    is_relational = bool(args.join or args.concat or ((args.sql or args.interactive) and len(raw_paths) > 1))
 
     if args.meta and (is_relational or len(raw_paths) > 1):
         parser.error("-meta cannot be used with multiple files")
@@ -1223,8 +1242,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.concat and len(raw_paths) < 2 and not any(ch in str(raw_paths[0]) for ch in "*?["):
         parser.error("-concat requires at least two input tables")
     if is_relational:
-        if not op_order or op_order[0] not in ("join", "sql", "concat"):
-            parser.error("multi-table mode requires -join, -concat, or -sql as its first operation")
+        if not op_order or op_order[0] not in ("join", "sql", "concat", "interactive"):
+            parser.error("multi-table mode requires -join, -concat, -sql, or -i as its first operation")
         if is_file and out_target is not None and out_target.lower() in _FORMAT_SHORTHANDS:
             parser.error(f"-o {out_target}: in multi-table mode, an explicit output file path is required")
 
@@ -1236,7 +1255,7 @@ def main(argv: list[str] | None = None) -> int:
             args.nulls,
             args.schema,
             args.describe,
-            args.browse,
+            args.interactive,
             args.glimpse,
             args.distinct is not None,
             args.dups is not None,
@@ -1288,7 +1307,7 @@ def main(argv: list[str] | None = None) -> int:
             args.nulls,
             args.schema,
             args.describe,
-            args.browse,
+            args.interactive,
             show_all,
             args.distinct is not None,
             args.dups is not None,
@@ -1398,6 +1417,7 @@ def main(argv: list[str] | None = None) -> int:
         if is_relational:
             global_opts, targeted_opts = parse_reader_opts(getattr(args, "opts", None))
             frames: dict[str, Any] = {}
+            frame_sources: dict[str, str] = {}
             aliases_seen: set[str] = set()
             for raw_tok in raw_paths:
                 try:
@@ -1456,6 +1476,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     else:
                         frames[alias] = reader.to_polars(nrows=args.nrows)
+                    frame_sources[alias] = str(entry_path)
                 except UnicodeError as exc:
                     parser.error(_encoding_error_message(entry_path, args.encoding, exc))
                 except Exception as exc:
@@ -1466,6 +1487,7 @@ def main(argv: list[str] | None = None) -> int:
                             )
                         )
                     parser.error(str(exc))
+            args._table_sources = frame_sources
             failed = _process_path(
                 None,
                 args,
@@ -1493,6 +1515,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     t = parse_input_target(raw_paths[idx_p])
                     opts.update(targeted_opts.get(t["alias"], {}))
+                    args._table_name = t["alias"]
                 except ValueError as exc:
                     parser.error(str(exc))
             try:

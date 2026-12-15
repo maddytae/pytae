@@ -1,0 +1,244 @@
+"""Pure ANSI rendering components (tab bar, help ribbon, Variables HUD, quick-help drawer)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import polars as pl
+
+from .formatting import _format_mem_size
+from .themes import (
+    _DEFAULT_BANNER_STYLES,
+    _DEFAULT_THEME,
+    _OUTPUT_TAB,
+    _BannerStyles,
+    _Theme,
+)
+
+
+def _format_tab_bar(tab_names: list[str], active_idx: int, max_chars: int = 44) -> str:
+    """Render compact tab indicators like ``▸ord | cust | out`` with windowing for many tabs."""
+    parts = [f"▸{name}" if i == active_idx else name for i, name in enumerate(tab_names)]
+    sep = " | "
+    full = sep.join(parts)
+    if len(full) <= max_chars:
+        return full
+    # Window around active tab when many tables are loaded
+    active_part = parts[active_idx]
+    left_parts: list[str] = []
+    right_parts: list[str] = []
+    used = len(active_part) + 12  # reserve space for count/ellipsis
+    li, ri = active_idx - 1, active_idx + 1
+    while li >= 0 or ri < len(parts):
+        progressed = False
+        if ri < len(parts) and used + len(parts[ri]) + len(sep) <= max_chars:
+            right_parts.append(parts[ri])
+            used += len(parts[ri]) + len(sep)
+            ri += 1
+            progressed = True
+        if li >= 0 and used + len(parts[li]) + len(sep) <= max_chars:
+            left_parts.insert(0, parts[li])
+            used += len(parts[li]) + len(sep)
+            li -= 1
+            progressed = True
+        if not progressed:
+            break
+    prefix = "… | " if li >= 0 else ""
+    suffix = " | …" if ri < len(parts) else ""
+    mid = sep.join([*left_parts, active_part, *right_parts])
+    return f"{prefix}{mid}{suffix} ({active_idx + 1}/{len(tab_names)})"
+
+
+def _format_tab_bar_ansi(
+    tab_names: list[str],
+    active_idx: int,
+    theme: _Theme,
+    max_chars: int = 48,
+    *,
+    pane_focused: bool = True,
+    banner_styles: _BannerStyles | None = None,
+) -> tuple[str, int]:
+    """Render a 1-row ANSI tab bar with active tab pill consistent across all tabs.
+
+    When *pane_focused* is False (Terminal pane has focus), the active tab renders with a calm
+    bold cue so only the focused pane's pill lights up brightly.
+
+    Returns ``(ansi_text, plain_visual_width)``.
+    """
+    if not tab_names:
+        return "", 0
+    bs = banner_styles or _DEFAULT_BANNER_STYLES
+    reg_active_style = bs.tab_active if pane_focused else bs.tab_target
+    inactive_style = bs.tab_inactive
+
+    def _style_tab(lbl: str, is_active: bool) -> str:
+        st = reg_active_style if is_active else inactive_style
+        return f"{st}{lbl}\x1b[0m{bs.base}"
+
+    if len(tab_names) == 1:
+        lbl = f" {tab_names[0]} "
+        return _style_tab(lbl, active_idx == 0), len(lbl)
+
+    labels = [f" {name} " for name in tab_names]
+
+    # Window outward from active_idx (or 0 if none active) so active tab is always visible
+    anchor_idx = active_idx if 0 <= active_idx < len(labels) else 0
+    chosen: list[int] = [anchor_idx]
+    used_w = len(labels[anchor_idx])
+    li, ri = anchor_idx - 1, anchor_idx + 1
+    while li >= 0 or ri < len(labels):
+        progressed = False
+        if ri < len(labels) and used_w + 1 + len(labels[ri]) <= max_chars - 4:
+            chosen.append(ri)
+            used_w += 1 + len(labels[ri])
+            ri += 1
+            progressed = True
+        if li >= 0 and used_w + 1 + len(labels[li]) <= max_chars - 4:
+            chosen.insert(0, li)
+            used_w += 1 + len(labels[li])
+            li -= 1
+            progressed = True
+        if not progressed:
+            break
+
+    has_left = chosen[0] > 0
+    has_right = chosen[-1] < len(labels) - 1
+    parts_ansi: list[str] = []
+    vis_w = 0
+    if has_left:
+        parts_ansi.append("…│")
+        vis_w += 2
+    for pos, idx_t in enumerate(chosen):
+        if pos > 0:
+            parts_ansi.append("│")
+            vis_w += 1
+        lbl = labels[idx_t]
+        parts_ansi.append(_style_tab(lbl, idx_t == active_idx))
+        vis_w += len(lbl)
+    if has_right:
+        parts_ansi.append("│…")
+        vis_w += 2
+    return "".join(parts_ansi), vis_w
+
+
+def _format_help_ribbon(
+    items: list[tuple[str, str]],
+    tail_items: list[tuple[str, str]],
+    term_w: int,
+    theme: _Theme | None = None,
+) -> str:
+    """Render a clean pipe-separated bottom help ribbon with themed keys and pinned tail items."""
+    th = theme or _DEFAULT_THEME
+    sep_plain = " | "
+    sep_ansi = f"{th.ribbon_lbl} | "
+
+    def _fmt(pair: tuple[str, str]) -> tuple[str, int]:
+        k, lbl = pair
+        return f"{th.ribbon_key}{k}{th.ribbon_lbl} {lbl}", len(k) + 1 + len(lbl)
+
+    tail_rendered = [_fmt(p) for p in tail_items]
+    tail_w = sum(w for _, w in tail_rendered) + len(sep_plain) * max(0, len(tail_rendered) - 1)
+
+    chosen: list[tuple[str, int]] = []
+    used_w = 1  # leading space
+    for pair in items:
+        ansi_s, w = _fmt(pair)
+        add_w = w + (len(sep_plain) if chosen else 0)
+        reserve = (len(sep_plain) + tail_w) if tail_rendered else 0
+        if used_w + add_w + reserve <= term_w:
+            chosen.append((ansi_s, w))
+            used_w += add_w
+
+    all_parts = [s for s, _ in chosen] + [s for s, _ in tail_rendered]
+    vis_w = 1 + sum(w for _, w in chosen) + sum(w for _, w in tail_rendered) + len(sep_plain) * max(0, len(all_parts) - 1)
+    pad = " " * max(0, term_w - vis_w)
+    return " " + sep_ansi.join(all_parts) + th.ribbon_lbl + pad + "\x1b[0m"
+
+
+
+def _build_variables_pane_lines(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    pane_w: int,
+) -> list[tuple[str, bool]]:
+    """Build `(text, is_dim)` rows for the 25% right-hand Variables explorer (header lives on unified banner)."""
+    import types
+
+    rows: list[tuple[str, bool]] = []
+    shown_names: set[str] = set()
+
+    # 1. All session tables (real tables first, then [output] if non-empty)
+    for t_name in tab_names:
+        t_df = tab_frames.get(t_name)
+        if t_df is None:
+            continue
+        if t_name == _OUTPUT_TAB and t_df.shape == (0, 0):
+            continue
+        shown_names.add(t_name)
+        r_n, c_n = t_df.shape
+        mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
+        meta = f"{r_n:,}x{c_n} {mem_s}"
+        name_budget = max(6, pane_w - len(meta) - 1)
+        disp_n = t_name if len(t_name) <= name_budget else (t_name[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_n) - len(meta))
+        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], False))
+
+    # 2. All %py session variables (scalars/collections first, imported modules last)
+    skip_keys = {"pt", "pl", "df", "__builtins__"}
+    var_entries: list[tuple[str, str]] = []
+    mod_entries: list[tuple[str, str]] = []
+    for k, v in py_ns.items():
+        if k in skip_keys or k in shown_names or k.startswith("_"):
+            continue
+        if isinstance(v, types.ModuleType):
+            mod_entries.append((k, "mod"))
+        elif callable(v):
+            mod_entries.append((k, "fn"))
+        elif isinstance(v, (list, tuple, set, dict)):
+            var_entries.append((k, f"{type(v).__name__}[{len(v)}]"))
+        elif isinstance(v, bool):
+            var_entries.append((k, f"bool {v}"))
+        elif isinstance(v, (int, float)):
+            var_entries.append((k, f"{type(v).__name__} {v:g}"))
+        elif isinstance(v, str):
+            v_s = v if len(v) <= 10 else v[:9] + "…"
+            var_entries.append((k, f"str {v_s!r}"))
+        else:
+            var_entries.append((k, type(v).__name__))
+
+    for k, meta in var_entries:
+        name_budget = max(6, pane_w - len(meta) - 1)
+        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_k) - len(meta))
+        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], False))
+    for k, meta in mod_entries:
+        name_budget = max(6, pane_w - len(meta) - 1)
+        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_k) - len(meta))
+        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], True))
+
+    if not rows:
+        rows.append(("(empty)", True))
+    return rows
+
+
+def _format_help_overlay() -> list[str]:
+    """Build a compact quick-help drawer for `?` inside `pytae -i`."""
+    return [
+        " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
+        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
+        " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   X close/clear",
+        ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
+        " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
+        " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
+        " Select: v cycle Block / Row / Col (+ Arrows)   Esc snap back to anchor",
+        " Copy:   c cell or selection (with headers)   a all rows (with headers)   E export   Ctrl+y CLI",
+        " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
+        "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
+        "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
+        "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
+        " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
+    ]
+
+

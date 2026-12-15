@@ -2,7 +2,103 @@
 
 All notable changes to this project are documented in this file.
 
-## [Unreleased]
+## [4.0.3] - 2026-12-14
+
+### Added
+- **Interactive Explorer (`pytae -i`) Dual-Pane Workbench & UX Overhaul (`src/pytae/explore/`)**:
+  - **60/40 Split-Pane Workbench with Live `Variables` HUD:** Pressing `:` opens a 60% table / 40% terminal split with a live 25% `Variables` explorer listing all open tables (dimensions & RAM) and `%py` scalars/collections/functions/modules. Explicit focus separation via `:` (Terminal), `Ctrl+w` (Table keeping split & draft open), and `Esc` (100% Table view).
+  - **Pinned `>` Output Tab & Persistent `%py` / `%sql` / `@var`:** Toggle the pinned `>` output tab with `o`; run persistent `%py` blocks (DataFrames auto-open as tabs, `del x` removes variables), quote-free multi-line `%sql` across all open tabs, and `@var` expansion/inspection directly in `>`.
+  - **Quick Filter (`f`/`F`), Cumulative Sort (`s`/`S`), & CLI Export (`Ctrl+y`):** AND-stacked quick cell filtering (`==` → `!=` keeping nulls → remove, with 0-row undo hint) and cumulative multi-column sorting (`▲1`/`▼2`) with a live multi-line (up to 3 lines) runnable `-filter ... -arrange ...` status bar and 1-line `Ctrl+y` clipboard copy.
+  - **Streamlined Selection (`v`) & Copy (`c` / `a`):** `v` cycles **Block → Full Row → Full Column → Off** with monochrome light-grey highlighting and live `Count`/`Sum`/`Avg`; `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers), and `Esc` snaps back to the anchor cell.
+  - **Personal Banner Colors (`banner_color` / `banner_text_color`):** Set hex accent colors directly from `pytae>` (e.g. `banner_color = '#54B949'`, `banner_text_color = '#FFFFFF'`, or `default`) persisted to `~/.pytae/config.json` with automatic luminance-based text contrast.
+  - **Full `!shell` Output & `!history`:** Removed the 12-line truncation on `!cmd` (streams up to 10,000 lines directly into `>`), added native `!history` / `!history N` reading `$HISTFILE` / `~/.zsh_history` / `~/.bash_history`, and kept `!cd` silent in place.
+  - **Accident-Proof Exit (`qq` / `:q`):** Table mode exits only on `qq` (any other key cancels without running a table action), Terminal mode exits on `:q` (not saved to history), and `Ctrl+c`, `Ctrl+z`, `Ctrl+\`, `Esc` never exit accidentally.
+  - **Real OS RAM Release on `X`:** Closing a tab with `X` drops all container/namespace references and triggers OS heap reclamation (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + `SetProcessWorkingSetSize`).
+  - **Universal View Reset (`0`):** Resets focused column format on 1st press and all formats, quick filters, sorts, and zoom back to the table's original state on 2nd press.
+- **Interactive Explorer Guide (`docs/interactive.md`):** Added comprehensive top-level documentation for `pytae -i`, linked from `readme.md`, `docs/cli_cheatsheet.md`, `docs/pytae.md`, and the Copilot reference.
+
+### Changed & Removed
+- **Modularized `src/pytae/explore/`:** Split the ~2,200-line monolith into focused modules (`app.py`, `terminal.py`, `state.py`, `render.py`, `cmd_handlers.py`, `table_handlers.py`, `execution.py`, `formatting.py`, `themes.py`, `ui.py`).
+- **Simplified TUI & CLI Surface:** Dropped `themes.json` theme switching (replaced by light/dark-adaptive default styling + optional `banner_color`/`banner_text_color`), SGR mouse capture (restoring native terminal selection/scroll), `Shift+Arrow` selection (`v` is the sole cross-platform path), Table-mode `Ctrl+r`, leftover Pandas-era raw-file fallback branches, and rejected `-i` combined with `-o` up front.
+
+### Fixed
+- Fixed `render_frame` emitting `\x1b[J` after repositioning the cursor to `pytae>` (and `Ctrl+r` history search), which erased row 2+ of the `Variables` pane and history match previews.
+- Fixed stale column formats (e.g. `t` UPPER) leaking onto subsequent command outputs written to `>`.
+- Hardened real-TTY input handling (SS3 arrows, multi-byte UTF-8, EOF/EIO recovery, disabled `VSUSP`/`VQUIT`/`VDSUSP`).
+- Resolved audited bugs across CLI parsing/flag validation, readers, engine expressions, and `alias`/`mask` (backed by new regression tests in `tests/test_audit_regressions.py` and real-TTY PTY/msvcrt tests in `tests/test_explore.py`).
+
+## [4.0.2] - 2026-12-09
+
+### Added
+- **Polars-Native Binning (`cut()` & `qcut()` in `src/pytae/engine/expr.py`)**:
+  - Added `cut(x, breaks, labels=None, left_closed=False)` for fixed-boundary binning and `qcut(x, quantiles, labels=None, left_closed=False, allow_duplicates=True)` for quantile/equal-frequency binning inside `mutate()` and `-mutate` (including `.by()` / `-by` grouped windowing, `NaN` → `null` handling, and clear validation errors).
+- **Interactive `-i` Formatting, WYSIWYG Copy, Live Selection Math & Live Reload (`src/pytae/explore.py`, `cli.py`, `cli_run.py`)**:
+  - **Per-tab, per-column instant display formatting** (all single-keystroke, isolated per tab):
+    - `,` — toggle thousands-comma grouping on focused numeric column
+    - `p` — cycle `raw → % (×100) → bps (×10,000) → raw` on focused numeric column
+    - `m` — cycle scale `raw → K → M → B → raw` on focused numeric column
+    - `.` — cycle decimal precision `raw → 0dp → 1dp → … → 6dp → raw` on focused numeric column
+    - `t` — cycle text case `raw → UPPER → lower → Proper → raw` (auto-trimmed when active; `raw` stays untrimmed to keep whitespace issues visible)
+    - `0` — universal format reset (1st tap resets focused column; 2nd tap or when focused column is already raw resets all columns in the active tab)
+  - **WYSIWYG clipboard copy (`c`/`C`, `r`/`R`, `a`/`A`):** Copies formatted values exactly as displayed on screen (zero-cost Rust fast path when unformatted; CLI `-o clip` remains raw).
+  - **Live selection math:** Selecting any range with `v` + Arrows or `Shift+Arrows` shows live `Selection: N cells | Count: K | Sum: ... | Avg: ...` on the bottom status bar.
+  - **`Ctrl+l` live reload:** Re-reads the active tab's backing file from disk (or re-runs `[out]` if active) without restarting `-i`.
+
+## [4.0.1] - 2026-12-08
+
+### Added & Improved
+- **Fail-Proof Cross-Platform Path Resolution (`resolve_input_path` in `cli_parsing.py`, `readers.py`, `_cli_eval.py`, `explore.py`)**:
+  - Automatically recovers Git Bash double-quote-collapsed UNC paths (`"\server\share\file.parquet"` → `"\\server\share\file.parquet"`), forward-slash UNC (`//server/share/...`), MSYS2-prefixed UNC (`C:/Program Files/Git/server/share/...`), relative Windows backslashes on macOS/Linux (`subdir\file.parquet`), `~` home expansion on CMD, and `$VAR`/`%VAR%` env vars.
+  - Added backslash-safe `_split_cli_tokens()` in `_cli_eval.py` so Windows/UNC backslashes are preserved inside `pytae -i` `:` commands and `pt.eval_cli()`.
+- **Interactive `-i` UX Polish (`src/pytae/explore.py`, `cli.py`, `cli_run.py`)**:
+  - Added **`Ctrl+r`** reverse history search inside `:` across the 10,000-entry persisted history (`Enter` selects, `Ctrl+r`/`↑`/`↓` cycles matches, `Esc` cancels).
+  - Added **`<` / `>`** horizontal page-scrolling for wide tables.
+  - Expanded `:` command pane to a **50/50 split** with the table (`Esc` returns to 100% table view).
+  - Compacted top banner to show table alias or filename stem only (`sales`, never the full path), live column position `(n r x m c, size, col k/m)`, and `· Sort: col(asc|desc)` only when sorted so `|` is reserved exclusively for separating tabs.
+
+### Fixed
+- Fixed `_run_pipeline_cmd` in `src/pytae/explore.py` overwriting a user table named `data` with the active tab when running commands like `pytae[t]> t = data -pivot "..."`.
+
+## [4.0.0] - 2026-12-07
+
+### Added
+- **Interactive Terminal Mode (`pytae [files...] -i` in `src/pytae/explore.py`, `src/pytae/themes.json`, `cli.py`, `cli_run.py`)**:
+  - Replaced `-browse` with **`-i`** (CLI-only interactive terminal data explorer & live pipeline REPL), supporting single files, multi-file aliases (`pytae ord=orders.parquet cust=customers.csv -i`), and bare **`pytae -i`** (empty canvas launching straight into `pytae>` to run `!ls`, `!cd`, or load tables with `p = sample:penguins` / `df = file.parquet`).
+  - **Multi-table tabs & full RAM release:** Numbered `|`-separated tab bar (`PYTAE -i (default) :: ▸1:ord | 2:cust | 3:out`) with automatic windowing for 10+ tabs and per-tab RAM usage; switch tabs with **`Tab` / `Shift+Tab`** or **`1`–`9`**; close `[out]` safely with `x`, or close **any** tab (including the last remaining table) with `X` to immediately free its RAM (`gc.collect()`).
+  - **Persistent 75/25 `:` split-pane REPL:** `pytae>` reserves the bottom 25% of the terminal and stays open after running commands for rapid iteration (`Esc` returns focus to the full-screen table and saves any non-empty draft to history). Features locked target tab (`pytae[ord]>`), **`Ctrl+p` / `Ctrl+n`** to peek at other loaded tables without changing the target, **`Ctrl+y`** to copy the flattened command to clipboard (with macOS `VDSUSP` disabled), **Tab completion** for CLI flags, tab aliases, themes, and column names (including names with spaces), in-place editing on command errors, and **persistent 10,000-command `↑`/`↓` history** in `~/.pytae/history.json`.
+  - **3-scope `/` find & cell peek:** Press `/` to search values in the focused column, press `Tab` to cycle scopes (`Find in '<col>'` → `Find anywhere` → `Jump to column`), and `n`/`N` to cycle all matches (including substring column matches like `col_a` → `col_a_x`). Press `Enter` on any cell to peek its full untruncated value.
+  - **Full-UI Themes (`src/pytae/themes.json` & `~/.pytae/themes.json`):** Ships 8 built-in themes (`default`, `light`, `dark`, `mono`, `ocean`, `forest`, `amber`, `nord`) with bold column defaults, auto-seeded into `~/.pytae/themes.json` on first launch for user customization (readable color names + `#rrggbb` hex). Switch intentionally via **`: theme <name>`** (persisted in `~/.pytae/theme`, live-reloaded, and displayed in the top banner).
+  - **Mode-aware info bar & `?` quick-help drawer:** Clean `|`-separated bottom ribbon adapting to Table mode, `:` Command mode, and `/` Find mode, plus `?` to toggle a compact full keybinding cheat sheet.
+- **Standalone In-Process CLI Runner (`src/pytae/_cli_eval.py`)**:
+  - Extracted a lightweight, zero-IPython `eval_cli()` runner powering `pytae -i` (`:` live multi-line Pytae CLI prompt) and `pt.eval_cli()`.
+
+### Removed (Breaking)
+- **Retired IPython Workbench Extension & `ipython` Core Dependency**:
+  - Removed `src/pytae/ipython_ext.py`, `src/pytae/workbench/` (`%pt`/`%%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`), CLI `-history` and `-load`, `docs/ipython.md`, and the `ipython>=8.0.0` core dependency (~4,100 lines and ~15 transitive packages removed).
+  - `import pytae as pt` continues to work natively in Python, IPython, and Jupyter without custom magics, while **`pytae -i`** provides full interactive CLI exploration in the terminal.
+- **Retired `-browse`**: Redirects clearly to `-i`.
+
+## [3.15.5] - 2026-12-06
+
+### Added
+- **Interactive TUI Data Browser (`-browse` in `src/pytae/tui_browser.py`)**:
+  - Added live multi-line Pytae CLI command prompt (`:`, IPython-style double-Enter / `Ctrl+D` execution running any Pytae pipeline such as `-filter`, `-select`, `-distinct`, `-mutate`, `-by`/`-agg`, `-sql`, `-o` against the original raw table with full cursor editing and `↑`/`↓` command history).
+  - Added rectangular range selection (`Shift+Arrows` or `v` + arrows), symmetric clipboard copy (lowercase = data only, uppercase = with headers: `c`/`C` cell/col/selection, `r`/`R` row, `a`/`A` entire active/filtered table up to Excel's 1,048,576-row limit counting the header row), direct descending sort (`S`), inline column statistics popup (`i`), `x` view reset, and row/cell cursor highlighting.
+- **Polars-Native `-diff` / `pt.diff()` & Exportable Row-Level Diff (`as_df=True` / `,rows`)**:
+  - Rewrote `_compute_diff()` (`src/pytae/cli_run.py`) to run 100% natively in Polars (single-pass vectorized null counts, anti-join/inner-join key alignment, and vectorized tolerance comparisons), eliminating the Pandas conversion and memory spike on large datasets.
+  - Added row-level diff DataFrame output via `df.diff(other, ..., as_df=True)`, `pt.diff(..., as_df=True)`, and CLI `-diff "other.parquet,on=id,rows"` returning `_diff_status` (`added_in_left`, `removed_in_left`, `changed`), keys/`_row_idx`, `_diff_cols`, and side-by-side `<col>_left`/`<col>_right` columns — supporting `-o mismatches.parquet` export and downstream verb chaining (`-filter`, `-head`, `-arrange`).
+- **"Did You Mean?" Column Error Diagnostics (`src/pytae/_text.py`, `dataframe.py`, `engine/`, `plotting.py`, `cli_parsing.py`)**:
+  - Added unified case-insensitive + fuzzy column suggestion helper (`suggest_column` / `format_column_hint`) across `distinct`, `dups`, `outliers`, `dropna`, `fillna`, `rename`, `count`, `by`, `wide`, `complete`, `diff(on=...)`, `Plotter`, and CLI `unknown_columns_message`.
+- **Cross-Platform Path Resolution & Smart Export Pruning (`workbench/export.py`, `cli_parsing.py`)**:
+  - Added cross-platform runtime & export path resolution (Windows, Git Bash, WSL, Cygwin, macOS, Linux) and fixed-point smart export pruning with redundant re-read deduplication.
+
+### Changed & Improved
+- **Lazy `pandas` Import for Faster CLI Cold Start (`src/pytae/_pandas_compat.py`, `accessor.py`, `dataframe.py`, `readers.py`, `other_utilities.py`, `cli_pipeline.py`, `cli_run.py`)**:
+  - Removed eager top-level `import pandas` across core modules, cutting `import pytae` cold-start time by ~45% and keeping `pandas` unloaded for pure Polars Python and CLI pipelines.
+  - Added a self-removing `sys.meta_path` post-import hook in `src/pytae/accessor.py` so `df.pt` and Pandas testing interop (`assert_frame_equal`, `pd.melt`) still register automatically whether `pandas` is imported before or after `pytae`.
+- **Modular Polars Engine Package (`src/pytae/engine/`) & Expanded `mypy` Coverage (`pyproject.toml`)**:
+  - Split monolithic `src/pytae/polars_engine.py` (3,231 lines) into focused submodules (`engine/core.py`, `engine/filtering.py`, `engine/expr.py`, `engine/reshape.py`, `engine/relational.py`, `engine/__init__.py`) while keeping `src/pytae/polars_engine.py` as a 100% backward-compatible re-export facade.
+  - Resolved all type errors in the engine package and enabled strict `mypy` checking across `src/pytae/engine/` and `src/pytae/polars_engine.py`.
 
 ## [3.15.4] - 2026-12-01
 

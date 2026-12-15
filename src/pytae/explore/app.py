@@ -1,0 +1,237 @@
+"""Entrypoint and event loop for the terminal-native interactive data explorer (`pytae -i`)."""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from .cmd_handlers import handle_cmd_key, handle_submode_key
+from .execution import _extract_polars
+from .formatting import _default_clipboard_copy
+from .render import render_frame
+from .state import _ExploreState
+from .table_handlers import handle_table_key
+from .terminal import _decode_escape_seq, _open_terminal_reader, _release_os_memory
+from .themes import (
+    _EXCEL_MAX_ROWS,
+    _OUTPUT_TAB,
+    _default_config_path,
+    _default_history_path,
+    _load_banner_config,
+    _load_cmd_history,
+    _save_cmd_history,
+)
+
+__all__ = ["_decode_escape_seq", "_release_os_memory", "explore_dataframe"]
+
+
+def explore_dataframe(
+    df: Any,
+    title: str = "pytae",
+    output_fn: Callable[[str], None] = print,
+    *,
+    input_fn: Callable[[], str] | None = None,
+    clipboard_fn: Callable[[str], bool] | None = None,
+    max_copy_rows: int = _EXCEL_MAX_ROWS,
+    tables: dict[str, Any] | None = None,
+    allow_empty: bool = False,
+    history_path: Path | None = None,
+    config_path: Path | None = None,
+    table_sources: dict[str, str] | None = None,
+    start_in_cmd: bool = False,
+    consume_input: bool = False,
+) -> None:
+    """Launch full-screen alternate-screen interactive terminal data explorer (`pytae -i`)."""
+    tab_names: list[str] = []
+    tab_frames: dict[str, pl.DataFrame] = {}
+
+    if df is None:
+        if not allow_empty:
+            output_fn("pytae explore: no data to explore.")
+            return
+        active_tab_idx = 0
+        raw_df = pl.DataFrame()
+        title = "empty"
+    else:
+        if isinstance(df, dict):
+            if not df:
+                if not allow_empty:
+                    output_fn(f"{title}: empty table set")
+                    return
+                active_tab_idx = 0
+                raw_df = pl.DataFrame()
+                title = "empty"
+            else:
+                for tname, tobj in df.items():
+                    try:
+                        tab_frames[str(tname)] = _extract_polars(tobj)
+                        tab_names.append(str(tname))
+                    except Exception as exc:
+                        output_fn(f"pytae explore error: cannot convert table '{tname}': {exc}")
+                        return
+                active_tab_idx = 0
+                raw_df = tab_frames[tab_names[0]]
+                title = tab_names[0]
+        else:
+            try:
+                raw_df = _extract_polars(df)
+            except Exception as exc:
+                output_fn(f"pytae explore error: cannot convert object to table: {exc}")
+                return
+            if tables:
+                tab_names.append(title)
+                tab_frames[title] = raw_df
+                for tname, tobj in tables.items():
+                    if str(tname) not in tab_frames:
+                        try:
+                            tab_frames[str(tname)] = _extract_polars(tobj)
+                            tab_names.append(str(tname))
+                        except Exception:
+                            pass
+            else:
+                tab_names = [title]
+                tab_frames[title] = raw_df
+            active_tab_idx = 0
+
+    # Release caller container references so closing a tab with X immediately frees its RAM
+    if consume_input:
+        if isinstance(df, dict):
+            df.clear()
+        if isinstance(tables, dict):
+            tables.clear()
+    df = None
+    tables = None
+
+    raw_rows, total_cols = raw_df.shape
+    if not allow_empty and (raw_rows == 0 or total_cols == 0):
+        output_fn(f"{title}: empty table (0 rows x {total_cols} cols)")
+        return
+
+    # Fallback to static head preview when stdin/stdout is not an interactive TTY
+    if input_fn is None and (not sys.stdout.isatty() or not sys.stdin.isatty()):
+        if not tab_names:
+            output_fn("pytae -i: interactive terminal required.")
+            return
+        output_fn(f"--- {title} ({raw_rows:,} rows x {total_cols} cols) ---")
+        output_fn(str(raw_df.head(50)))
+        return
+
+    # Always keep the dedicated `>` output tab pinned at the far right
+    if _OUTPUT_TAB not in tab_frames:
+        tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+    if _OUTPUT_TAB not in tab_names:
+        tab_names.append(_OUTPUT_TAB)
+    if title == "empty":
+        title = _OUTPUT_TAB
+        active_tab_idx = tab_names.index(_OUTPUT_TAB)
+
+    real_tab_names = [t for t in tab_names if t != _OUTPUT_TAB]
+    resolved_hist_path = (
+        history_path if history_path is not None else (_default_history_path() if input_fn is None else None)
+    )
+    resolved_config_path = (
+        config_path if config_path is not None else (_default_config_path() if input_fn is None else None)
+    )
+    cmd_history = _load_cmd_history(resolved_hist_path)
+    initial_banner_color, initial_banner_text_color = _load_banner_config(resolved_config_path)
+    initial_hist_len = len(cmd_history)
+    cmd_mode = start_in_cmd or (not real_tab_names)
+    last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
+
+    st = _ExploreState(
+        tab_names=tab_names,
+        tab_frames=tab_frames,
+        title=title,
+        active_tab_idx=active_tab_idx,
+        raw_df=raw_df,
+        display_df=raw_df,
+        last_source_tab=last_source_tab,
+        cmd_target_tab=last_source_tab if real_tab_names else "",
+        cmd_mode=cmd_mode,
+        cmd_pane_open=cmd_mode,
+        cmd_history=cmd_history,
+        tab_sources=dict(table_sources) if table_sources else {},
+        notice_msg=(
+            "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls"
+            if not real_tab_names
+            else ""
+        ),
+        banner_color=initial_banner_color,
+        banner_text_color=initial_banner_text_color,
+        config_path=resolved_config_path,
+        grid_cursor_visible=not cmd_mode,
+    )
+    # Drop local refs so tab_frames owns the sole reference to initial DataFrames
+    del raw_df, tab_frames, tab_names
+
+    copy_fn = clipboard_fn or _default_clipboard_copy
+    restore_tty: Callable[[], None] = lambda: None
+    if input_fn is None:
+        try:
+            get_key, restore_tty = _open_terminal_reader()
+        except Exception:
+            output_fn(str(st.raw_df.head(50)))
+            return
+    else:
+        get_key = input_fn
+
+    try:
+        sys.stdout.write("\x1b[?1049h\x1b[2J\x1b[?25l")
+        sys.stdout.flush()
+
+        while True:
+            term_size = shutil.get_terminal_size((80, 24))
+            term_w = max(40, term_size.columns)
+            term_h = max(10, term_size.lines)
+            frame, visible_data_rows, visible_cols, max_row_offset, max_notice_lines = render_frame(
+                st, term_w, term_h
+            )
+            try:
+                sys.stdout.write(frame)
+                sys.stdout.flush()
+            except OSError:
+                break
+
+            try:
+                key = get_key()
+            except KeyboardInterrupt:
+                key = "ctrl_c"
+
+            if key == "eof":
+                break
+
+            if handle_submode_key(st, key, visible_data_rows):
+                continue
+            if st.cmd_mode:
+                if handle_cmd_key(st, key, copy_fn):
+                    break
+                continue
+            if handle_table_key(
+                st,
+                key,
+                visible_data_rows=visible_data_rows,
+                visible_cols=visible_cols,
+                max_row_offset=max_row_offset,
+                max_notice_lines=max_notice_lines,
+                term_w=term_w,
+                term_h=term_h,
+                copy_fn=copy_fn,
+                max_copy_rows=max_copy_rows,
+            ):
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if resolved_hist_path is not None and (len(st.cmd_history) != initial_hist_len or st.cmd_history):
+            _save_cmd_history(st.cmd_history, resolved_hist_path)
+        try:
+            sys.stdout.write("\x1b[?25h\x1b[?1049l")
+            sys.stdout.flush()
+        except OSError:
+            pass
+        restore_tty()

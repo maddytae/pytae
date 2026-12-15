@@ -12,6 +12,7 @@ from typing import Any
 import polars as pl
 
 from pytae._parsing import _extract_arrange_specs, _parse_filter_string, _parse_mutate_spec_entries
+from pytae._text import format_column_hint as _format_column_hint
 from pytae._text import unquote_name as _unquote_name
 from pytae.polars_engine import (
     _df_columns,
@@ -258,9 +259,9 @@ class DataFrame:
                 self._last_sort_desc = data._last_sort_desc
         elif hasattr(data, "to_pandas") and not isinstance(data, (str, Path)):
             try:
-                import pandas as pd
+                from pytae._pandas_compat import is_pandas_df
 
-                if isinstance(data, pd.DataFrame):
+                if is_pandas_df(data):
                     self._orig_col_map = {str(c): c for c in data.columns}
                     self._object_series = _extract_object_series(data)
                     self._orig_index = _extract_index(data)
@@ -291,9 +292,9 @@ class DataFrame:
             self._df = pl.DataFrame()
         else:
             try:
-                import pandas as pd
+                from pytae._pandas_compat import is_pandas_df
 
-                if isinstance(data, pd.DataFrame):
+                if is_pandas_df(data):
                     self._orig_col_map = {str(c): c for c in data.columns}
                     self._object_series = _extract_object_series(data)
                     self._orig_index = _extract_index(data)
@@ -922,7 +923,7 @@ class DataFrame:
             avail = set(self.columns)
             missing = [str(c) for c in cols if str(c) not in avail]
             if missing:
-                raise KeyError(f"distinct: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"distinct: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         return DataFrame(distinct_polars(self._df, list(cols), keep=keep))
 
     def dups(self, *cols: Any) -> DataFrame:
@@ -948,7 +949,7 @@ class DataFrame:
             avail = set(self.columns)
             missing = [str(c) for c in cols if str(c) not in avail]
             if missing:
-                raise KeyError(f"dups: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"dups: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         return DataFrame(dups_polars(self._df, [str(c) for c in cols]))
 
     def outliers(
@@ -992,7 +993,7 @@ class DataFrame:
             avail = set(self.columns)
             missing = [str(c) for c in cols if str(c) not in avail]
             if missing:
-                raise KeyError(f"outliers: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"outliers: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         cols_list = [str(c) for c in cols] if cols else None
         res_df = outliers_polars(
             self._df,
@@ -1069,7 +1070,7 @@ class DataFrame:
             avail = set(self.columns)
             missing = [c for c in resolved if c not in avail]
             if missing:
-                raise KeyError(f"dropna: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"dropna: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         return DataFrame(dropna_polars(self._df, cols=resolved, how=how))
 
     def fillna(
@@ -1114,7 +1115,7 @@ class DataFrame:
             avail = set(self.columns)
             missing = [c for c in resolved if c not in avail]
             if missing:
-                raise KeyError(f"fillna: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"fillna: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         return DataFrame(fillna_polars(self._df, value, *(resolved or ()), subset=None, **kwargs))
 
     def fill_nan(self, *args: Any, **kwargs: Any) -> DataFrame:
@@ -1132,7 +1133,9 @@ class DataFrame:
         rtol: float = 0.0,
         *,
         on: str | Sequence[str] | None = None,
-    ) -> str:
+        schema: bool = False,
+        as_df: bool = False,
+    ) -> Any:
         """Compare schema and contents against another DataFrame or dataset file with optional tolerance.
 
         Parameters
@@ -1145,16 +1148,20 @@ class DataFrame:
             Absolute numeric threshold / tolerance for numeric comparisons.
         rtol : float, default 0.0
             Relative numeric threshold / tolerance for numeric comparisons.
+        schema : bool, default False
+            If True, compare schema, row counts, and null counts only without cell-by-cell comparison.
+        as_df : bool, default False
+            If True, return a DataFrame of differing rows (`_diff_status`, keys/`_row_idx`, `_diff_cols`,
+            and side-by-side `<col>_left` / `<col>_right` columns) instead of a text report.
 
         Returns
         -------
-        str
-            A structured human-readable comparison report.
+        str or DataFrame
+            A structured human-readable comparison report, or a DataFrame of differing rows when `as_df=True`.
         """
         from pytae.cli_run import _compute_diff
 
-        left_df = self._to_pandas_internal()
-        return _compute_diff(left_df, other, "<left>", on=on, tol=tol, rtol=rtol)
+        return _compute_diff(self._df, other, "<left>", on=on, tol=tol, rtol=rtol, schema=schema, as_df=as_df)
 
 
     def by(self, *cols: Any) -> GroupedDataFrame:
@@ -1345,7 +1352,7 @@ class DataFrame:
         avail = set(self._df.collect_schema().names() if self.is_lazy else self._df.columns)
         missing = [old for old in mapping if old not in avail]
         if missing:
-            raise KeyError(f"rename: column(s) {missing} not found in DataFrame")
+            raise KeyError(f"rename: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         new_df = self._df.rename(mapping)
         new_col_map = dict(self._orig_col_map)
         for _old, new in mapping.items():
@@ -2118,7 +2125,7 @@ class GroupedDataFrame:
             avail = set(self.columns)
             missing = [c for c in resolved if c not in avail]
             if missing:
-                raise KeyError(f"dropna: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"dropna: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         res_df = dropna_polars(self._df, cols=resolved, how=how)
         return GroupedDataFrame(
             res_df,
@@ -2167,7 +2174,7 @@ class GroupedDataFrame:
             avail = set(self.columns)
             missing = [c for c in resolved if c not in avail]
             if missing:
-                raise KeyError(f"fillna: column(s) {missing} not found in DataFrame")
+                raise KeyError(f"fillna: column(s) {missing} not found in DataFrame{_format_column_hint(missing, avail)}")
         res_df = fillna_polars(self._df, value, *(resolved or ()), subset=None, **kwargs)
         return GroupedDataFrame(
             res_df,
@@ -2337,43 +2344,56 @@ def _plot_impl(pdf: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 # -----------------------------------------------------------------------------
-# Pandas Testing Interop Hook
+# Pandas Testing Interop Hook (registered lazily when pandas is imported)
 # -----------------------------------------------------------------------------
-try:
-    import pandas as pd
-    import pandas._testing.asserters as _asserters
+_pandas_interop_registered = False
 
-    _orig_assert_frame_equal = _asserters.assert_frame_equal
 
-    def _pt_assert_frame_equal(left: Any, right: Any, *args: Any, **kwargs: Any) -> Any:
-        if hasattr(left, "_to_pandas_internal"):
-            left = left._to_pandas_internal()
-        elif hasattr(left, "to_pandas"):
-            left = left.to_pandas()
-        if hasattr(right, "_to_pandas_internal"):
-            right = right._to_pandas_internal()
-        elif hasattr(right, "to_pandas"):
-            right = right.to_pandas()
-        return _orig_assert_frame_equal(left, right, *args, **kwargs)
+def _register_pandas_interop() -> None:
+    """Register pytae interop shims on pandas (assert_frame_equal, pd.melt) once pandas is loaded."""
+    global _pandas_interop_registered
+    if _pandas_interop_registered:
+        return
+    import sys
 
-    _asserters.assert_frame_equal = _pt_assert_frame_equal
-    import pandas.testing as _pd_testing
+    pd = sys.modules.get("pandas")
+    if pd is None:
+        return
+    try:
+        import pandas._testing.asserters as _asserters
 
-    _pd_testing.assert_frame_equal = _pt_assert_frame_equal
+        _orig_assert_frame_equal = _asserters.assert_frame_equal
 
-    _orig_pd_melt = getattr(pd, "melt", None)
-    if _orig_pd_melt is not None:
+        def _pt_assert_frame_equal(left: Any, right: Any, *args: Any, **kwargs: Any) -> Any:
+            if hasattr(left, "_to_pandas_internal"):
+                left = left._to_pandas_internal()
+            elif hasattr(left, "to_pandas"):
+                left = left.to_pandas()
+            if hasattr(right, "_to_pandas_internal"):
+                right = right._to_pandas_internal()
+            elif hasattr(right, "to_pandas"):
+                right = right.to_pandas()
+            return _orig_assert_frame_equal(left, right, *args, **kwargs)
 
-        def _compat_pd_melt(frame: Any, *args: Any, **kwargs: Any) -> Any:
-            if hasattr(frame, "_to_pandas_internal") and not isinstance(frame, pd.DataFrame):
-                frame = frame._to_pandas_internal()
-            elif hasattr(frame, "to_pandas") and not isinstance(frame, pd.DataFrame):
-                frame = frame.to_pandas()
-            return _orig_pd_melt(frame, *args, **kwargs)
+        _asserters.assert_frame_equal = _pt_assert_frame_equal
+        import pandas.testing as _pd_testing
 
-        pd.melt = _compat_pd_melt
-        import pandas.core.reshape.melt as _prm
+        _pd_testing.assert_frame_equal = _pt_assert_frame_equal
 
-        _prm.melt = _compat_pd_melt
-except Exception:
-    pass
+        _orig_pd_melt = getattr(pd, "melt", None)
+        if _orig_pd_melt is not None:
+
+            def _compat_pd_melt(frame: Any, *args: Any, **kwargs: Any) -> Any:
+                if hasattr(frame, "_to_pandas_internal") and not isinstance(frame, pd.DataFrame):
+                    frame = frame._to_pandas_internal()
+                elif hasattr(frame, "to_pandas") and not isinstance(frame, pd.DataFrame):
+                    frame = frame.to_pandas()
+                return _orig_pd_melt(frame, *args, **kwargs)
+
+            pd.melt = _compat_pd_melt
+            import pandas.core.reshape.melt as _prm
+
+            _prm.melt = _compat_pd_melt
+        _pandas_interop_registered = True
+    except Exception:
+        pass

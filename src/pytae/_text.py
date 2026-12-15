@@ -2,6 +2,52 @@
 
 from __future__ import annotations
 
+import difflib
+from collections.abc import Sequence
+
+
+def suggest_column(missing: str, available: Sequence[str]) -> str | None:
+    """Return the closest matching column name from *available* for a likely typo, or None."""
+    avail_list = list(available)
+    if not avail_list:
+        return None
+    # 1. Exact case-insensitive match first (e.g. 'SPECIES' -> 'species')
+    missing_low = missing.lower()
+    for col in avail_list:
+        if col.lower() == missing_low:
+            return col
+    # 2. Direct fuzzy match
+    close = difflib.get_close_matches(missing, avail_list, n=1, cutoff=0.6)
+    if close:
+        return close[0]
+    # 3. Case-insensitive fuzzy match (e.g. 'Body_Mass' -> 'body_mass_g')
+    low_map: dict[str, str] = {}
+    for col in avail_list:
+        low_map.setdefault(col.lower(), col)
+    close_low = difflib.get_close_matches(missing_low, list(low_map.keys()), n=1, cutoff=0.6)
+    if close_low:
+        return low_map[close_low[0]]
+    return None
+
+
+def format_column_hint(missing: str | Sequence[str], available: Sequence[str]) -> str:
+    """Return a parenthesized '(did you mean ...?)' suffix for one or more missing columns, or ''."""
+    if isinstance(missing, str):
+        suggestion = suggest_column(missing, available)
+        return f" (did you mean '{suggestion}'?)" if suggestion else ""
+    hints: list[str] = []
+    for col in missing:
+        suggestion = suggest_column(col, available)
+        if suggestion:
+            hints.append(f"'{col}' -> '{suggestion}'")
+    if not hints:
+        return ""
+    if len(hints) == 1:
+        # Single missing column: keep concise phrasing
+        _, sug = hints[0].split(" -> ", 1)
+        return f" (did you mean {sug}?)"
+    return f" (did you mean: {', '.join(hints)}?)"
+
 
 class _ColRef(str):
     """Sentinel string indicating an unquoted identifier meant to be resolved as a column reference."""

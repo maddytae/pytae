@@ -120,6 +120,8 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             "(starts_with=..., dtype=numeric) = expr : Apply an expression across columns matched by select() predicates.",
             "[col with spaces] : Target or reference column headers that contain spaces.",
             "-by <col> : Evaluate window aggregations (mean, sum, min, max, std, var, n) per group without collapsing rows.",
+            "cut(col, [b1, b2, ...], [labels], left_closed=False) : Fixed-break bucketing. k breaks define k+1 bins: (-inf, b1], (b1, b2], ..., (bk, +inf) (or left-closed [a, b) with left_closed=True).",
+            "qcut(col, q, [labels], left_closed=False, allow_duplicates=True) : Equal-count quantile bucketing (integer q >= 2 like 4/10, or probability list like [0.25, 0.75]).",
         ],
         examples=[
             'pytae penguins.parquet -mutate "mass_kg = body_mass_g / 1000" -head 3',
@@ -127,6 +129,8 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             'pytae penguins.parquet -mutate "(starts_with=bill_)_cm = _ / 10"',
             'pytae penguins.parquet -by species -mutate "(dtype=numeric) = (_ - mean(_)) / std(_)"',
             'pytae penguins.parquet -by species -mutate "avg_mass = mean(body_mass_g), diff = body_mass_g - avg_mass"',
+            "pytae penguins.parquet -mutate \"band = cut(body_mass_g, [3500, 4500], ['Light', 'Mid', 'Heavy'])\"",
+            "pytae penguins.parquet -mutate \"mass_q = qcut(body_mass_g, 4, ['Q1', 'Q2', 'Q3', 'Q4'])\"",
             "pytae penguins.parquet -mutate \"source = '2024_survey'\"",
         ],
         see_also=["-agg", "-by", "-select"],
@@ -558,12 +562,15 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
             '"PATH,on=k1:k2" : Composite key alignment on multiple columns separated by colons.',
             '"PATH,tol=N" or -tol N : Numeric absolute tolerance threshold (e.g. tol=0.001 or tol=1e-4).',
             '"PATH,rtol=N" : Relative numeric tolerance threshold for floating-point comparisons.',
+            '"PATH,schema" : Fast schema, row-count, and null-count diff without cell comparisons.',
+            '"PATH,rows" (or as_df=true) : Return a DataFrame of differing rows (_diff_status, keys/_row_idx, _diff_cols, <col>_left/<col>_right) that can be piped or exported with -o.',
         ],
         examples=[
             "pytae current.parquet -diff previous.parquet",
             "pytae current.parquet -diff previous.parquet -tol 0.001",
             'pytae current.parquet -diff "previous.parquet,on=customer_id"',
             'pytae current.parquet -diff "previous.parquet,on=store_id:product_id,tol=1e-4"',
+            'pytae current.parquet -diff "previous.parquet,on=id,rows" -o mismatches.parquet',
         ],
         see_also=["-tol", "-meta", "-cols", "-dtype"],
     ),
@@ -585,28 +592,41 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-diff"],
     ),
-    "browse": KeywordHelp(
-        name="browse",
-        flag="-browse",
-        syntax="pytae <path> -browse",
-        summary="Launch full-screen interactive terminal data grid browser.",
+    "i": KeywordHelp(
+        name="i",
+        flag="-i",
+        syntax="pytae [path ...] -i",
+        summary="Launch full-screen interactive terminal data explorer and live ':' pipeline REPL.",
         description=(
-            "Launches an interactive full-screen alternate-screen buffer data grid browser.\n"
-            "- Sticky row index and column header pins while scrolling.\n"
-            "- Navigation with arrow keys, PageUp/PageDown, Home/End, and vi keys (h/j/k/l, g/G, Ctrl-U/Ctrl-D).\n"
-            "- Live multi-column sorting: press 's' to cycle sort direction (ASC, DESC, None) on active column.\n"
-            "- Dynamic terminal window resizing (SIGWINCH).\n"
-            "- Press '?' for in-grid keybindings help, and 'q' or 'Esc' to exit back to terminal."
+            "Launches an interactive full-screen alternate-screen buffer data explorer.\n"
+            "- Bare `pytae -i` opens directly into the `pytae>` prompt so you can run `!ls`/`!cd` or load tables (`p = sample:penguins`, `df = file.parquet`).\n"
+            "- Sticky row index and column header pins while scrolling with arrow keys, PageUp/PageDown, `[`/`]` column paging, `g` 4-corner cycle, `G` jump `row,col`, and vi keys (h/j/k/l, u/d).\n"
+            "- Multi-file tabs: pass multiple files (`pytae ord=orders.parquet cust=customers.csv -i`) or assign tabs inside `:` (`name = path.parquet` or `name = -filter ...`), switch real tables with `Tab`/`Shift+Tab`, and toggle the pinned `>` output tab with `o`.\n"
+            "- On-demand 60/40 `:` Terminal + live `Variables` HUD (75/25 split on wide terminals): run Pytae CLI pipelines, `%py` (persistent Python namespace with DataFrame auto-tabbing and `@var` expansion/inspection), `%sql` (quote-free multi-line SQL), and `!shell` commands. `2xEnter`/`Ctrl+d` runs, `Ctrl+w` moves focus to Table, `:` returns to Terminal preserving draft, `Ctrl+r` searches persistent history (`~/.pytae/history.json`), `Ctrl+c` clears draft, and `Esc` returns to 100% Table view.\n"
+            "- Quick find & cell peek: press `/` (`abc` substring, `\"exact\"`, `~regex`, `null`; `Tab` cycles col -> all -> header; `n`/`N` cycles matches), `z` zooms column width, and `Enter` peeks a cell's full untruncated value.\n"
+            "- Live exploration: `f`/`F` AND-stacked quick cell filter (`==` -> `!=` keeping nulls -> remove), `s`/`S` cumulative multi-column sort (`▲1`/`▼2`), `Ctrl+y` copies the runnable `-filter ... -arrange ...` CLI snippet, and `i` opens column stats (2nd tap promotes full `freq` or 10-bin `hist` to `>`).\n"
+            "- Per-tab instant formatting on the focused column: `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`-`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), and `0` universal reset (focused col -> all formats, filters, sorts & zoom).\n"
+            "- Selection, copy & export: `v` cycles **Block -> Full Row -> Full Column -> Off** with live `Count`/`Sum`/`Avg` math; `c` copies cell or highlighted selection (with headers), `a` copies all visible/filtered rows (with headers), `E` exports raw typed data to disk, `X` closes active tab & frees OS RAM (or clears `>`), `?` toggles quick help, and `qq` (or `:q` in `:` terminal) exits safely."
         ),
         options=[
-            "Arrow keys / h,j,k,l : Scroll viewport through rows and columns.",
-            "s : Toggle sort on highlighted column (ASC -> DESC -> None).",
-            "? : Toggle keyboard shortcuts and help modal.",
-            "q / Esc : Exit data grid browser.",
+            "Arrow keys / h,j,k,l / [,] / g / G : Move cursor (`[`/`]` page cols, `g` 4-corner cycle, `G` jump row,col, `Enter` peek cell).",
+            "Tab / Shift+Tab / o : Cycle real table tabs (`Tab`/`Shift+Tab`) or toggle pinned `>` output tab (`o`).",
+            ": / Ctrl+w / Esc : Open/focus 60/40 `pytae>` Terminal + Variables HUD (`:`), move focus to Table (`Ctrl+w`), or close back to 100% Table (`Esc`).",
+            "v : Cycle selection Block -> Row -> Col -> Off with live Count/Sum/Avg (`Esc` snaps back to anchor cell).",
+            "c / a / E / Ctrl+y : Copy cell or selection with headers (`c`), all visible rows with headers (`a`), export raw typed data (`E`), or copy filter/sort CLI (`Ctrl+y`).",
+            "/ / n / N : Find (`abc`, `\"exact\"`, `~regex`, `null`; `Tab` cycles scope: col -> all -> header).",
+            "f / F, s / S : Quick AND-stacked cell filter (`f`/`F`) and cumulative multi-column sort (`s`/`S`).",
+            "i / z : Inline stats drawer (2nd tap `i`: full `freq`/`hist` in `>`) and column zoom (`z`).",
+            ", / p / m / . / t / 0 : Per-tab focused-column formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, `0` reset to original).",
+            "X : Clear `>` output or close active table tab and release OS RAM.",
+            "? : Toggle quick-help keybinding drawer.",
+            "qq / :q : Press `q` twice (or type `:q` in `:` terminal) to exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit accidentally).",
         ],
         examples=[
-            "pytae data.parquet -browse",
-            'pytae data.parquet -filter "body_mass_g > 4000" -browse',
+            "pytae -i",
+            "pytae data.parquet -i",
+            'pytae data.parquet -filter "body_mass_g > 4000" -i',
+            "pytae ord=orders.parquet cust=customers.csv -i",
         ],
         see_also=["-head", "-tail", "-glimpse", "-describe"],
     ),
@@ -1090,34 +1110,6 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-mask", "-unmask", "-seed"],
     ),
-    "repl": KeywordHelp(
-        name="ipython",
-        flag="import pytae as pt",
-        syntax="import pytae as pt  # inside IPython or Jupyter",
-        summary="Pytae IPython / Jupyter Workbench with immutable %pt pipelines, checkpoints, %free, %status, %set, and %export.",
-        description=(
-            "Pytae's interactive workbench activates automatically when you run `import pytae as pt`\n"
-            "inside IPython or Jupyter notebooks. Set `PYTAE_NO_IPYTHON_EXT=1` to opt out."
-        ),
-        options=[
-            "%pt / %%pt : Run any Pytae CLI pipeline in-process (immutable by default; assign via `res = %pt ...` or `%%pt res`).",
-            "%checkpoint <name> : Save atomic snapshot of entire workbench (all DataFrames + user variables; 0 MB RAM).",
-            "%checkpoint list | rm <name|*> | diff <table> <cp> : List, delete, or diff checkpoints.",
-            "%restore [name] : Strictly restore DataFrame state to a checkpoint (or latest) and trim OS RSS.",
-            "%status [table|checkpoint] [-v] : Show tracked DataFrames, RAM, checkpoints, OS RSS, and display settings.",
-            "%free [df1 df2 | *] : Delete target DataFrame(s), scrub IPython Out/_ cache refs, and trim OS RSS.",
-            "%set [key=val | save | reset] : Configure display settings (max_rows, max_cols, float_precision, comma) and persist with `%set save`.",
-            "%export <path.py|path.ipynb> : Export clean Python script or Jupyter notebook with rolled-back cells pruned.",
-            "%exit [-s [path]] : Exit IPython, optionally exporting session history first.",
-        ],
-        examples=[
-            'heavy = %pt penguins -filter "body_mass_g > 4000" -arrange "body_mass_g desc"',
-            "%checkpoint raw && %restore raw",
-            "%free heavy",
-            "%export analysis.py",
-        ],
-        see_also=["-filter", "-mutate", "-agg", "-sql", "-cheatsheet"],
-    ),
     "assert": KeywordHelp(
         name="assert",
         flag="-assert CONDITIONS",
@@ -1332,294 +1324,42 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         ],
         see_also=["-set", "-hist", "-bar", "-scatter", "-corr"],
     ),
-    "session": KeywordHelp(
-        name="session",
-        flag="%status | %checkpoint <name> | %export <path>",
-        syntax="import pytae as pt  # then %status, %checkpoint, %restore, %free, %export",
-        summary="In-memory IPython & Jupyter workbench session management and inspection.",
-        description=(
-            "In-memory workbench framework for interactive data manipulation inside IPython and Jupyter.\n"
-            "Activates automatically on `import pytae as pt`.\n"
-            "- '%status [-v]': Inspect active workbench DataFrames, RAM consumption, checkpoints, and OS RSS.\n"
-            "- '%checkpoint <name>': Save ephemeral Arrow IPC snapshot (0 MB RAM) for instant rollback.\n"
-            "- '%export <path.py | path.ipynb>': Save clean runnable script/notebook (prunes errors, rollbacks, dead assignments).\n"
-            "- 'pytae -history': List, view, search, export (`-o`), or reload (`-load`) past IPython sessions from history.sqlite.\n"
-            "- Legacy 'session save' / 'status session' / persistent disk sessions have been retired."
-        ),
-        options=[
-            "%status [-v] : Inspect active IPython workbench tables, checkpoints, OS RSS, and display settings.",
-            "%checkpoint <name> : Create an atomic IPC snapshot of the entire workbench (all DataFrames + user vars).",
-            "%restore [name] : Strictly restore DataFrame state to a checkpoint (or latest) and trim OS RSS.",
-            "%free [df1 ... | *] : Delete DataFrame(s), scrub IPython Out/_ cache refs, and trim OS RSS.",
-            "%export <path.py | path.ipynb> : Export clean runnable script/notebook with automatic pruning.",
-            "pytae -history [id|~1] [-clean|-load|-o <path>] : Inspect, export, or reload past IPython sessions.",
-        ],
-        examples=[
-            "%status",
-            "%checkpoint snapshot1",
-            "%restore snapshot1",
-            "%export pipeline.py",
-            "pytae -history ~1 -o pipeline.py",
-        ],
-        see_also=["ipython", "status", "set", "checkpoint", "restore"],
-    ),
-    "checkpoint": KeywordHelp(
-        name="checkpoint",
-        flag="%checkpoint <name>",
-        syntax="%checkpoint <name>",
-        summary="Atomically freeze entire IPython workbench (all DataFrames + user variables) to ephemeral disk IPC (0 MB RAM).",
-        description=(
-            "Takes an atomic snapshot of the entire workbench (all DataFrames to Arrow IPC on disk + all user variables).\n"
-            "Selective table arguments are intentionally disallowed so `%restore` is always consistent.\n"
-            "- '%checkpoint <name>': Freezes all DataFrames and user variables (0 MB RAM).\n"
-            "- '%checkpoint list': Lists saved checkpoints and disk size.\n"
-            "- '%checkpoint diff <table> <cp>': Compares an in-memory table against a checkpoint.\n"
-            "- '%checkpoint rm <name | *>': Deletes a saved checkpoint and purges its IPC files.\n"
-            "- '%restore [name]': Strictly restores DataFrames + user variables and trims OS RSS.\n"
-            "- Legacy disk settings ('checkpoint_format', 'convert = all') have been retired."
-        ),
-        options=[
-            "%checkpoint <name> : Freeze the entire workbench (all DataFrames + user variables).",
-            "%checkpoint list : List saved checkpoints and disk usage.",
-            "%checkpoint diff <table> <cp> : Diff current table vs checkpoint snapshot.",
-            "%checkpoint rm <name | *> : Delete a named checkpoint or purge all checkpoints.",
-        ],
-        examples=[
-            "%checkpoint baseline",
-            "%checkpoint diff df baseline",
-            "%restore baseline",
-            "%checkpoint rm baseline",
-        ],
-        see_also=["restore", "session", "status", "ipython"],
-    ),
-    "restore": KeywordHelp(
-        name="restore",
-        flag="%restore [name]",
-        syntax="%restore [name]",
-        summary="Strictly restore IPython DataFrame state to a previously frozen checkpoint snapshot.",
-        description=(
-            "Strictly reverts DataFrames in IPython's namespace to the exact state recorded when\n"
-            "'%checkpoint <name>' was created. Drops any DataFrames created after the checkpoint,\n"
-            "scrubs stale references from IPython's Out/_ cache, and trims OS RSS immediately."
-        ),
-        options=[
-            "[name] : Name of an existing checkpoint snapshot (omitting restores the latest checkpoint).",
-        ],
-        examples=[
-            "%restore base_clean",
-            "%restore",
-        ],
-        see_also=["checkpoint", "status", "session"],
-    ),
-    "reset": KeywordHelp(
-        name="reset",
-        flag="%restore [name]",
-        syntax="%restore [name]  # (IPython's built-in %reset is left untouched)",
-        summary="Use `%restore` for checkpoint rollback (IPython's native `%reset` clears the entire namespace).",
-        description=(
-            "Pytae leaves IPython's built-in `%reset` untouched so it retains standard IPython behavior.\n"
-            "For DataFrame state rollback, use `%checkpoint <name>` and `%restore [name]`."
-        ),
-        options=[
-            "%restore [name] : Strictly restore DataFrames to a saved checkpoint (or latest).",
-        ],
-        examples=[
-            "%checkpoint raw",
-            "%restore raw",
-        ],
-        see_also=["checkpoint", "restore", "status"],
-    ),
-    "status": KeywordHelp(
-        name="status",
-        flag="%status [table | checkpoint] [-v]",
-        syntax="%status [table_name | checkpoint [name]] [-v]",
-        summary="Inspect IPython workbench tables, checkpoints, OS process RSS, and display settings.",
-        description=(
-            "Central inspection magic for Pytae's IPython workbench:\n"
-            "- '%status' or '%status -v': Overview of tracked DataFrames, RAM, checkpoints, OS RSS, and settings.\n"
-            "- '%status <table_name> [-v]': Shape, RAM, null counts, and full schema for one DataFrame.\n"
-            "- '%status checkpoint [name]': Checkpoint inventory or snapshot details."
-        ),
-        options=[
-            "%status [-v] : Unified workbench overview: tracked tables, checkpoints, OS RSS, settings.",
-            "%status <table_name> [-v] : Diagnostics, null counts, and schema for a single DataFrame.",
-            "%status checkpoint [name] : Checkpoint list or snapshot breakdown.",
-        ],
-        examples=[
-            "%status",
-            "%status -v",
-            "%status df -v",
-            "%status checkpoint",
-        ],
-        see_also=["checkpoint", "restore", "set"],
-    ),
     "quick_start": KeywordHelp(
         name="quick_start",
         flag="-quick_start",
         syntax="pytae -quick_start",
         summary="Interactive quick-start tutorial and essential cheat sheet recipes.",
         description=(
-            "Provides an instant cheat sheet of core Pytae CLI verbs, IPython workbench magics,\n"
+            "Provides an instant cheat sheet of core Pytae CLI verbs, interactive `-i` controls,\n"
             "and built-in sample dataset commands."
         ),
         options=[
             "pytae -cheatsheet : Display full terminal quick-reference cheatsheet.",
-            "import pytae as pt : Auto-activates IPython/Jupyter workbench magics (%pt, %checkpoint, %restore, %free, %export).",
+            "pytae sample:penguins -i : Launch the interactive terminal data explorer.",
         ],
         examples=[
             "pytae -quick_start",
-            "pytae -help restore",
+            "pytae sample:penguins -i",
         ],
-        see_also=["-help", "-cheatsheet", "ipython"],
+        see_also=["-help", "-cheatsheet", "-i"],
     ),
     "set": KeywordHelp(
         name="set",
-        flag="-set SPEC | %set [key=value | save | reset]",
-        syntax='pytae <path> -plot "..." -set "xlabel=..., yfmt=..., xrot=0"  |  %set [max_rows=20 comma=true | save | reset]',
-        summary="Configure CLI -plot axes/labels/formatters (-set) or IPython display settings (%set).",
+        flag="-set SPEC",
+        syntax='pytae <path> -plot "..." -set "xlabel=..., yfmt=..., xrot=0"',
+        summary="Configure CLI -plot axes, labels, limits, tick formatting, grids, and data labels.",
         description=(
             "In CLI pipelines (`-set`, must follow `-plot`), mirrors `Plotter.set()` to style axes, labels, "
-            "formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), tick rotation (`xrot`), grids, and `data_labels`.\n"
-            "In IPython / Jupyter (`%set`), inspects or updates display settings:\n"
-            "- '%set': Displays all current display settings.\n"
-            "- '%set max_rows=20 float_precision=2 comma=true': Updates settings for the current session.\n"
-            "- '%set save': Persists current display settings to ~/.pytae/config.json.\n"
-            "- '%set reset': Resets settings back to defaults."
+            "formatters (`yfmt`, `xfmt`), limits (`ylim`, `xlim`), tick rotation (`xrot`), grids, and `data_labels`."
         ),
         options=[
-            "CLI -set: on=all|primary|secondary|A|A^, title=, xlabel=, ylabel=, xfmt=, yfmt=, xlim=, ylim=, xrot=, grid=, data_labels=, fontsize=.",
-            "IPython %set: max_rows=<int>, max_cols=<int|none>, float_precision=<int|none>, comma=<true|false>, save, reset.",
+            "on=all|primary|secondary|A|A^ : Target subplot(s) for styling.",
+            "title=, xlabel=, ylabel=, xfmt=, yfmt=, xlim=, ylim=, xrot=, grid=, data_labels=, fontsize=.",
         ],
         examples=[
             'pytae sample:tips -by day -agg "avg=mean(total_bill)" -plot "kind=bar, x=day, y=avg" -set "xlabel=Day, ylabel=Bill, yfmt=\'$,.0f\', xrot=0" -o bill.png',
-            "%set max_rows=25",
-            "%set comma=true float_precision=2",
-            "%set save",
         ],
-        see_also=["status", "session", "checkpoint"],
-    ),
-    "history": KeywordHelp(
-        name="history",
-        flag="-history",
-        syntax="pytae -history [id|~N] [-n N] [-clean] [-search TERM] [-o PATH] [-load] [-db PATH] [-set-db PATH|reset]",
-        summary="Inspect, search, export, or reload past IPython sessions from history.sqlite.",
-        description=(
-            "IPython automatically records every session in ~/.ipython/profile_default/history.sqlite.\n"
-            "- Inside IPython: use `%history -n`, `%history -g <pattern>`, `%export out.py`, `%exit -s out.py`, "
-            "or built-in `%run -i out.py` (loads vars/DFs silently without adding to `%history`).\n"
-            "- From the CLI: use `pytae -history` to list, view, search, export (`-o`), or reload (`-load`) past sessions."
-        ),
-        options=[
-            "pytae -history [-n N] : List recent IPython sessions (default: 25).",
-            "pytae -history <id|~N> : View raw cells for a session (plain formatted).",
-            "pytae -history <id|~N> -clean : Print cleaned/pruned Python to stdout.",
-            "pytae -history -search <term> [-n N] : Search across all past sessions.",
-            "pytae -history [id|~N] -o <path.py|path.ipynb> [-relative] : Export a past session cleanly.",
-            "pytae -history [id|~N] -load : Launch interactive IPython with the cleaned session replayed into %history.",
-            "pytae <script.py|notebook.ipynb> -load : Launch interactive IPython with a .py or .ipynb replayed into %history.",
-            "pytae -history -db <path> : One-off history.sqlite path override.",
-            "pytae -history -set-db <path|reset> : Persist or reset history_db in ~/.pytae/config.json.",
-        ],
-        examples=[
-            "pytae -history",
-            "pytae -history 42",
-            "pytae -history ~1 -clean",
-            'pytae -history -search "penguins"',
-            "pytae -history 42 -o analysis.py",
-            "pytae -history 42 -load",
-            "pytae analysis.py -load",
-            "pytae analysis.ipynb -load",
-        ],
-        see_also=["status", "session", "exit", "checkpoint"],
-    ),
-    "rm": KeywordHelp(
-        name="free",
-        flag="%free [df1 | -df | -vars | *]  |  %checkpoint rm <name | *>",
-        syntax="%free [df1 df2 | -df | -vars | *]  |  %checkpoint rm <name | *>",
-        summary="Delete DataFrame(s) and/or user variable(s), scrub IPython Out/_ cache, and reclaim OS RAM (keeps imports).",
-        description=(
-            "Replaces legacy REPL `rm table` / `rm checkpoint` in IPython (always preserves imports like `pt`/`pd` and functions):\n"
-            "- '%free df1 [x]': Deletes target DataFrame(s)/variable(s), scrubs hidden IPython Out/_ refs, and trims OS RSS.\n"
-            "- '%free -df': Deletes all tracked DataFrames (keeps user variables, imports, functions).\n"
-            "- '%free -vars': Deletes all user variables (keeps DataFrames, imports, functions).\n"
-            "- '%free *': Deletes all tracked DataFrames AND user variables (keeps imports and functions).\n"
-            "- '%free': Keeps named variables; scrubs stale Out/_ DataFrame refs and trims OS RSS.\n"
-            "- '%checkpoint rm <name | *>': Deletes a saved checkpoint (or all checkpoints) from disk."
-        ),
-        options=[
-            "%free <df1 ... | -df | -vars | *> : Delete DataFrames and/or user vars and reclaim OS RAM (keeps imports).",
-            "%checkpoint rm <name | *> : Delete saved checkpoint(s).",
-        ],
-        examples=[
-            "%free df1",
-            "%free -df",
-            "%free -vars",
-            "%free *",
-            "%checkpoint rm cp1",
-        ],
-        see_also=["status", "checkpoint", "restore"],
-    ),
-    "switch": KeywordHelp(
-        name="switch",
-        flag="import pytae as pt",
-        syntax="df1.head()  # or: %pt df1 -head",
-        summary="Not needed in IPython — reference any DataFrame variable directly.",
-        description=(
-            "In IPython/Jupyter, every DataFrame is a normal Python variable (`orders`, `customers`, `df`).\n"
-            "Pass the variable name directly to Python methods (`orders.filter(...)`) or `%pt orders -filter ...`."
-        ),
-        options=[
-            "%status : List all tracked DataFrames currently in your IPython namespace.",
-        ],
-        examples=[
-            "%status",
-            "%pt orders -head 5",
-        ],
-        see_also=["status", "load", "ipython"],
-    ),
-    "load": KeywordHelp(
-        name="load",
-        flag="pt.read() / %pt",
-        syntax="df = pt.read('data.parquet')  |  df = %pt data.parquet",
-        summary="Load a dataset file into memory as a DataFrame in Python or IPython.",
-        description=(
-            "Loads a Parquet, CSV, IPC/Feather, SAS, JSONL, or Excel dataset into memory.\n"
-            "Use `pt.read(...)`, `pt.scan(...)`, `pt.sample('penguins')`, or `df = %pt <path>`."
-        ),
-        options=[
-            "pt.read(path, ...) : Eagerly load dataset into a pytae.DataFrame.",
-            "pt.scan(path, ...) : Lazily scan dataset without loading into RAM.",
-            "df = %pt <path> [opts] : Load via Pytae CLI reader options in IPython.",
-        ],
-        examples=[
-            "df = %pt sample:penguins",
-            "orders = %pt orders.parquet",
-            'cust = %pt customers.csv -dlim ","',
-        ],
-        see_also=["status", "free", "ipython"],
-    ),
-    "exit": KeywordHelp(
-        name="exit",
-        flag="%exit [-s [path.py | path.ipynb]]",
-        syntax="%exit [-s [path.py | path.ipynb]]",
-        summary="Exit IPython, optionally exporting a clean runnable Python script or Jupyter notebook.",
-        description=(
-            "Exits IPython cleanly. Bare `%exit` delegates directly to IPython's standard exit.\n"
-            "Passing `-s [path]` exports your session (pruning errored cells, rollbacks, duplicates,\n"
-            "dead assignments, and previews, and converting `%pt` chains to fluent Python) before exiting."
-        ),
-        options=[
-            "(bare) : Standard IPython exit.",
-            "-s : Export clean session script to ./session.py and exit.",
-            "-s <path.py | path.ipynb> : Export clean Python script or Jupyter notebook and exit.",
-        ],
-        examples=[
-            "%exit",
-            "%exit -s",
-            "%exit -s pipeline.py",
-            "%exit -s analysis.ipynb",
-        ],
-        see_also=["history", "session", "checkpoint"],
+        see_also=["-plot", "-facet"],
     ),
 }
 
@@ -1634,42 +1374,6 @@ KEYWORD_ALIASES: dict[str, str] = {
     "cheatsheet": "quick_start",
     "-cheatsheet": "quick_start",
     "--cheatsheet": "quick_start",
-    "checkpoints": "checkpoint",
-    "-checkpoints": "checkpoint",
-    "--checkpoints": "checkpoint",
-    "-checkpoint": "checkpoint",
-    "--checkpoint": "checkpoint",
-    "convert": "set",
-    "-convert": "set",
-    "--convert": "set",
-    "checkpoint_format": "checkpoint",
-    "-checkpoint_format": "checkpoint",
-    "--checkpoint_format": "checkpoint",
-    "cp_format": "checkpoint",
-    "-cp_format": "checkpoint",
-    "--cp_format": "checkpoint",
-    "-restore": "restore",
-    "--restore": "restore",
-    "revert": "restore",
-    "-revert": "restore",
-    "--revert": "restore",
-    "rollback": "restore",
-    "-rollback": "restore",
-    "--rollback": "restore",
-    "-switch": "switch",
-    "--switch": "switch",
-    "-use": "use",
-    "--use": "use",
-    "-reset": "reset",
-    "--reset": "reset",
-    "-status": "status",
-    "--status": "status",
-    "tables": "status",
-    "-tables": "status",
-    "--tables": "status",
-    "ready": "session",
-    "-ready": "session",
-    "--ready": "session",
     "seed": "sample",
     "-seed": "sample",
     "--seed": "sample",
@@ -1679,23 +1383,18 @@ KEYWORD_ALIASES: dict[str, str] = {
     "progress": "output",
     "-progress": "output",
     "--progress": "output",
-    "sessions": "session",
-    "-sessions": "session",
-    "--sessions": "session",
-    "new_session": "session",
-    "load_session": "session",
-    "save_session": "session",
-    "copy_session": "session",
-    "move_session": "session",
-    "v": "session",
-    "-v": "session",
-    "verbose": "session",
-    "-verbose": "session",
-    "--verbose": "session",
-    "i": "repl",
-    "-i": "repl",
-    "--interactive": "repl",
-    "interactive": "repl",
+    "v": "output",
+    "-v": "output",
+    "verbose": "output",
+    "-verbose": "output",
+    "--verbose": "output",
+    "explore": "i",
+    "-explore": "i",
+    "tui": "i",
+    "-tui": "i",
+    "-i": "i",
+    "--interactive": "i",
+    "interactive": "i",
     "-repl": "repl",
     "--repl": "repl",
     "o": "output",

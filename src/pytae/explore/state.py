@@ -1,0 +1,178 @@
+"""Session state dataclass and unified tab-lifecycle methods for `pytae -i`."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from .themes import _DEFAULT_THEME, _OUTPUT_TAB, _Theme
+
+
+@dataclass
+class _ExploreState:
+    """Mutable session state shared across rendering and key handlers."""
+
+    tab_names: list[str]
+    tab_frames: dict[str, pl.DataFrame]
+    title: str
+    active_tab_idx: int
+    raw_df: pl.DataFrame
+    display_df: pl.DataFrame
+    last_source_tab: str
+    cmd_target_tab: str
+    cmd_mode: bool
+    cmd_pane_open: bool
+    cmd_history: list[str]
+    notice_msg: str = ""
+    grid_cursor_visible: bool = True
+
+    tab_views: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tab_cmds: dict[str, str] = field(default_factory=dict)
+    tab_sources: dict[str, str] = field(default_factory=dict)
+    tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
+    tab_sorts: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
+    tab_zoom: dict[str, str | None] = field(default_factory=dict)
+    py_ns: dict[str, Any] = field(default_factory=dict)
+    theme: _Theme = _DEFAULT_THEME
+
+    # Viewport & selection state
+    row_offset: int = 0
+    selected_row_idx: int = 0
+    col_offset: int = 0
+    selected_col_idx: int = 0
+    sel_anchor: tuple[int, int] | None = None
+    sel_kind: str = "block"  # "block" | "row" | "col"
+    sel_bounds: tuple[int, int, int, int] | None = None
+    chunk: pl.DataFrame = field(default_factory=pl.DataFrame)
+
+    # Command editor & sub-mode state
+    cmd_buf: str = ""
+    cmd_cursor: int = 0
+    cmd_hist_idx: int | None = None
+    cmd_draft: str = ""
+    hist_search_mode: bool = False
+    hist_search_buf: str = ""
+    hist_search_matches: list[str] = field(default_factory=list)
+    hist_search_pos: int = 0
+    find_mode: bool = False
+    find_buf: str = ""
+    find_scope: str = "col"
+    find_matches: list[tuple[int, int]] = field(default_factory=list)
+    find_match_pos: int = 0
+    jump_mode: bool = False
+    jump_buf: str = ""
+    save_mode: bool = False
+    save_buf: str = ""
+    quit_confirm: bool = False
+    banner_color: str | None = None
+    banner_text_color: str | None = None
+    config_path: Path | None = None
+    show_stats: bool = False
+    shell_overlay: list[str] = field(default_factory=list)
+
+    @property
+    def real_tabs(self) -> list[str]:
+        return [t for t in self.tab_names if t != _OUTPUT_TAB]
+
+    def cur_fmt_state(self) -> dict[str, Any]:
+        return self.tab_formats.setdefault(
+            self.title,
+            {"comma": set(), "rate": {}, "scale": {}, "dec": {}, "str": {}},
+        )
+
+    def cur_filters(self) -> dict[str, tuple[str, Any]]:
+        return self.tab_filters.setdefault(self.title, {})
+
+    def cur_sorts(self) -> list[tuple[str, bool]]:
+        return self.tab_sorts.setdefault(self.title, [])
+
+    def add_real_tab(self, name: str) -> None:
+        if name not in self.tab_names:
+            out_pos = self.tab_names.index(_OUTPUT_TAB) if _OUTPUT_TAB in self.tab_names else len(self.tab_names)
+            self.tab_names.insert(out_pos, name)
+
+    def save_current_view(self) -> None:
+        if self.title in self.tab_frames:
+            self.tab_views[self.title] = {
+                "display_df": self.display_df,
+                "selected_row_idx": self.selected_row_idx,
+                "row_offset": self.row_offset,
+                "selected_col_idx": self.selected_col_idx,
+                "col_offset": self.col_offset,
+            }
+
+    def clear_tab_meta(self, name: str, *, include_formats: bool = False) -> None:
+        self.tab_views.pop(name, None)
+        self.tab_filters.pop(name, None)
+        self.tab_sorts.pop(name, None)
+        self.tab_zoom.pop(name, None)
+        self.tab_sources.pop(name, None)
+        if include_formats:
+            self.tab_cmds.pop(name, None)
+            self.tab_formats.pop(name, None)
+
+    def activate_tab(
+        self,
+        target_name: str,
+        *,
+        restore_view: bool = True,
+        update_target: bool = True,
+        hide_cursor: bool = False,
+        clear_selection: bool = False,
+    ) -> None:
+        self.active_tab_idx = self.tab_names.index(target_name)
+        self.title = target_name
+        self.find_matches = []
+        self.find_match_pos = 0
+        if update_target and self.title != _OUTPUT_TAB:
+            self.last_source_tab = self.title
+            self.cmd_target_tab = self.title
+        self.raw_df = self.tab_frames[self.title]
+        saved = self.tab_views.get(self.title) if restore_view else None
+        if saved is not None:
+            self.display_df = saved["display_df"]
+            self.selected_row_idx = saved["selected_row_idx"]
+            self.row_offset = saved["row_offset"]
+            self.selected_col_idx = saved["selected_col_idx"]
+            self.col_offset = saved["col_offset"]
+        else:
+            self.display_df = self.raw_df
+            self.selected_row_idx = 0
+            self.row_offset = 0
+            self.selected_col_idx = 0
+            self.col_offset = 0
+        if clear_selection:
+            self.sel_anchor = None
+            self.sel_kind = "block"
+        if hide_cursor:
+            self.grid_cursor_visible = False
+
+    def set_tab_df(
+        self,
+        target_name: str,
+        new_df: pl.DataFrame,
+        *,
+        cmd_label: str = "",
+        source_path: str | None = None,
+        save_current: bool = True,
+        activate: bool = True,
+        clear_selection: bool = False,
+    ) -> None:
+        if save_current:
+            self.save_current_view()
+        self.tab_frames[target_name] = new_df
+        self.clear_tab_meta(target_name, include_formats=(target_name == _OUTPUT_TAB))
+        if source_path is not None:
+            self.tab_sources[target_name] = source_path
+        if cmd_label:
+            self.tab_cmds[target_name] = cmd_label
+        else:
+            self.tab_cmds.pop(target_name, None)
+        if target_name != _OUTPUT_TAB:
+            self.add_real_tab(target_name)
+        if activate:
+            self.activate_tab(target_name, restore_view=False, clear_selection=clear_selection)

@@ -1,0 +1,483 @@
+"""In-process Pytae CLI, `%py`, `%sql`, `!shell` execution and command-editor helpers."""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import io
+import os
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from .themes import _OUTPUT_TAB
+
+
+def _cursor_line_col(buf: str, cursor: int) -> tuple[list[str], int, int]:
+    """Return ``(lines, line_idx, col_idx)`` for *cursor* inside multi-line *buf*."""
+    cursor = max(0, min(cursor, len(buf)))
+    lines = buf.split("\n")
+    pos = 0
+    for idx, line in enumerate(lines):
+        end = pos + len(line)
+        if cursor <= end:
+            return lines, idx, cursor - pos
+        pos = end + 1  # +1 for '\n'
+    return lines, len(lines) - 1, len(lines[-1])
+
+
+def _line_col_to_cursor(lines: list[str], line_idx: int, col_idx: int) -> int:
+    """Convert ``(line_idx, col_idx)`` back into a flat character offset."""
+    line_idx = max(0, min(line_idx, len(lines) - 1))
+    col_idx = max(0, min(col_idx, len(lines[line_idx])))
+    return sum(len(lines[i]) + 1 for i in range(line_idx)) + col_idx
+
+
+_ZSH_HIST_PREFIX_RE = re.compile(r"^:\s*\d+:\d+;")
+
+
+def _read_shell_history(limit: int = 12) -> list[str]:
+    """Read recent OS shell history entries from $HISTFILE, ~/.zsh_history, or ~/.bash_history."""
+    candidates: list[Path] = []
+    histfile = os.environ.get("HISTFILE", "").strip()
+    if histfile:
+        candidates.append(Path(histfile).expanduser())
+    shell_name = os.path.basename(os.environ.get("SHELL", "")).lower()
+    if "bash" in shell_name:
+        candidates.extend([Path.home() / ".bash_history", Path.home() / ".zsh_history"])
+    else:
+        candidates.extend([Path.home() / ".zsh_history", Path.home() / ".bash_history"])
+    candidates.append(Path.home() / ".history")
+
+    hist_path = next((p for p in candidates if p.is_file()), None)
+    if hist_path is None:
+        return []
+    raw_lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    entries: list[str] = []
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s or (s.startswith("#") and s[1:].isdigit()):
+            continue
+        s = _ZSH_HIST_PREFIX_RE.sub("", s)
+        if s:
+            entries.append(s)
+    total = len(entries)
+    start = max(0, total - max(1, limit))
+    return [f"{idx:>5}  {cmd_s}" for idx, cmd_s in enumerate(entries[start:], start=start + 1)]
+
+
+_MAX_SHELL_OUTPUT_LINES = 10_000
+
+
+def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
+    """Run a `!shell` command inside `-i`; returns ``(output_lines, notice_msg)`` for the ``>`` tab."""
+    cmd = raw_cmd.lstrip("!").strip()
+    if not cmd:
+        return [], "Empty shell command"
+    if cmd == "cd" or cmd.startswith("cd "):
+        from pytae.cli_parsing import resolve_input_path
+
+        target = cmd[2:].strip() or "~"
+        target_path = resolve_input_path(target.strip("\"'"))
+        os.chdir(target_path)
+        return [], ""
+    m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
+    if m_hist:
+        limit = min(max(1, int(m_hist.group(1))), 5_000) if m_hist.group(1) else 50
+        h_lines = _read_shell_history(limit=limit)
+        if not h_lines:
+            return [], "No shell history found"
+        return h_lines, ""
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
+    combined = (proc.stdout or "") + (proc.stderr or "")
+    lines = [ln.rstrip() for ln in combined.splitlines() if ln.rstrip()]
+    if not lines:
+        return [], f"!{cmd} (exit {proc.returncode})"
+    if len(lines) == 1:
+        return [], lines[0]
+    if len(lines) > _MAX_SHELL_OUTPUT_LINES:
+        extra = len(lines) - _MAX_SHELL_OUTPUT_LINES
+        lines = [*lines[:_MAX_SHELL_OUTPUT_LINES], f"... ({extra:,} more lines truncated)"]
+    return lines, ""
+
+
+def _flatten_pipeline_cmd(cmd: str) -> str:
+    """Collapse a multi-line pipeline command (and optional trailing '\\') into a single CLI string."""
+    return " ".join(line.rstrip("\\").strip() for line in cmd.splitlines() if line.strip())
+
+
+_TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
+_CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
+    "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
+    "-cols", "-complete", "-concat", "-corr", "-count", "-describe", "-diff",
+    "-distinct", "-dropna", "-dtype", "-dups", "-explode", "-facet", "-fillna",
+    "-filter", "-freq", "-glimpse", "-head", "-hist", "-join", "-long", "-mask",
+    "-meta", "-mutate", "-nulls", "-o", "-outliers", "-pivot", "-plot", "-rename",
+    "-sample", "-scatter", "-schema", "-select", "-set", "-shape", "-sql",
+    "-tail", "-unmask", "-wide",
+)
+
+
+def _complete_cmd_token(
+    buf: str,
+    cursor: int,
+    col_names: list[str],
+    tab_names: list[str],
+) -> tuple[str, int, str]:
+    """Tab-complete the partial CLI flag, column name (including spaces), or tab alias before *cursor*.
+
+    Returns ``(new_buf, new_cursor, notice_msg)``.
+    """
+    # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
+    #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
+    wide_start = cursor
+    while wide_start > 0 and buf[wide_start - 1] not in "\t\n,\"'`()=:":
+        wide_start -= 1
+    while wide_start < cursor and buf[wide_start] == " ":
+        wide_start += 1
+    wide_prefix = buf[wide_start:cursor]
+
+    start = cursor
+    matches: list[str] = []
+    prefix = ""
+    if wide_prefix and " " in wide_prefix:
+        spaced_cols = [c for c in col_names if " " in c]
+        matches = [c for c in spaced_cols if c.startswith(wide_prefix)]
+        if not matches:
+            wlow = wide_prefix.lower()
+            matches = [c for c in spaced_cols if c.lower().startswith(wlow)]
+        if matches:
+            start = wide_start
+            prefix = wide_prefix
+
+    # 2. Fallback to standard single-word token completion (CLI flags, columns, tab aliases)
+    if not matches:
+        start = cursor
+        while start > 0 and buf[start - 1] not in " \t\n,\"'`()=:":
+            start -= 1
+        prefix = buf[start:cursor]
+        if not prefix:
+            return buf, cursor, ""
+
+        pool: list[str] = (
+            list(_CLI_FLAGS_FOR_COMPLETION)
+            if prefix.startswith("-")
+            else list(dict.fromkeys([*col_names, *tab_names]))
+        )
+        matches = [c for c in pool if c.startswith(prefix)]
+        if not matches:
+            low = prefix.lower()
+            matches = [c for c in pool if c.lower().startswith(low)]
+        if not matches:
+            return buf, cursor, ""
+
+    if len(matches) == 1:
+        chosen = matches[0]
+        return buf[:start] + chosen + buf[cursor:], start + len(chosen), ""
+
+    common = os.path.commonprefix(matches)
+    if len(common) > len(prefix):
+        new_buf = buf[:start] + common + buf[cursor:]
+        new_cur = start + len(common)
+    else:
+        new_buf, new_cur = buf, cursor
+    preview = ", ".join(matches[:6]) + (", ..." if len(matches) > 6 else "")
+    return new_buf, new_cur, f"Matches: {preview}"
+
+
+def _expand_at_vars(cmd: str, py_ns: dict[str, Any] | None) -> str:
+    """Substitute ``@var`` references from session ``py_ns`` (scalars/lists) into Pytae CLI commands.
+
+    Skips email-like tokens (preceded by alnum/underscore/dot).
+    """
+    if not py_ns or "@" not in cmd:
+        return cmd
+
+    def _repl(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name not in py_ns:
+            return match.group(0)
+        val = py_ns[name]
+        if isinstance(val, (str, bool, int, float)) or val is None:
+            return repr(val)
+        if isinstance(val, (list, tuple, set)):
+            return repr(list(val))
+        return match.group(0)
+
+    return re.sub(r"(?<![A-Za-z0-9_.])@([A-Za-z_][A-Za-z0-9_]*)", _repl, cmd)
+
+
+def _load_or_eval_tab_rhs(
+    raw_df: pl.DataFrame,
+    rhs: str,
+    tables: dict[str, pl.DataFrame] | None = None,
+    py_ns: dict[str, Any] | None = None,
+) -> tuple[pl.DataFrame | None, str | None]:
+    """Evaluate the RHS of ``name = <path | sample:name | pipeline>`` inside the ``:`` prompt."""
+    rhs_clean = rhs.strip()
+    if not rhs_clean:
+        raise ValueError("empty assignment target")
+    if tables and rhs_clean in tables:
+        return tables[rhs_clean], None
+    if not rhs_clean.startswith("-") and " -" not in rhs_clean:
+        path_tok = rhs_clean.strip("\"'")
+        if path_tok.startswith("sample:"):
+            import pytae as pt
+
+            sample_name = path_tok[7:].strip().removesuffix(".parquet")
+            return _extract_polars(pt.sample(sample_name)), None
+        import pytae as pt
+
+        return _extract_polars(pt.read(path_tok)), None
+    return _run_pipeline_cmd(raw_df, rhs_clean, tables=tables, py_ns=py_ns)
+
+
+def _run_pipeline_cmd(
+    raw_df: pl.DataFrame,
+    cmd: str,
+    tables: dict[str, pl.DataFrame] | None = None,
+    py_ns: dict[str, Any] | None = None,
+) -> tuple[pl.DataFrame | None, str | None]:
+    """Execute a Pytae CLI pipeline string against *raw_df* (exposed as ``data``) and optional named *tables*.
+
+    Returns ``(result_polars_df, status_text)`` where ``result_polars_df`` is None if the
+    command produced non-tabular output (e.g. ``-shape`` or ``-o file.parquet``).
+    """
+    flat_cmd = _expand_at_vars(_flatten_pipeline_cmd(cmd), py_ns)
+    if re.search(r"(?:^|\s)-(?:i|explore|browse)(?:\s|$)", flat_cmd):
+        raise ValueError("nested -i is not supported inside ':' prompt")
+
+    from pytae._cli_eval import eval_cli
+    from pytae.dataframe import DataFrame as PytaeDataFrame
+
+    ns: dict[str, Any] = {}
+    if tables:
+        for tname, tdf in tables.items():
+            ns[tname] = PytaeDataFrame(tdf)
+    active_key = "pytae_active_table"
+    while active_key in ns:
+        active_key += "_"
+    ns[active_key] = PytaeDataFrame(raw_df)
+
+    from pytae.cli_parsing import resolve_input_path
+
+    first_tok = flat_cmd.split(None, 1)[0] if flat_cmd else ""
+    first_clean = first_tok.strip("\"'")
+    resolved_first = resolve_input_path(first_clean) if (first_clean and not first_clean.startswith("-")) else ""
+    if (
+        first_tok in ns
+        or first_tok in ("-join", "-concat", "-sql")
+        or first_clean.startswith("sample:")
+        or (resolved_first and Path(resolved_first).is_file())
+    ):
+        full_cmd = flat_cmd
+    else:
+        full_cmd = f"{active_key} {flat_cmd}"
+
+    buf_out = io.StringIO()
+    buf_err = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+            res = eval_cli(full_cmd, ns)
+    except SystemExit as exc:
+        err_text = (buf_err.getvalue() or buf_out.getvalue()).strip()
+        first_line = err_text.splitlines()[-1] if err_text else f"exit code {exc.code}"
+        raise ValueError(first_line) from None
+
+    if isinstance(res, pl.DataFrame):
+        return res, None
+    if isinstance(res, pl.LazyFrame):
+        return res.collect(), None
+    if isinstance(res, PytaeDataFrame):
+        inner = res._df.collect() if isinstance(res._df, pl.LazyFrame) else res._df
+        return inner, None
+    if hasattr(res, "to_polars") and callable(res.to_polars):
+        return res.to_polars(), None
+
+    err_text = buf_err.getvalue().strip()
+    if err_text:
+        raise ValueError(err_text.splitlines()[-1])
+    out_text = buf_out.getvalue().strip("\n")
+    if out_text.strip():
+        first_stripped = out_text.lstrip()
+        if first_stripped.startswith(("pytae:", "pytae error:", "Error:")):
+            raise ValueError(out_text.strip().splitlines()[-1])
+        return None, out_text
+    if res is not None:
+        return None, str(res)
+    return None, "Command completed"
+
+
+def _apply_view(
+    raw_df: pl.DataFrame,
+    pipeline_cmd: str | None,
+    sort_col: str | None,
+    sort_descending: bool,
+    tables: dict[str, pl.DataFrame] | None = None,
+    py_ns: dict[str, Any] | None = None,
+) -> tuple[pl.DataFrame | None, str | None]:
+    """Apply active Pytae CLI pipeline (always against *raw_df* / *tables*) and sort order."""
+    out: pl.DataFrame = raw_df
+    status_text: str | None = None
+    if pipeline_cmd:
+        res_df, status_text = _run_pipeline_cmd(raw_df, pipeline_cmd, tables=tables, py_ns=py_ns)
+        if res_df is None:
+            return None, status_text
+        out = res_df
+    if sort_col and sort_col in out.columns:
+        out = out.sort(sort_col, descending=sort_descending)
+    return out, status_text
+
+
+def _extract_polars(obj: Any) -> pl.DataFrame:
+    """Convert any supported DataFrame-like object into an eager ``pl.DataFrame``."""
+    if isinstance(obj, pl.DataFrame):
+        return obj
+    if isinstance(obj, pl.LazyFrame):
+        return obj.collect()
+    if hasattr(obj, "to_polars") and callable(obj.to_polars):
+        return obj.to_polars()
+    if hasattr(obj, "_df"):
+        inner = obj._df
+        return inner.collect() if isinstance(inner, pl.LazyFrame) else inner
+    if hasattr(obj, "_eager_df") and callable(obj._eager_df):
+        return obj._eager_df()
+    return pl.DataFrame(obj)
+
+
+
+def _maybe_extract_polars(obj: Any) -> pl.DataFrame | None:
+    """Return an eager ``pl.DataFrame`` if *obj* is a Polars, Pytae, or Pandas DataFrame; else None."""
+    if isinstance(obj, pl.DataFrame):
+        return obj
+    if isinstance(obj, pl.LazyFrame):
+        return obj.collect()
+    inner = getattr(obj, "_df", None)
+    if isinstance(inner, pl.DataFrame):
+        return inner
+    if isinstance(inner, pl.LazyFrame):
+        return inner.collect()
+    obj_cls = type(obj)
+    if obj_cls.__module__.startswith("pandas") and obj_cls.__name__ == "DataFrame":
+        return pl.from_pandas(obj)
+    return None
+
+
+def _run_py_magic(
+    code: str,
+    py_ns: dict[str, Any],
+    tab_frames: dict[str, pl.DataFrame],
+    active_tab: str,
+) -> tuple[list[tuple[str, pl.DataFrame]], pl.DataFrame | None, str]:
+    """Execute persistent Python code inside `pytae -i` (`%py`).
+
+    Returns ``(assigned_tabs, last_expr_df, text_output)``.
+    Any newly created/reassigned DataFrame variable (e.g. ``foo = ...``) is returned in
+    ``assigned_tabs`` so it auto-creates/updates tab ``foo``.
+    """
+    import pytae as _pt
+
+    py_ns.setdefault("pt", _pt)
+    py_ns.setdefault("pl", pl)
+    for t_k, t_df in tab_frames.items():
+        if t_k != _OUTPUT_TAB and t_k.isidentifier():
+            py_ns[t_k] = _pt.DataFrame(t_df)
+    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
+        py_ns["df"] = _pt.DataFrame(tab_frames[active_tab])
+
+    prev_ids: dict[str, int] = {k: id(v) for k, v in py_ns.items()}
+    tree = ast.parse(code, mode="exec")
+
+    # Track top-level assigned variable order so the last assigned DataFrame tab gets focus
+    assigned_order: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name):
+                    assigned_order.append(tgt.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assigned_order.append(node.target.id)
+
+    buf = io.StringIO()
+    last_val: Any = None
+    with contextlib.redirect_stdout(buf):
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last_expr = ast.Expression(body=tree.body[-1].value)
+            exec_mod = ast.Module(body=tree.body[:-1], type_ignores=[])
+            if exec_mod.body:
+                exec(compile(exec_mod, "<%py>", "exec"), py_ns)
+            last_val = eval(compile(last_expr, "<%py>", "eval"), py_ns)
+        else:
+            exec(compile(tree, "<%py>", "exec"), py_ns)
+
+    skip_names = {"pt", "pl", "__builtins__"}
+    if "df" not in tab_frames:
+        skip_names.add("df")
+    assigned_tabs: list[tuple[str, pl.DataFrame]] = []
+    seen_tab_k: set[str] = set()
+    # Preserve assignment order first, then any remaining new/updated DataFrame variables
+    ordered_keys = list(dict.fromkeys(assigned_order + list(py_ns.keys())))
+    for k in ordered_keys:
+        if k in skip_names or k.startswith("_") or k in seen_tab_k or k not in py_ns:
+            continue
+        if k not in prev_ids or id(py_ns[k]) != prev_ids[k]:
+            maybe_df = _maybe_extract_polars(py_ns[k])
+            if maybe_df is not None:
+                assigned_tabs.append((k, maybe_df))
+                seen_tab_k.add(k)
+
+    out_df = _maybe_extract_polars(last_val) if last_val is not None else None
+    text_out = buf.getvalue().rstrip()
+    if out_df is None and last_val is not None:
+        val_repr = repr(last_val)
+        text_out = f"{text_out}\n{val_repr}".strip() if text_out else val_repr
+    return assigned_tabs, out_df, text_out
+
+
+def _run_sql_magic(
+    sql_body: str,
+    tab_frames: dict[str, pl.DataFrame],
+    active_tab: str,
+) -> pl.DataFrame:
+    """Execute multi-line SQL (`%sql`) across all loaded tabs via Polars SQLContext."""
+    if not sql_body.strip():
+        raise ValueError("Empty %sql query")
+    ctx = pl.SQLContext()
+    for t_k, t_df in tab_frames.items():
+        if t_k != _OUTPUT_TAB and t_k.isidentifier():
+            ctx.register(t_k, t_df)
+    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
+        ctx.register("df", tab_frames[active_tab])
+    res = ctx.execute(sql_body, eager=True)
+    return res if isinstance(res, pl.DataFrame) else res.collect()
+
+
+
+def _text_to_output_df(text: str, cmd_hint: str = "", col_name: str = "output") -> pl.DataFrame:
+    """Convert text/inspect/shell/error output into a clean Polars DataFrame for the `[output]` tab."""
+    raw_lines = [ln.rstrip() for ln in (text or "").splitlines() if ln.rstrip()]
+    if not raw_lines:
+        return pl.DataFrame({col_name: ["(ok)"]})
+    hint_low = cmd_hint.lower()
+    if "-cols" in hint_low:
+        return pl.DataFrame({"column": raw_lines})
+    if "-dtype" in hint_low:
+        cols_d: list[str] = []
+        types_d: list[str] = []
+        parsed_ok = True
+        for ln in raw_lines:
+            parts = ln.rsplit(None, 1)
+            if len(parts) == 2:
+                cols_d.append(parts[0].strip())
+                types_d.append(parts[1].strip())
+            else:
+                parsed_ok = False
+                break
+        if parsed_ok and cols_d:
+            return pl.DataFrame({"column": cols_d, "dtype": types_d})
+    return pl.DataFrame({col_name: raw_lines})
+
+
