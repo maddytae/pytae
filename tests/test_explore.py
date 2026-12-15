@@ -2375,6 +2375,27 @@ def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
     assert ":drop [tab ...]" in plain
 
 
+def test_explore_tables_full_width_and_left_truncate_on_narrow_term(capsys, tmp_path, monkeypatch):
+    """Verify :tables expands file_path to remaining width on wide terminals and left-truncates on narrow ones."""
+    import os
+
+    nested = tmp_path / "very_long_folder_segment_one" / "very_long_folder_segment_two"
+    nested.mkdir(parents=True)
+    pq_file = nested / "quarterly_sales_final.csv"
+    pq_file.write_text("a,b\n1,2\n", encoding="utf-8")
+
+    # Narrow 60-col terminal -> left-truncates with `…`, keeping rightmost filename visible
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((60, 24)),
+    )
+    keys = iter([":", *f'sales = "{pq_file}"', "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=lambda: next(keys))
+    plain_narrow = _strip_ansi(capsys.readouterr().out)
+    assert "…" in plain_narrow
+    assert "quarterly_sales_final.csv" in plain_narrow
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

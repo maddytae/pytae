@@ -106,6 +106,7 @@ def render_frame(
         _stcols: dict[str, str] = fmt_str_cols,
         _zcol: str | None = cur_zoom_col,
         _full_single_out: bool = (st.title == _OUTPUT_TAB and total_cols == 1),
+        _wide_out_cap: int | None = None,
     ) -> int:
         max_val_len = 0
         use_comma = col_name in _fcols
@@ -127,14 +128,26 @@ def render_frame(
                 )
                 if vl > max_val_len:
                     max_val_len = vl
-        cap_w = _rem_w if (_full_single_out or col_name == _zcol) else min(38, _rem_w)
+        if _full_single_out or col_name == _zcol:
+            cap_w = _rem_w
+        elif _wide_out_cap is not None:
+            cap_w = max(12, _wide_out_cap)
+        else:
+            cap_w = min(38, _rem_w)
         return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
 
+    _is_wide_two_col_out = st.title == _OUTPUT_TAB and total_cols == 2
     col_widths: list[int] = []
     visible_cols: list[int] = []
     curr_w = 0
     for c_idx in range(st.col_offset, total_cols):
-        cw = _calc_col_width(col_names[c_idx])
+        c_nm = col_names[c_idx]
+        wide_cap = (
+            max(12, rem_w - curr_w - (1 if visible_cols else 0))
+            if (_is_wide_two_col_out and c_nm in ("file_path", "description"))
+            else None
+        )
+        cw = _calc_col_width(c_nm, _wide_out_cap=wide_cap)
         space_needed = cw if not visible_cols else (cw + 1)
         if curr_w + space_needed > rem_w and visible_cols:
             break
@@ -335,7 +348,10 @@ def render_frame(
                     str_mode=fmt_str_cols.get(c_name),
                     single_line=True,
                 )
-                disp_val = val_str.ljust(cw)[:cw]
+                if st.title == _OUTPUT_TAB and c_name == "file_path" and len(val_str) > cw and cw >= 4:
+                    disp_val = "…" + val_str[-(cw - 1) :]
+                else:
+                    disp_val = val_str.ljust(cw)[:cw]
                 in_sel = (
                     sel_bounds is not None
                     and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
