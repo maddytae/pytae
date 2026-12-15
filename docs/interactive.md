@@ -233,14 +233,28 @@ GROUP BY pclass
 ORDER BY pclass
 ```
 
-### Loading Tables, Shell Commands & History
+### Loading Tables, Refreshing, Shell Commands & History
 
-Load files or built-in sample datasets into new tabs at any time:
+Load files or built-in sample datasets into new tabs at any time (including `-opts`):
 
 ```text
 pytae> penguins = sample:penguins
 pytae> q1 = sales_q1.parquet
+pytae> feb = report.xlsx -opts "sheet=Feb, skiprows=2"
 ```
+
+Track and reload file-linked tables with `-i` session commands:
+
+| Command | Behavior |
+|---|---|
+| `:tables` | Lists all file-linked tables (`table` and `file_path`) in `>` |
+| `:refresh` | Reloads the active file-backed table from disk (preserving saved `-opts` and surviving `!cd`) with a fresh view |
+| `:refresh <tab>` | Reloads a specific file-backed table (e.g. `:refresh sales`) with a fresh view |
+| `:refresh_all` | Reloads all file-backed tables with fresh views, clears `>` and derived tables (releasing RAM), and keeps `%py` variables untouched |
+
+Visual cues for file-linked vs. derived tables:
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** (in both the top bar and `Variables`) whenever quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` reset or `:refresh`.
+- **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:refresh_all`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
 

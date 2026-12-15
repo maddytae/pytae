@@ -43,6 +43,7 @@ def explore_dataframe(
     history_path: Path | None = None,
     config_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
+    table_source_opts: dict[str, dict[str, Any]] | None = None,
     start_in_cmd: bool = False,
     consume_input: bool = False,
 ) -> None:
@@ -156,6 +157,7 @@ def explore_dataframe(
         cmd_pane_open=cmd_mode,
         cmd_history=cmd_history,
         tab_sources=dict(table_sources) if table_sources else {},
+        tab_source_opts={k: dict(v) for k, v in table_source_opts.items()} if table_source_opts else {},
         notice_msg=(
             "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls"
             if not real_tab_names

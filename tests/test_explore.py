@@ -2141,7 +2141,8 @@ def test_explore_terminal_colon_q_and_not_bare_q(tmp_path):
     # 1. `q` in terminal does NOT exit; `:q` + 2xEnter exits and is NOT saved to history
     keys = iter([
         ":",
-        "q", "enter", "enter",          # bare `q` must NOT exit
+        "q", "enter", "enter",          # bare `q` must NOT exit (errors & keeps draft)
+        "\x15",                         # Ctrl+u clear draft
         ":", "q", "enter", "enter",     # `:q` exits cleanly
     ])
     explore_dataframe(df, title="term_quit", input_fn=lambda: next(keys), history_path=hist_file)
@@ -2261,6 +2262,96 @@ def test_output_tab_clears_stale_formats_on_new_command(capsys):
     assert "HELLO_FIRST" in plain
     assert "hello_second" in plain
     assert "HELLO_SECOND" not in plain
+
+
+def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeypatch):
+    """Verify :tables, :refresh [tab], :refresh_all, sales* marker, italic derived tables, and -opts/!cd survival."""
+    import os
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((120, 30)),
+    )
+    sales_csv = tmp_path / "sales.csv"
+    sales_csv.write_text("id;amt\n1;10\n2;20\n", encoding="utf-8")
+    other_dir = tmp_path / "sub"
+    other_dir.mkdir()
+
+    # Load sales with custom sep=";" and check:
+    # 1. Sorting/formatting marks `sales*`, derived `df = sales -head 1` is italic without `*`
+    # 2. `:tables` lists only `sales` (not `df`)
+    # 3. Overwriting CSV on disk + `!cd sub` + `:refresh` reloads updated row (999) with sep=";" and clears `*`
+    # 4. `:refresh_all` reloads `sales`, closes derived `df`, clears `>`, and keeps `%py cutoff = 50`
+    # 5. Overwriting `sales = sales -filter "amt > 0"` detaches its file link so `:refresh sales` errors
+    events = [
+        ":",
+        *f'sales = "{sales_csv}" -opts "sep=;"', "enter", "enter",
+        *"df = sales -head 1", "enter", "enter",
+        *"%py cutoff = 50", "enter", "enter",
+        "\x17",          # focus Table (`df`)
+        "shift_tab",     # switch to `sales`
+        "s",             # sort `sales` -> marks `sales*`
+        ":",
+        *":tables", "enter", "enter",
+        *f"!cd {other_dir}", "enter", "enter",
+    ]
+
+    # Mid-stream hook to mutate sales.csv right before `:refresh`
+    phase = {"step": 0}
+    tail_events = [
+        *":refresh sales", "enter", "enter",
+        *":refresh_all", "enter", "enter",
+        *"@cutoff", "enter", "enter",
+        *'sales = sales -filter "amt > 0"', "enter", "enter",
+        *":refresh sales", "enter", "enter",
+        "esc", "q", "q",
+    ]
+    it_head = iter(events)
+    it_tail = iter(tail_events)
+
+    def _next_key() -> str:
+        if phase["step"] == 0:
+            try:
+                return next(it_head)
+            except StopIteration:
+                # Update sales.csv on disk with new row before :refresh
+                sales_csv.write_text("id;amt\n1;10\n2;20\n3;999\n", encoding="utf-8")
+                phase["step"] = 1
+        return next(it_tail)
+
+    orig_cwd = os.getcwd()
+    try:
+        explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=_next_key)
+    finally:
+        os.chdir(orig_cwd)
+
+    raw_out = capsys.readouterr().out
+    plain = _strip_ansi(raw_out)
+    assert "sales*" in plain
+    assert "df*" not in plain
+    assert "\x1b[3mdf " in raw_out              # derived table `df` rendered in italics in Variables
+    assert "file_path" in plain
+    assert str(sales_csv.resolve())[:25] in plain  # `:tables` showed resolved path
+    assert "999" in plain                       # `:refresh sales` reloaded updated file after `!cd` with sep=";"
+    assert "50" in plain                        # `%py cutoff = 50` survived `:refresh_all`
+    assert "'sales' is not linked to a file" in plain  # detached after `sales = sales -filter ...`
+
+
+def test_explore_unknown_bare_and_colon_commands_error(capsys):
+    """Verify bare unknown words (`refresh`, `bogus`) and unknown `:foo` raise clear errors."""
+    df = pl.DataFrame({"a": [1, 2]})
+    keys = iter([
+        ":",
+        *"refresh", "enter", "enter",
+        "\x15",
+        *":bogus", "enter", "enter",
+        "\x15",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(df, title="err_test", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "did you mean ':refresh'?" in plain
+    assert "Unknown command ':bogus'" in plain
 
 
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):

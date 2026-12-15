@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
@@ -17,6 +18,8 @@ from .execution import (
     _line_col_to_cursor,
     _load_or_eval_tab_rhs,
     _maybe_extract_polars,
+    _parse_file_load_rhs,
+    _reload_source_df,
     _run_py_magic,
     _run_shell_cmd,
     _run_sql_magic,
@@ -28,7 +31,7 @@ from .formatting import (
     _parse_jump_target,
 )
 from .state import _ExploreState
-from .terminal import _err_line
+from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 
 _BANNER_COLOR_RE = re.compile(r"^\s*(banner_color|banner_text_color)\s*=\s*(.*?)\s*$", re.IGNORECASE)
@@ -243,9 +246,113 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
     return False
 
 
+def _sync_py_ns_table(st: _ExploreState, tab_name: str, new_df: pl.DataFrame) -> None:
+    """Keep any existing `%py` namespace binding for *tab_name* in sync after reload."""
+    if tab_name in st.py_ns:
+        import pytae as _pt
+
+        st.py_ns[tab_name] = _pt.DataFrame(new_df)
+    if "df" in st.py_ns and tab_name == st.cmd_target_tab and "df" not in st.tab_frames:
+        import pytae as _pt
+
+        st.py_ns["df"] = _pt.DataFrame(new_df)
+
+
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
-    """Execute one submitted command in the `:` Terminal (`@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
+    """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:refresh_all`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
     flat_expr = _flatten_pipeline_cmd(expr)
+
+    if flat_expr == ":tables":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        linked = [(t, st.tab_sources[t]) for t in st.real_tabs if t in st.tab_sources]
+        if linked:
+            tbl_df = pl.DataFrame(
+                {
+                    "table": [t for t, _ in linked],
+                    "file_path": [p for _, p in linked],
+                }
+            )
+        else:
+            tbl_df = _text_to_output_df("(no file-linked tables)", col_name="output")
+        st.set_tab_df(_OUTPUT_TAB, tbl_df, cmd_label=":tables")
+        return
+
+    if flat_expr == ":refresh_all":
+        linked_tabs = [t for t in st.real_tabs if t in st.tab_sources]
+        derived_tabs = [t for t in st.real_tabs if t not in st.tab_sources]
+        reloaded: dict[str, pl.DataFrame] = {}
+        for t in linked_tabs:
+            reloaded[t] = _reload_source_df(st.tab_sources[t], st.tab_source_opts.get(t))
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        prev_target = st.title if st.title in reloaded else st.cmd_target_tab
+        for d_tab in derived_tabs:
+            if d_tab in st.tab_names:
+                st.tab_names.remove(d_tab)
+            st.tab_frames.pop(d_tab, None)
+            st.py_ns.pop(d_tab, None)
+            st.clear_tab_meta(d_tab, include_formats=True, include_sources=True)
+        st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+        st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+        for t, fresh_df in reloaded.items():
+            src_p = st.tab_sources[t]
+            src_o = dict(st.tab_source_opts.get(t, {}))
+            st.set_tab_df(
+                t,
+                fresh_df,
+                source_path=src_p,
+                source_opts=src_o,
+                clear_formats=True,
+                save_current=False,
+                activate=False,
+                clear_selection=True,
+            )
+            _sync_py_ns_table(st, t, fresh_df)
+        if linked_tabs:
+            next_t = prev_target if prev_target in linked_tabs else linked_tabs[0]
+            st.activate_tab(next_t, restore_view=False, update_target=True, clear_selection=True)
+        else:
+            st.last_source_tab = _OUTPUT_TAB
+            st.cmd_target_tab = ""
+            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+            st.show_stats = False
+        st.chunk = pl.DataFrame()
+        _release_os_memory()
+        return
+
+    if flat_expr == ":refresh" or flat_expr.startswith(":refresh "):
+        arg = flat_expr[len(":refresh") :].strip()
+        if arg:
+            target_t = arg
+            if target_t == _OUTPUT_TAB or target_t not in st.tab_frames:
+                raise ValueError(f"Unknown table '{target_t}'")
+        else:
+            target_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+            if not target_t or target_t not in st.tab_frames:
+                raise ValueError("No table to refresh")
+        if target_t not in st.tab_sources:
+            raise ValueError(f"'{target_t}' is not linked to a file (use :tables to see file-linked tables)")
+        src_p = st.tab_sources[target_t]
+        src_o = dict(st.tab_source_opts.get(target_t, {}))
+        fresh_df = _reload_source_df(src_p, src_o)
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.set_tab_df(
+            target_t,
+            fresh_df,
+            source_path=src_p,
+            source_opts=src_o,
+            clear_formats=True,
+            save_current=True,
+            activate=True,
+            clear_selection=True,
+        )
+        _sync_py_ns_table(st, target_t, fresh_df)
+        return
+
+    if flat_expr.startswith(":"):
+        raise ValueError(f"Unknown command '{flat_expr}' (available: :tables, :refresh [tab], :refresh_all, :q)")
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:
         v_name = at_inspect_m.group(1)
@@ -336,11 +443,12 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     src_df = st.tab_frames.get(st.cmd_target_tab, st.raw_df) if st.cmd_target_tab else st.raw_df
     assign_m = _TAB_ASSIGN_RE.match(flat_expr)
     assigned_source_path: str | None = None
+    assigned_source_opts: dict[str, Any] | None = None
     if assign_m is not None:
         t_name, t_rhs = assign_m.group(1), assign_m.group(2)
-        rhs_s = t_rhs.strip()
-        if rhs_s and rhs_s not in st.tab_frames and not rhs_s.startswith("-") and " -" not in rhs_s:
-            assigned_source_path = rhs_s.strip("\"'")
+        parsed_file = _parse_file_load_rhs(t_rhs, set(st.tab_frames))
+        if parsed_file is not None:
+            assigned_source_path, assigned_source_opts = parsed_file
         new_df, status_text = _load_or_eval_tab_rhs(
             src_df, t_rhs, tables=st.tab_frames, py_ns=st.py_ns
         )
@@ -370,6 +478,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         new_df,
         cmd_label=cmd_label_val,
         source_path=assigned_source_path,
+        source_opts=assigned_source_opts,
     )
 
 

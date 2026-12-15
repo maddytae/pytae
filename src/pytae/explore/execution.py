@@ -210,6 +210,82 @@ def _expand_at_vars(cmd: str, py_ns: dict[str, Any] | None) -> str:
     return re.sub(r"(?<![A-Za-z0-9_.])@([A-Za-z_][A-Za-z0-9_]*)", _repl, cmd)
 
 
+def _parse_file_load_rhs(rhs: str, tab_names: set[str]) -> tuple[str, dict[str, Any]] | None:
+    """Parse a pure file/sample load RHS like ``sales.parquet`` or ``report.xlsx -opts 'sheet=Feb'``.
+
+    Returns ``(resolved_source_path, read_opts)`` or ``None`` if *rhs* is a table reference or pipeline.
+    """
+    from pytae._cli_eval import _split_cli_tokens
+    from pytae.cli_parsing import parse_reader_opts, resolve_input_path
+    from pytae.readers import is_db_or_cloud_uri
+
+    rhs_clean = rhs.strip()
+    if not rhs_clean or rhs_clean in tab_names or rhs_clean.startswith("-"):
+        return None
+    tokens = _split_cli_tokens(rhs_clean)
+    if not tokens:
+        return None
+    raw_path = tokens[0].strip("\"'")
+    if not raw_path or raw_path in tab_names or raw_path.startswith("-"):
+        return None
+
+    read_opts: dict[str, Any] = {}
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "-opts" and i + 1 < len(tokens):
+            g_opts, t_opts = parse_reader_opts(tokens[i + 1])
+            read_opts.update(g_opts)
+            for sub in t_opts.values():
+                read_opts.update(sub)
+            i += 2
+        else:
+            # Any other CLI flag or extra positional arg means this is a pipeline, not a pure file load
+            return None
+
+    if raw_path.startswith("sample:") or is_db_or_cloud_uri(raw_path):
+        resolved = raw_path
+    else:
+        p_str = resolve_input_path(raw_path)
+        try:
+            resolved = str(Path(p_str).resolve()) if not any(ch in p_str for ch in "*?[") else p_str
+        except OSError:
+            resolved = p_str
+    return resolved, read_opts
+
+
+def _reload_source_df(source_path: str, read_opts: dict[str, Any] | None = None) -> pl.DataFrame:
+    """Reload a file-linked or ``sample:*`` table using its saved source path and reader options."""
+    opts = dict(read_opts or {})
+    nrows = opts.pop("nrows", None)
+    if source_path.startswith("sample:"):
+        import pytae as pt
+
+        sample_name = source_path[7:].strip().removesuffix(".parquet")
+        df_s = _extract_polars(pt.sample(sample_name))
+        return df_s.head(int(nrows)) if nrows is not None else df_s
+
+    from pytae.cli_parsing import resolve_input_path
+    from pytae.readers import get_reader, is_db_or_cloud_uri
+
+    target: Any = source_path if is_db_or_cloud_uri(source_path) else resolve_input_path(source_path)
+    sep_val = opts.pop("sep", None) or opts.pop("delimiter", None)
+    enc_val = opts.pop("encoding", None)
+    chunk_val = opts.pop("chunk_size", None)
+    sheet_name_val = opts.pop("sheet_name", None) or opts.pop("sheet", None)
+    reader_kwargs: dict[str, Any] = dict(opts)
+    if sep_val is not None:
+        reader_kwargs["sep"] = sep_val
+    if enc_val is not None:
+        reader_kwargs["encoding"] = enc_val
+    if chunk_val is not None:
+        reader_kwargs["chunk_size"] = chunk_val
+    if sheet_name_val is not None:
+        reader_kwargs["sheet_name"] = sheet_name_val
+    reader = get_reader(target, **reader_kwargs)
+    return reader.to_polars(nrows=nrows)
+
+
 def _load_or_eval_tab_rhs(
     raw_df: pl.DataFrame,
     rhs: str,
@@ -222,16 +298,10 @@ def _load_or_eval_tab_rhs(
         raise ValueError("empty assignment target")
     if tables and rhs_clean in tables:
         return tables[rhs_clean], None
-    if not rhs_clean.startswith("-") and " -" not in rhs_clean:
-        path_tok = rhs_clean.strip("\"'")
-        if path_tok.startswith("sample:"):
-            import pytae as pt
-
-            sample_name = path_tok[7:].strip().removesuffix(".parquet")
-            return _extract_polars(pt.sample(sample_name)), None
-        import pytae as pt
-
-        return _extract_polars(pt.read(path_tok)), None
+    parsed_file = _parse_file_load_rhs(rhs_clean, set(tables or ()))
+    if parsed_file is not None:
+        src_path, src_opts = parsed_file
+        return _reload_source_df(src_path, src_opts), None
     return _run_pipeline_cmd(raw_df, rhs_clean, tables=tables, py_ns=py_ns)
 
 
@@ -267,15 +337,34 @@ def _run_pipeline_cmd(
     first_tok = flat_cmd.split(None, 1)[0] if flat_cmd else ""
     first_clean = first_tok.strip("\"'")
     resolved_first = resolve_input_path(first_clean) if (first_clean and not first_clean.startswith("-")) else ""
+    from pytae.readers import is_db_or_cloud_uri
+
+    is_alias_input = "=" in first_clean and not first_clean.startswith("=")
     if (
         first_tok in ns
         or first_tok in ("-join", "-concat", "-sql")
         or first_clean.startswith("sample:")
+        or is_db_or_cloud_uri(first_clean)
+        or is_alias_input
         or (resolved_first and Path(resolved_first).is_file())
     ):
         full_cmd = flat_cmd
-    else:
+    elif first_tok.startswith("-"):
         full_cmd = f"{active_key} {flat_cmd}"
+    else:
+        _meta_hints = {
+            "refresh": ":refresh",
+            "refresh_all": ":refresh_all",
+            "tables": ":tables",
+            "quit": ":q",
+        }
+        hint = _meta_hints.get(first_clean.lower())
+        if hint:
+            raise ValueError(f"Unknown command '{first_clean}' (did you mean '{hint}'?)")
+        raise ValueError(
+            f"Unknown command or table '{first_clean}' "
+            "(use -flag, :cmd, %py, %sql, !shell, or name = ...)"
+        )
 
     buf_out = io.StringIO()
     buf_err = io.StringIO()

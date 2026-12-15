@@ -161,14 +161,20 @@ def _build_variables_pane_lines(
     tab_frames: dict[str, pl.DataFrame],
     py_ns: dict[str, Any],
     pane_w: int,
-) -> list[tuple[str, bool]]:
-    """Build `(text, is_dim)` rows for the 25% right-hand Variables explorer (header lives on unified banner)."""
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+) -> list[tuple[str, str]]:
+    """Build `(text, style_kind)` rows for the 25% right-hand Variables explorer.
+
+    ``style_kind`` is ``""`` (normal), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
+    """
     import types
 
-    rows: list[tuple[str, bool]] = []
+    rows: list[tuple[str, str]] = []
     shown_names: set[str] = set()
 
-    # 1. All session tables (real tables first, then [output] if non-empty)
+    # 1. All session tables (real tables first, then > if non-empty)
     for t_name in tab_names:
         t_df = tab_frames.get(t_name)
         if t_df is None:
@@ -179,10 +185,14 @@ def _build_variables_pane_lines(
         r_n, c_n = t_df.shape
         mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
         meta = f"{r_n:,}x{c_n} {mem_s}"
+        is_linked = file_linked is None or t_name == _OUTPUT_TAB or t_name in file_linked
+        is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
+        raw_lbl = f"{t_name}*" if is_mod else t_name
         name_budget = max(6, pane_w - len(meta) - 1)
-        disp_n = t_name if len(t_name) <= name_budget else (t_name[: name_budget - 1] + "…")
+        disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
         gap = max(1, pane_w - len(disp_n) - len(meta))
-        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], False))
+        style_k = "" if is_linked else "italic"
+        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], style_k))
 
     # 2. All %py session variables (scalars/collections first, imported modules last)
     skip_keys = {"pt", "pl", "df", "__builtins__"}
@@ -211,15 +221,15 @@ def _build_variables_pane_lines(
         name_budget = max(6, pane_w - len(meta) - 1)
         disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
         gap = max(1, pane_w - len(disp_k) - len(meta))
-        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], False))
+        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], ""))
     for k, meta in mod_entries:
         name_budget = max(6, pane_w - len(meta) - 1)
         disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
         gap = max(1, pane_w - len(disp_k) - len(meta))
-        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], True))
+        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], "dim"))
 
     if not rows:
-        rows.append(("(empty)", True))
+        rows.append(("(empty)", "dim"))
     return rows
 
 
@@ -237,6 +247,7 @@ def _format_help_overlay() -> list[str]:
         " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
+        "         :tables (file-linked paths)   :refresh [tab]   :refresh_all (clears derived/>)",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
         " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
     ]

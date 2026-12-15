@@ -1418,6 +1418,7 @@ def main(argv: list[str] | None = None) -> int:
             global_opts, targeted_opts = parse_reader_opts(getattr(args, "opts", None))
             frames: dict[str, Any] = {}
             frame_sources: dict[str, str] = {}
+            frame_source_opts: dict[str, dict[str, Any]] = {}
             aliases_seen: set[str] = set()
             for raw_tok in raw_paths:
                 try:
@@ -1476,7 +1477,23 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     else:
                         frames[alias] = reader.to_polars(nrows=args.nrows)
-                    frame_sources[alias] = str(entry_path)
+                    frame_sources[alias] = (
+                        raw_entry
+                        if raw_entry.startswith("sample:") or is_db_or_cloud_uri(raw_entry)
+                        else str(entry_path.resolve() if isinstance(entry_path, Path) else entry_path)
+                    )
+                    reload_opts: dict[str, Any] = dict(opts)
+                    if sep_val is not None:
+                        reload_opts["sep"] = sep_val
+                    if enc_val is not None:
+                        reload_opts["encoding"] = enc_val
+                    if chunk_val is not None:
+                        reload_opts["chunk_size"] = chunk_val
+                    if sheet_name_val is not None:
+                        reload_opts["sheet_name"] = sheet_name_val
+                    if args.nrows is not None:
+                        reload_opts["nrows"] = args.nrows
+                    frame_source_opts[alias] = reload_opts
                 except UnicodeError as exc:
                     parser.error(_encoding_error_message(entry_path, args.encoding, exc))
                 except Exception as exc:
@@ -1488,6 +1505,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     parser.error(str(exc))
             args._table_sources = frame_sources
+            args._table_source_opts = frame_source_opts
             failed = _process_path(
                 None,
                 args,

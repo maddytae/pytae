@@ -240,8 +240,9 @@ def render_frame(
                 real_active_i = real_tabs.index(target_real) if target_real else -1
                 real_pill_focused = False
             tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
+            real_tab_labels = [f"{t}*" if st.is_view_modified(t) else t for t in real_tabs]
             tabs_ansi, tabs_w = _format_tab_bar_ansi(
-                real_tabs,
+                real_tab_labels,
                 real_active_i,
                 theme,
                 max_chars=tab_budget,
@@ -485,8 +486,17 @@ def render_frame(
         right_w = max(24, min(42, term_w // 4)) if show_vars_pane else 0
         left_w = (term_w - right_w - 3) if show_vars_pane else term_w
         avail_line_w = max(10, left_w - len(first_prefix) - 1)
-        var_rows: list[tuple[str, bool]] = (
-            _build_variables_pane_lines(st.tab_names, st.tab_frames, st.py_ns, right_w) if show_vars_pane else []
+        var_rows: list[tuple[str, str]] = (
+            _build_variables_pane_lines(
+                st.tab_names,
+                st.tab_frames,
+                st.py_ns,
+                right_w,
+                file_linked=set(st.tab_sources),
+                modified_tabs={t for t in real_tabs if st.is_view_modified(t)},
+            )
+            if show_vars_pane
+            else []
         )
 
         left_rendered: list[tuple[str, int]] = []
@@ -566,8 +576,8 @@ def render_frame(
             if show_vars_pane:
                 l_pad = " " * max(0, left_w - l_len)
                 if idx_r < len(var_rows):
-                    v_txt, v_dim = var_rows[idx_r]
-                    v_style = "\x1b[90m" if v_dim else "\x1b[0m"
+                    v_txt, v_kind = var_rows[idx_r]
+                    v_style = "\x1b[90m" if v_kind == "dim" else ("\x1b[3m" if v_kind == "italic" else "\x1b[0m")
                     r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
                 else:
                     r_seg = " " * right_w

@@ -1663,6 +1663,7 @@ def _process_path(
 
             is_last_op = idx == len(op_order) - 1
             raw_sources = getattr(args, "_table_sources", None)
+            raw_source_opts = getattr(args, "_table_source_opts", None)
             if frames and len(frames) > 1 and pipeline._pldf is None and pipeline._df is None:
                 owned_frames = dict(frames)
                 if is_last_op:
@@ -1672,6 +1673,7 @@ def _process_path(
                     title="multi-table",
                     output_fn=lambda msg: _output_text(msg, args),
                     table_sources=dict(raw_sources) if isinstance(raw_sources, dict) else None,
+                    table_source_opts=dict(raw_source_opts) if isinstance(raw_source_opts, dict) else None,
                     consume_input=is_last_op,
                 )
             else:
@@ -1684,8 +1686,32 @@ def _process_path(
                 cur_frame = pipeline.current_frame()
                 owned_tables = dict(frames) if (frames and len(frames) > 1) else None
                 single_sources: dict[str, str] = dict(raw_sources) if isinstance(raw_sources, dict) else {}
+                single_source_opts: dict[str, dict[str, Any]] = (
+                    dict(raw_source_opts) if isinstance(raw_source_opts, dict) else {}
+                )
                 if path is not None and str(path) not in ("-", "<memory>", "clip"):
-                    single_sources.setdefault(explore_title, str(path))
+                    p_str = str(path)
+                    if not p_str.startswith("sample:") and "://" not in p_str and not any(ch in p_str for ch in "*?["):
+                        try:
+                            p_str = str(Path(p_str).resolve())
+                        except OSError:
+                            pass
+                    single_sources.setdefault(explore_title, p_str)
+                    if explore_title not in single_source_opts:
+                        s_opts: dict[str, Any] = {}
+                        if getattr(args, "opts", None):
+                            from pytae.cli_parsing import parse_reader_opts
+
+                            g_opts, t_opts = parse_reader_opts(args.opts)
+                            s_opts.update(g_opts)
+                            s_opts.update(t_opts.get(explore_title, {}))
+                        if getattr(args, "dlim", None) is not None:
+                            s_opts.setdefault("sep", args.dlim)
+                        if getattr(args, "encoding", None) is not None:
+                            s_opts.setdefault("encoding", args.encoding)
+                        if getattr(args, "nrows", None) is not None:
+                            s_opts.setdefault("nrows", args.nrows)
+                        single_source_opts[explore_title] = s_opts
                 if is_last_op:
                     pipeline._pldf = None
                     pipeline._df = None
@@ -1703,6 +1729,7 @@ def _process_path(
                         title=explore_title,
                         output_fn=lambda msg: _output_text(msg, args),
                         table_sources=single_sources or None,
+                        table_source_opts=single_source_opts or None,
                         consume_input=True,
                     )
                 else:
@@ -1712,6 +1739,7 @@ def _process_path(
                         output_fn=lambda msg: _output_text(msg, args),
                         tables=owned_tables,
                         table_sources=single_sources or None,
+                        table_source_opts=single_source_opts or None,
                     )
         elif op == "glimpse":
             from pytae.other_utilities import format_glimpse
