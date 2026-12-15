@@ -2396,6 +2396,38 @@ def test_explore_tables_full_width_and_left_truncate_on_narrow_term(capsys, tmp_
     assert "quarterly_sales_final.csv" in plain_narrow
 
 
+def test_explore_X_clears_output_only_and_elastic_variables_width(capsys, monkeypatch):
+    """Verify `X` clears `>` only (never closes real tables) and Variables pane auto-expands for long names."""
+    import os
+
+    from pytae.explore.ui import _calc_variables_pane_width
+
+    long_name = "quarterly_revenue_summary_2026_final_v2"
+    df_long = pl.DataFrame({"a": [1, 2, 3]})
+    # Elastic width: short name stays compact, long name expands past old 42-col cap on 180-col terminal
+    w_short = _calc_variables_pane_width(["t1"], {"t1": df_long}, {}, 180)
+    w_long = _calc_variables_pane_width([long_name], {long_name: df_long}, {}, 180)
+    assert w_short == 36
+    assert w_long > 42
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((180, 30)),
+    )
+    keys = iter([
+        "X",                        # on real table -> must NOT close `long_name`!
+        ":", *"-head 1", "\x04",    # populate `>`
+        "esc",                      # focus `>` in table mode
+        "X",                        # on `>` -> clears `>` and returns to `long_name`
+        ":",                        # reopen split to render Variables pane
+        "esc", "q", "q",
+    ])
+    explore_dataframe({long_name: df_long}, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert long_name in plain
+    assert "(no tables loaded)" not in plain
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

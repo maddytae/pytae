@@ -156,22 +156,18 @@ def _format_help_ribbon(
 
 
 
-def _build_variables_pane_lines(
+def _collect_variables_entries(
     tab_names: list[str],
     tab_frames: dict[str, pl.DataFrame],
     py_ns: dict[str, Any],
-    pane_w: int,
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
-) -> list[tuple[str, str]]:
-    """Build `(text, style_kind)` rows for the 25% right-hand Variables explorer.
-
-    ``style_kind`` is ``""`` (normal), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
-    """
+) -> list[tuple[str, str, str]]:
+    """Collect ``(label, meta, style_kind)`` entries for the Variables pane."""
     import types
 
-    rows: list[tuple[str, str]] = []
+    entries: list[tuple[str, str, str]] = []
     shown_names: set[str] = set()
 
     # 1. All session tables (real tables first, then > if non-empty)
@@ -188,11 +184,8 @@ def _build_variables_pane_lines(
         is_linked = file_linked is None or t_name == _OUTPUT_TAB or t_name in file_linked
         is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
         raw_lbl = f"{t_name}*" if is_mod else t_name
-        name_budget = max(6, pane_w - len(meta) - 1)
-        disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_n) - len(meta))
         style_k = "" if is_linked else "italic"
-        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], style_k))
+        entries.append((raw_lbl, meta, style_k))
 
     # 2. All %py session variables (scalars/collections first, imported modules last)
     skip_keys = {"pt", "pl", "df", "__builtins__"}
@@ -218,15 +211,65 @@ def _build_variables_pane_lines(
             var_entries.append((k, type(v).__name__))
 
     for k, meta in var_entries:
-        name_budget = max(6, pane_w - len(meta) - 1)
-        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_k) - len(meta))
-        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], ""))
+        entries.append((k, meta, ""))
     for k, meta in mod_entries:
+        entries.append((k, meta, "dim"))
+    return entries
+
+
+def _calc_variables_pane_width(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    term_w: int,
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+) -> int:
+    """Compute elastic Variables pane width: base ``n`` auto-expanding up to ``n + m`` for long names."""
+    if term_w < 100:
+        return 0
+    base_w = max(26, min(36, term_w // 4))
+    max_w = max(base_w, min(64, int(term_w * 0.40)))
+    entries = _collect_variables_entries(
+        tab_names,
+        tab_frames,
+        py_ns,
+        file_linked=file_linked,
+        modified_tabs=modified_tabs,
+    )
+    needed = base_w
+    for lbl, meta, _ in entries:
+        needed = max(needed, len(lbl) + 2 + len(meta))
+    return min(needed, max_w)
+
+
+def _build_variables_pane_lines(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    pane_w: int,
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+) -> list[tuple[str, str]]:
+    """Build `(text, style_kind)` rows for the right-hand Variables explorer.
+
+    ``style_kind`` is ``""`` (normal), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
+    """
+    entries = _collect_variables_entries(
+        tab_names,
+        tab_frames,
+        py_ns,
+        file_linked=file_linked,
+        modified_tabs=modified_tabs,
+    )
+    rows: list[tuple[str, str]] = []
+    for raw_lbl, meta, style_k in entries:
         name_budget = max(6, pane_w - len(meta) - 1)
-        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_k) - len(meta))
-        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], "dim"))
+        disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
+        gap = max(1, pane_w - len(disp_n) - len(meta))
+        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], style_k))
 
     if not rows:
         rows.append(("(empty)", "dim"))
@@ -238,7 +281,7 @@ def _format_help_overlay() -> list[str]:
     return [
         " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
         " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
-        " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   :drop close/clear",
+        " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   X clear >   :drop close tab",
         ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
         " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",

@@ -18,7 +18,12 @@ from .formatting import (
 )
 from .state import _ExploreState
 from .themes import _OUTPUT_TAB, _build_banner_styles
-from .ui import _build_variables_pane_lines, _format_help_ribbon, _format_tab_bar_ansi
+from .ui import (
+    _build_variables_pane_lines,
+    _calc_variables_pane_width,
+    _format_help_ribbon,
+    _format_tab_bar_ansi,
+)
 
 
 def render_frame(
@@ -413,6 +418,8 @@ def render_frame(
             ("i", "Stats"),
             ("c/a", "Copy"),
         ])
+        if st.title == _OUTPUT_TAB and total_rows > 0:
+            ribbon_items.append(("X", "Clear"))
         ribbon_tail = [("?", "Help"), ("qq", "Exit")]
     help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
     has_below = (
@@ -426,9 +433,19 @@ def render_frame(
     )
     out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
     out.append(f"\x1b[2K{help_rendered}\n")
+    vars_file_linked = set(st.tab_sources)
+    vars_modified = {t for t in real_tabs if st.is_view_modified(t)}
+    vars_pane_w = _calc_variables_pane_width(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        term_w,
+        file_linked=vars_file_linked,
+        modified_tabs=vars_modified,
+    )
     if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
-        show_vars_hdr = term_w >= 100
-        vars_hdr_w = max(24, min(42, term_w // 4)) if show_vars_hdr else 0
+        show_vars_hdr = vars_pane_w > 0
+        vars_hdr_w = vars_pane_w
         term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
         rem_for_cwd = max(8, term_hdr_w - 5)
         cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
@@ -496,8 +513,8 @@ def render_frame(
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
         first_prefix = " pytae> "
         cont_prefix = " " * len(first_prefix)
-        show_vars_pane = term_w >= 100
-        right_w = max(24, min(42, term_w // 4)) if show_vars_pane else 0
+        show_vars_pane = vars_pane_w > 0
+        right_w = vars_pane_w
         left_w = (term_w - right_w - 3) if show_vars_pane else term_w
         avail_line_w = max(10, left_w - len(first_prefix) - 1)
         var_rows: list[tuple[str, str]] = (
@@ -506,8 +523,8 @@ def render_frame(
                 st.tab_frames,
                 st.py_ns,
                 right_w,
-                file_linked=set(st.tab_sources),
-                modified_tabs={t for t in real_tabs if st.is_view_modified(t)},
+                file_linked=vars_file_linked,
+                modified_tabs=vars_modified,
             )
             if show_vars_pane
             else []

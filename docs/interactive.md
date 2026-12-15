@@ -77,6 +77,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
 - **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
+- **`X` (on `>` only):** Clears the `>` output tab, releases its RAM, and returns to your active table (does nothing on real tables so you can't close data tabs by accident).
 - **`:drop [tab ...]`** (in `:` terminal):
   - Bare **`:drop`** clears **`>`** if you're viewing `>`, or closes the active real table tab and releases its OS RAM (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
   - **`:drop tab1 tab2`** closes one or more named tabs at once and frees their RAM.
@@ -305,6 +306,7 @@ pytae> banner_text_color = default
 | | `G` | Jump to `row` or `row,col` |
 | **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
 | | `o` | Toggle `>` output tab |
+| | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
 | | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |

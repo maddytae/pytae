@@ -17,7 +17,7 @@ from .formatting import (
     _format_view_cli_notice,
 )
 from .state import _ExploreState
-from .terminal import _err_line
+from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB
 from .ui import _format_help_overlay
 
@@ -554,4 +554,14 @@ def handle_table_key(
                     st.notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                 else:
                     st.notice_msg = "Clipboard unavailable"
+    elif key == "X" and st.title == _OUTPUT_TAB:
+        st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+        st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+        if real_tabs:
+            target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
+            st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
+        else:
+            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+        st.chunk = pl.DataFrame()
+        _release_os_memory()
     return False
