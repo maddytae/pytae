@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [4.0.3] - 2026-12-14
+
+### Added
+- **Interactive Explorer (`pytae -i`) Dual-Pane Workbench & UX Overhaul (`src/pytae/explore/`)**:
+  - **60/40 Split-Pane Workbench with Live `Variables` HUD:** Pressing `:` opens a 60% table / 40% terminal split with a live 25% `Variables` explorer listing all open tables (dimensions & RAM) and `%py` scalars/collections/functions/modules. Explicit focus separation via `:` (Terminal), `Ctrl+w` (Table keeping split & draft open), and `Esc` (100% Table view).
+  - **Pinned `>` Output Tab & Persistent `%py` / `%sql` / `@var`:** Toggle the pinned `>` output tab with `o`; run persistent `%py` blocks (DataFrames auto-open as tabs, `del x` removes variables), quote-free multi-line `%sql` across all open tabs, and `@var` expansion/inspection directly in `>`.
+  - **Quick Filter (`f`/`F`), Cumulative Sort (`s`/`S`), & CLI Export (`Ctrl+y`):** AND-stacked quick cell filtering (`==` → `!=` keeping nulls → remove, with 0-row undo hint) and cumulative multi-column sorting (`▲1`/`▼2`) with a live multi-line (up to 3 lines) runnable `-filter ... -arrange ...` status bar and 1-line `Ctrl+y` clipboard copy.
+  - **Streamlined Selection (`v`) & Copy (`c` / `a`):** `v` cycles **Block → Full Row → Full Column → Off** with monochrome light-grey highlighting and live `Count`/`Sum`/`Avg`; `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers), and `Esc` snaps back to the anchor cell.
+  - **Personal Banner Colors (`banner_color` / `banner_text_color`):** Set hex accent colors directly from `pytae>` (e.g. `banner_color = '#54B949'`, `banner_text_color = '#FFFFFF'`, or `default`) persisted to `~/.pytae/config.json` with automatic luminance-based text contrast.
+  - **Full `!shell` Output & `!history`:** Removed the 12-line truncation on `!cmd` (streams up to 10,000 lines directly into `>`), added native `!history` / `!history N` reading `$HISTFILE` / `~/.zsh_history` / `~/.bash_history`, and kept `!cd` silent in place.
+  - **Accident-Proof Exit (`qq` / `:q`):** Table mode exits only on `qq` (any other key cancels without running a table action), Terminal mode exits on `:q` (not saved to history), and `Ctrl+c`, `Ctrl+z`, `Ctrl+\`, `Esc` never exit accidentally.
+  - **Real OS RAM Release on `X`:** Closing a tab with `X` drops all container/namespace references and triggers OS heap reclamation (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + `SetProcessWorkingSetSize`).
+  - **Universal View Reset (`0`):** Resets focused column format on 1st press and all formats, quick filters, sorts, and zoom back to the table's original state on 2nd press.
+- **Interactive Explorer Guide (`docs/interactive.md`):** Added comprehensive top-level documentation for `pytae -i`, linked from `readme.md`, `docs/cli_cheatsheet.md`, `docs/pytae.md`, and the Copilot reference.
+
+### Changed & Removed
+- **Modularized `src/pytae/explore/`:** Split the ~2,200-line monolith into focused modules (`app.py`, `terminal.py`, `state.py`, `render.py`, `cmd_handlers.py`, `table_handlers.py`, `execution.py`, `formatting.py`, `themes.py`, `ui.py`).
+- **Simplified TUI & CLI Surface:** Dropped `themes.json` theme switching (replaced by light/dark-adaptive default styling + optional `banner_color`/`banner_text_color`), SGR mouse capture (restoring native terminal selection/scroll), `Shift+Arrow` selection (`v` is the sole cross-platform path), Table-mode `Ctrl+r`, leftover Pandas-era raw-file fallback branches, and rejected `-i` combined with `-o` up front.
+
+### Fixed
+- Fixed `render_frame` emitting `\x1b[J` after repositioning the cursor to `pytae>` (and `Ctrl+r` history search), which erased row 2+ of the `Variables` pane and history match previews.
+- Fixed stale column formats (e.g. `t` UPPER) leaking onto subsequent command outputs written to `>`.
+- Hardened real-TTY input handling (SS3 arrows, multi-byte UTF-8, EOF/EIO recovery, disabled `VSUSP`/`VQUIT`/`VDSUSP`).
+- Resolved audited bugs across CLI parsing/flag validation, readers, engine expressions, and `alias`/`mask` (backed by new regression tests in `tests/test_audit_regressions.py` and real-TTY PTY/msvcrt tests in `tests/test_explore.py`).
+
 ## [4.0.2] - 2026-12-09
 
 ### Added

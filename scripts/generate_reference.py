@@ -1956,6 +1956,7 @@ def generate_reference() -> None:
         )
     pytae_md = REPO_ROOT / "docs" / "pytae.md"
     cheatsheet_md = REPO_ROOT / "docs" / "cli_cheatsheet.md"
+    interactive_md = REPO_ROOT / "docs" / "interactive.md"
     pyproject_path = REPO_ROOT / "pyproject.toml"
     pyproject_content = pyproject_path.read_text(encoding="utf-8").strip()
 
@@ -1998,6 +1999,15 @@ def generate_reference() -> None:
         copilot_parts.append(f"# FILE: {cheatsheet_md.relative_to(REPO_ROOT)}")
         copilot_parts.append("################################################################################")
         copilot_parts.append(cheatsheet_md.read_text(encoding="utf-8").rstrip() + "\n")
+
+    if interactive_md.exists():
+        copilot_parts.append("================================================================================")
+        copilot_parts.append("INTERACTIVE TERMINAL EXPLORER GUIDE (docs/interactive.md)")
+        copilot_parts.append("================================================================================\n")
+        copilot_parts.append("################################################################################")
+        copilot_parts.append(f"# FILE: {interactive_md.relative_to(REPO_ROOT)}")
+        copilot_parts.append("################################################################################")
+        copilot_parts.append(interactive_md.read_text(encoding="utf-8").rstrip() + "\n")
 
 
     copilot_parts.append("================================================================================")

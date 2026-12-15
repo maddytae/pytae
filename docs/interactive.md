@@ -242,11 +242,11 @@ pytae> penguins = sample:penguins
 pytae> q1 = sales_q1.parquet
 ```
 
-Run quick shell commands prefixed with `!` (including changing the working directory shown in the terminal header):
+Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
 
 ```text
 pytae> !ls -lh
-pytae> !pwd
+pytae> !history 30
 pytae> !cd ../data
 ```
 
