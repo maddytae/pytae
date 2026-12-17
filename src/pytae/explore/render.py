@@ -690,9 +690,7 @@ def render_frame(
                         v_style = theme.header_sel
                     elif v_kind == "dim":
                         v_style = "\x1b[90m"
-                    elif v_kind == "bold_italic":
-                        v_style = "\x1b[1;3m"
-                    elif v_kind == "bold":
+                    elif v_kind in ("bold", "bold_italic"):
                         v_style = "\x1b[1m"
                     elif v_kind == "italic":
                         v_style = "\x1b[3m"
