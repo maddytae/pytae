@@ -141,7 +141,7 @@ def render_frame(
             cap_w = min(38, _rem_w)
         return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
 
-    _is_wide_two_col_out = st.title == _OUTPUT_TAB and total_cols == 2
+    _is_wide_out_table = st.title == _OUTPUT_TAB and total_cols in (2, 3)
     pin_col_raw = st.tab_pin_col.get(st.title)
     pin_col_end: int | None = (
         min(pin_col_raw, total_cols - 1) if (pin_col_raw is not None and total_cols > 0) else None
@@ -175,7 +175,7 @@ def render_frame(
             sep_w = 3 if (pinned_shown > 0 and len(v_cols) == pinned_shown) else (1 if v_cols else 0)
             wide_cap = (
                 max(12, rem_w - used - sep_w)
-                if (_is_wide_two_col_out and c_nm in ("file_path", "description"))
+                if (_is_wide_out_table and c_nm in ("file_path", "description"))
                 else None
             )
             cw = _calc_col_width(c_nm, _wide_out_cap=wide_cap)

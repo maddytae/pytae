@@ -299,23 +299,62 @@ def _build_variables_pane_lines(
     return rows
 
 
-def _format_help_overlay() -> list[str]:
-    """Build a compact quick-help drawer for `?` inside `pytae -i`."""
-    return [
-        " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
-        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
-        " Tabs:   Tab / Shift+Tab switch   T jump table   o toggle > output   X clear >   :drop close tab",
-        ' Find:   / find (abc | "exact" | ~regex; / or Tab: col -> all -> col name)   n / N next/prev',
-        " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   P freeze cols/rows   Enter peek",
-        " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
-        " Select: v cycle Block / Row / Col (+ Arrows)   Esc snap back to anchor",
-        " Copy:   c cell or selection (with headers)   a all rows (with headers)   E export   Ctrl+y CLI",
-        " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Ctrl+l vars, Esc 100% table)",
-        "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !cd / !history",
-        "         name = file.parquet | sample:penguins | clip | -filter ...  (create/load tab)",
-        "         :tables   :refresh [tab]   :refresh_all   :rename [old] <new>   :drop [tab]   :clear_vars   :help",
-        "         %py <python> (persistent ns; foo = df -> tab; @var)   %sql <query> (no quotes)",
-        " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
+def _build_help_df(*, terminal_first: bool = False) -> pl.DataFrame:
+    """Build the unified 3-column help table for both `?` (Table mode) and `:help` (Terminal mode)."""
+    table_rows: list[tuple[str, str, str]] = [
+        # Table mode
+        ("Table", "Arrows / h,j,k,l", "Move cell cursor"),
+        ("Table", "PgUp/PgDn (u/d)", "Page rows up / down"),
+        ("Table", "[ / ]", "Page columns left / right"),
+        ("Table", "Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
+        ("Table", "Tab / Shift+Tab", "Switch real table tabs"),
+        ("Table", "T", "Jump directly to an open table by name"),
+        ("Table", "o", "Toggle > output tab"),
+        ("Table", "X", "Clear > output tab & release RAM (when viewing >)"),
+        ("Table", "/  (n / N)", 'Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)'),
+        ("Table", "Enter", "Peek full untruncated cell value"),
+        ("Table", "z", "Toggle full-width zoom on focused column"),
+        ("Table", "P", "Cycle freeze panes: Cols 1..c -> Rows 1..r -> Both -> Off"),
+        ("Table", "f / F", "Quick AND-stacked cell filter (== -> != -> off) / clear all filters"),
+        ("Table", "s / S", "Cumulative multi-column sort (asc -> desc -> off) / clear all sorts"),
+        ("Table", "i  (2x i)", "Column stats drawer; 2nd tap promotes full freq / 10-bin hist to >"),
+        ("Table", ", / p / m / . / t", "Per-tab format: commas, %/bps, K/M/B, 0-6dp, UPPER/lower/Proper"),
+        ("Table", "0", "Reset focused column format -> reset all formats, filters, sorts, zoom & freeze"),
+        ("Table", "v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
+        ("Table", "c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
+        ("Table", "? / qq", "Toggle this help table (?) / press q twice to exit (qq)"),
+        # Focus & Variables
+        ("Focus", ": / Ctrl+w / Ctrl+l", "Focus Terminal (:), Table (Ctrl+w), or Variables explorer (Ctrl+l); Esc -> 100% Table"),
+        ("Variables", "Up/Down / Enter", "Scroll Variables pane; Enter opens table or inspects %py variable in >"),
     ]
+    terminal_rows: list[tuple[str, str, str]] = [
+        # Terminal mode (:)
+        ("Terminal", "2xEnter / Ctrl+d", "Run command (Tab completes :cmds, flags, cols, tables; Ctrl+r searches history)"),
+        ("Terminal", ":tables", "List file-linked tables (table | file_path)"),
+        ("Terminal", ":refresh [tab]", "Reload active (or named) file-linked table with fresh view"),
+        ("Terminal", ":refresh_all", "Reload all file-linked tables; clear > and derived tables; keep %py vars"),
+        ("Terminal", ":rename [old] <new>", "Rename a tab in place while preserving its file link"),
+        ("Terminal", ":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
+        ("Terminal", ":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
+        ("Terminal", ":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
+        ("Terminal", ":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
+        ("Terminal", ":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
+        ("Terminal", ":output_color = '#HEX'", "Set > output tab pill background color ('default' to match active table)"),
+        ("Terminal", ":help / :q", "Show this help table (:help) / exit pytae -i (:q)"),
+        ("Terminal", "name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),
+        ("Terminal", "name = -filter ...", "Create a derived tab from a Pytae pipeline"),
+        ("Terminal", "-filter / -agg / ...", "Run Pytae CLI pipeline against active target table (-> >)"),
+        ("Terminal", "%py <python>  (@var)", "Persistent Python (DataFrames -> tabs; del x removes var; @var inspects/expands)"),
+        ("Terminal", "%sql <query>", "Quote-free multi-line Polars SQL across all open tabs"),
+        ("Terminal", "!<shell>", "Run shell command (!cd updates cwd; !history reads shell history)"),
+    ]
+    rows = (terminal_rows + table_rows) if terminal_first else (table_rows + terminal_rows)
+    return pl.DataFrame(
+        {
+            "context": [r[0] for r in rows],
+            "key / command": [r[1] for r in rows],
+            "description": [r[2] for r in rows],
+        }
+    )
 
 

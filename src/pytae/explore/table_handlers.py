@@ -19,7 +19,7 @@ from .formatting import (
 from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB
-from .ui import _format_help_overlay
+from .ui import _build_help_df
 
 
 def handle_table_key(
@@ -65,8 +65,12 @@ def handle_table_key(
 
     if key == "?":
         st.show_stats = False
-        help_lines = _format_help_overlay()
-        st.shell_overlay = help_lines[: max(4, term_h - 9)]
+        st.shell_overlay = []
+        if st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) in ("?", ":help") and real_tabs:
+            target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
+            st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
+        else:
+            st.set_tab_df(_OUTPUT_TAB, _build_help_df(), cmd_label="?", clear_selection=True)
         return False
 
     if st.show_stats and key in ("esc", "enter", "ctrl_c"):

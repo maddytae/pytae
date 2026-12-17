@@ -33,7 +33,7 @@ from .formatting import (
 from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
-from .ui import _collect_variables_items
+from .ui import _build_help_df, _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
     r"^\s*:(banner_color|banner_text_color|active_table_color|output_color)(?:\s*=\s*|\s+)(.*?)\s*$",
@@ -484,34 +484,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr == ":help":
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
-        help_rows = [
-            (":tables", "List file-linked tables (table | file_path)"),
-            (":refresh [tab]", "Reload active (or named) file-linked table with fresh view"),
-            (":refresh_all", "Reload all file-linked tables; clear > and derived tables; keep %py vars"),
-            (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
-            (":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
-            (":clear_vars", "Clear all %py session variables (keeps open tables; use '%py del x' for one)"),
-            (":help", "Show this terminal command reference"),
-            (":q", "Exit pytae -i (not saved to history)"),
-            (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
-            (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
-            (":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
-            (":output_color = '#HEX'", "Set > output tab pill background color ('default' to match active table)"),
-            ("name = file | sample:x", "Load a file (supports -opts) or sample dataset into a new tab"),
-            ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
-            ("-filter / -agg / ...", "Run a Pytae CLI pipeline against the active target table (-> >)"),
-            ("%py <python>", "Run persistent Python (DataFrames auto-open as tabs; del x removes var)"),
-            ("%sql <query>", "Run quote-free multi-line Polars SQL across all open tabs"),
-            ("@var", "Inspect a %py variable in > (or expand @var inside CLI expressions)"),
-            ("!<shell>", "Run shell command (!cd updates cwd; !history reads shell history)"),
-        ]
-        help_df = pl.DataFrame(
-            {
-                "command": [c for c, _ in help_rows],
-                "description": [d for _, d in help_rows],
-            }
-        )
-        st.set_tab_df(_OUTPUT_TAB, help_df, cmd_label=":help")
+        st.set_tab_df(_OUTPUT_TAB, _build_help_df(terminal_first=True), cmd_label=":help")
         return
 
     if flat_expr.startswith(":"):
