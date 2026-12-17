@@ -248,7 +248,7 @@ def render_frame(
 
     # 1. Header Banner
     banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color, st.active_table_color)
-    table_pane_focused = not st.cmd_mode
+    table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
     real_tabs = st.real_tabs
@@ -436,9 +436,18 @@ def render_frame(
                 ("2xEnter/Ctrl+d", "Run"),
                 ("Tab", "Complete"),
                 ("Ctrl+w", "Table"),
+                ("Ctrl+l", "Vars"),
                 ("Ctrl+r", "History"),
             ])
             ribbon_tail = [("Esc", "100% Table")]
+    elif st.vars_mode:
+        ribbon_items.extend([
+            ("↑/↓", "Navigate"),
+            ("Enter", "Open/Inspect"),
+            (":", "Terminal"),
+            ("Ctrl+w", "Table"),
+        ])
+        ribbon_tail = [("Esc", "100% Table")]
     elif st.find_mode:
         ribbon_items.extend([("Enter", "Jump"), ("Tab", "Cycle Scope")])
         ribbon_tail = [("Esc", "Cancel")]
@@ -500,6 +509,12 @@ def render_frame(
         else []
     )
     max_vars_scroll = max(0, len(var_rows_all) - prompt_extra)
+    if st.vars_mode and var_rows_all:
+        st.vars_idx = max(0, min(st.vars_idx, len(var_rows_all) - 1))
+        if st.vars_idx < st.vars_scroll:
+            st.vars_scroll = st.vars_idx
+        elif st.vars_idx >= st.vars_scroll + prompt_extra:
+            st.vars_scroll = st.vars_idx - prompt_extra + 1
     st.vars_scroll = max(0, min(st.vars_scroll, max_vars_scroll))
     var_rows_vis = var_rows_all[st.vars_scroll : st.vars_scroll + prompt_extra]
     if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
@@ -522,8 +537,9 @@ def render_frame(
             else:
                 v_title = " Variables"
             vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
+            vars_hdr_style = banner_styles.tab_active if st.vars_mode else banner_styles.title_bold
             out.append(
-                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {banner_styles.title_bold}{vars_hdr_txt}\x1b[0m"
+                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{vars_hdr_txt}\x1b[0m"
                 + ("\n" if has_below else "")
             )
         else:
@@ -662,7 +678,15 @@ def render_frame(
                 l_pad = " " * max(0, left_w - l_len)
                 if idx_r < len(var_rows):
                     v_txt, v_kind = var_rows[idx_r]
-                    v_style = "\x1b[90m" if v_kind == "dim" else ("\x1b[3m" if v_kind == "italic" else "\x1b[0m")
+                    abs_v_idx = st.vars_scroll + idx_r
+                    if st.vars_mode and abs_v_idx == st.vars_idx and v_txt != "(empty)":
+                        v_style = theme.header_sel
+                    elif v_kind == "dim":
+                        v_style = "\x1b[90m"
+                    elif v_kind == "italic":
+                        v_style = "\x1b[3m"
+                    else:
+                        v_style = "\x1b[0m"
                     r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
                 else:
                     r_seg = " " * right_w

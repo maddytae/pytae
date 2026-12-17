@@ -2567,6 +2567,34 @@ def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
     assert "tbl_15" in plain
 
 
+def test_explore_ctrl_l_variables_focus_scroll_and_enter(capsys, monkeypatch):
+    """Verify Ctrl+l focuses Variables pane, Up/Down scrolls, Enter opens table or inspects %py var."""
+    import os
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((120, 22)),
+    )
+    many_tables = {f"tbl_{i:02d}": pl.DataFrame({"val": [i * 100]}) for i in range(1, 13)}
+    keys = iter([
+        ":",
+        *"%py secret = 'hello_var'", "enter", "enter",
+        "\x0c",        # Ctrl+l -> focus Variables pane
+        "end",         # jump to last entry (`secret`)
+        "enter",       # inspect `secret` in `>`
+        "\x0c",        # Ctrl+l -> back to Variables
+        "home",        # jump to `tbl_01`
+        "down", "down",  # move to `tbl_03`
+        "enter",       # open `tbl_03` (val == 300)
+        "esc", "q", "q",
+    ])
+    explore_dataframe(many_tables, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Open/Inspect" in plain
+    assert "hello_var" in plain
+    assert "300" in plain
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

@@ -149,7 +149,7 @@ CHEATSHEET_TEXT = """\
   # Inside -i:
   #   Arrows / h,j,k,l / [,]  : Move cursor ([ / ] page cols; g corners; G jump row,col; Enter peeks cell)
   #   Tab / Shift+Tab / T / o : Switch tables (Tab/Shift+Tab), jump by name (T), or toggle '>' output tab (o)
-  #   : / Ctrl+w / Esc        : 60/40 pytae> Terminal + Variables HUD (:), focus Table (Ctrl+w), 100% Table (Esc)
+  #   : / Ctrl+w / Ctrl+l/Esc : Focus pytae> Terminal (:), Table (Ctrl+w), Variables (Ctrl+l; ↑/↓+Enter), 100% Table (Esc)
   #   v                       : Cycle Block -> Row -> Col -> Off + live Count/Sum/Avg (Esc snaps to anchor)
   #   c / a / E / Ctrl+y      : Copy cell/selection (+headers), all (+headers), export raw (E), copy CLI (Ctrl+y)
   #   / / n / N               : Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)

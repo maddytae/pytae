@@ -611,7 +611,7 @@ KEYWORD_DOCS: dict[str, KeywordHelp] = {
         options=[
             "Arrow keys / h,j,k,l / [,] / g / G : Move cursor (`[`/`]` page cols, `g` 4-corner cycle, `G` jump row,col, `Enter` peek cell).",
             "Tab / Shift+Tab / T / o : Cycle real table tabs (`Tab`/`Shift+Tab`), jump to a table by name (`T`), or toggle pinned `>` output tab (`o`).",
-            ": / Ctrl+w / Esc : Open/focus 60/40 `pytae>` Terminal + Variables HUD (`:`), move focus to Table (`Ctrl+w`), or close back to 100% Table (`Esc`).",
+            ": / Ctrl+w / Ctrl+l / Esc : Focus `pytae>` Terminal (`:`), Table (`Ctrl+w`), `Variables` explorer (`Ctrl+l`; `↑`/`↓` + `Enter` to open/inspect), or close back to 100% Table (`Esc`).",
             "v : Cycle selection Block -> Row -> Col -> Off with live Count/Sum/Avg (`Esc` snaps back to anchor cell).",
             "c / a / E / Ctrl+y : Copy cell or selection with headers (`c`), all visible rows with headers (`a`), export raw typed data (`E`), or copy filter/sort CLI (`Ctrl+y`).",
             "/ / n / N : Find inside table (`abc`, `\"exact\"`, `~regex`, `null`; `/` when empty or `Tab` cycles col -> all -> header).",

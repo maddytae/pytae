@@ -80,7 +80,7 @@ def handle_table_key(
         st.sel_kind = "block"
         return False
 
-    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "?"):
+    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
         st.grid_cursor_visible = True
 
     if key in ("q", "Q"):
@@ -325,6 +325,13 @@ def handle_table_key(
             wrapped.append(" [Press Esc / Enter to close]")
             st.shell_overlay = wrapped
             st.show_stats = False
+    elif key == "\x0c":  # Ctrl-L: open split (if closed) & focus Variables pane
+        st.show_stats = False
+        st.shell_overlay = []
+        st.cmd_pane_open = True
+        st.cmd_mode = False
+        st.vars_mode = True
+        st.grid_cursor_visible = False
     elif key == "T":
         if real_tabs:
             st.show_stats = False

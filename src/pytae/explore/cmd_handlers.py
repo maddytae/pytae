@@ -33,6 +33,7 @@ from .formatting import (
 from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
+from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
     r"^\s*:(banner_color|banner_text_color|active_table_color)(?:\s*=\s*|\s+)(.*?)\s*$",
@@ -664,6 +665,12 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         st.cmd_hist_idx = None
     elif key == "\x17":  # Ctrl-W: move focus to Table keeping split & draft open
         st.cmd_mode = False
+        st.vars_mode = False
+        st.cmd_pane_open = True
+        st.grid_cursor_visible = False
+    elif key == "\x0c":  # Ctrl-L: focus Variables explorer pane
+        st.cmd_mode = False
+        st.vars_mode = True
         st.cmd_pane_open = True
         st.grid_cursor_visible = False
     elif key in ("enter", "\x04"):  # 2xEnter or Ctrl-D
@@ -833,3 +840,70 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         st.cmd_buf = st.cmd_buf[: st.cmd_cursor] + key + st.cmd_buf[st.cmd_cursor :]
         st.cmd_cursor += 1
     return False
+
+
+def handle_vars_key(st: _ExploreState, key: str) -> None:
+    """Handle one keypress while focus is in the `Variables` pane (`Ctrl+l`)."""
+    st.notice_msg = ""
+    items = _collect_variables_items(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        file_linked=set(st.tab_sources),
+        modified_tabs={t for t in st.real_tabs if st.is_view_modified(t)},
+    )
+    total = len(items)
+    if total > 0:
+        st.vars_idx = max(0, min(st.vars_idx, total - 1))
+    else:
+        st.vars_idx = 0
+
+    if key == "esc":
+        st.vars_mode = False
+        st.cmd_pane_open = False
+        st.grid_cursor_visible = True
+    elif key in ("\x17", "ctrl_c"):  # Ctrl-W / Ctrl-C -> return focus to Table keeping split open
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+    elif key == ":":
+        st.vars_mode = False
+        st.cmd_mode = True
+        st.cmd_pane_open = True
+        st.grid_cursor_visible = False
+    elif key == "\x0c":  # Ctrl-L again -> stay in Variables
+        return
+    elif key in ("up", "k"):
+        if total > 0:
+            st.vars_idx = max(0, st.vars_idx - 1)
+    elif key in ("down", "j"):
+        if total > 0:
+            st.vars_idx = min(total - 1, st.vars_idx + 1)
+    elif key in ("page_up", "u"):
+        if total > 0:
+            st.vars_idx = max(0, st.vars_idx - 5)
+    elif key in ("page_down", "d"):
+        if total > 0:
+            st.vars_idx = min(total - 1, st.vars_idx + 5)
+    elif key in ("home", "g"):
+        st.vars_idx = 0
+    elif key in ("end", "G"):
+        st.vars_idx = max(0, total - 1)
+    elif key == "enter" and total > 0:
+        raw_name, item_kind, _, _, _ = items[st.vars_idx]
+        if item_kind == "table" and raw_name in st.tab_frames:
+            st.save_current_view()
+            st.activate_tab(
+                raw_name,
+                restore_view=True,
+                update_target=(raw_name != _OUTPUT_TAB),
+                clear_selection=True,
+            )
+            st.vars_mode = False
+            st.grid_cursor_visible = True
+        elif item_kind == "var":
+            try:
+                _exec_cmd_expr(st, f"@{raw_name}")
+            except Exception as exc:
+                st.notice_msg = f"Command error: {_err_line(exc)}"
+            st.vars_mode = False
+            st.grid_cursor_visible = True

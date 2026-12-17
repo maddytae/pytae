@@ -62,8 +62,9 @@ Focus switching is explicit and predictable:
 | Key | Action |
 |---|---|
 | `:` | Open (or focus) the `pytae>` Terminal pane |
-| `Ctrl+w` | Move focus from Terminal back to the Table (keeps the 60/40 split and any unfinished draft open) |
-| `Esc` | From Table view when split is open (or from Terminal): close the split and return to 100% Table view |
+| `Ctrl+w` | Move focus to the Table pane (keeps the 60/40 split and any unfinished draft open) |
+| `Ctrl+l` | Focus the `Variables` pane from Table or Terminal (`↑`/`↓`/`j`/`k` to scroll, `Enter` to open a table or inspect a `%py` variable in `>`) |
+| `Esc` | Close the split and return to 100% Table view |
 
 Visual focus cues:
 - The **active table tab** is highlighted in the top bar (and bold when it is the active command target while typing in `:` or viewing `>`).
@@ -174,7 +175,8 @@ Press **`:`** to open the 60/40 split with the `pytae>` prompt and the right-han
 | `Ctrl+d` | Execute immediately (single-line or multi-line) |
 | `Tab` | Context-aware completion for `:` session commands & table args, CLI flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
 | `Up` / `Down` | Navigate multi-line draft or recall command history |
-| `PgUp` / `PgDn` | Scroll the right-hand `Variables` pane when many tables/variables are open (`Variables (start-end/total)`) |
+| `Ctrl+l` | Focus the `Variables` pane (`↑`/`↓`/`j`/`k` to scroll, `Enter` to jump to table or inspect `%py` var in `>`) |
+| `PgUp` / `PgDn` | Quick-scroll the `Variables` pane while staying in `pytae>` |
 | `Ctrl+r` | Interactive reverse search across persistent 10,000-entry history |
 | `Ctrl+a` / `Ctrl+e` | Jump to start / end of current line |
 | `Ctrl+u` / `Ctrl+k` | Clear entire buffer / clear to end of line |

@@ -10,7 +10,7 @@ from typing import Any
 
 import polars as pl
 
-from .cmd_handlers import handle_cmd_key, handle_submode_key
+from .cmd_handlers import handle_cmd_key, handle_submode_key, handle_vars_key
 from .execution import _extract_polars
 from .formatting import _default_clipboard_copy
 from .render import render_frame
@@ -211,6 +211,9 @@ def explore_dataframe(
                 break
 
             if handle_submode_key(st, key, visible_data_rows):
+                continue
+            if st.vars_mode:
+                handle_vars_key(st, key)
                 continue
             if st.cmd_mode:
                 if handle_cmd_key(st, key, copy_fn):

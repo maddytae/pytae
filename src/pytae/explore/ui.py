@@ -156,18 +156,21 @@ def _format_help_ribbon(
 
 
 
-def _collect_variables_entries(
+def _collect_variables_items(
     tab_names: list[str],
     tab_frames: dict[str, pl.DataFrame],
     py_ns: dict[str, Any],
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
-) -> list[tuple[str, str, str]]:
-    """Collect ``(label, meta, style_kind)`` entries for the Variables pane."""
+) -> list[tuple[str, str, str, str, str]]:
+    """Collect ``(raw_name, item_kind, label, meta, style_kind)`` entries for the Variables pane.
+
+    ``item_kind`` is ``"table"`` or ``"var"``.
+    """
     import types
 
-    entries: list[tuple[str, str, str]] = []
+    entries: list[tuple[str, str, str, str, str]] = []
     shown_names: set[str] = set()
 
     # 1. All session tables (real tables first, then > if non-empty)
@@ -185,7 +188,7 @@ def _collect_variables_entries(
         is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
         raw_lbl = f"{t_name}*" if is_mod else t_name
         style_k = "" if is_linked else "italic"
-        entries.append((raw_lbl, meta, style_k))
+        entries.append((t_name, "table", raw_lbl, meta, style_k))
 
     # 2. All %py session variables (scalars/collections first, imported modules last)
     skip_keys = {"pt", "pl", "df", "__builtins__"}
@@ -211,10 +214,31 @@ def _collect_variables_entries(
             var_entries.append((k, type(v).__name__))
 
     for k, meta in var_entries:
-        entries.append((k, meta, ""))
+        entries.append((k, "var", k, meta, ""))
     for k, meta in mod_entries:
-        entries.append((k, meta, "dim"))
+        entries.append((k, "var", k, meta, "dim"))
     return entries
+
+
+def _collect_variables_entries(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+) -> list[tuple[str, str, str]]:
+    """Collect ``(label, meta, style_kind)`` entries for the Variables pane."""
+    return [
+        (lbl, meta, style_k)
+        for _, _, lbl, meta, style_k in _collect_variables_items(
+            tab_names,
+            tab_frames,
+            py_ns,
+            file_linked=file_linked,
+            modified_tabs=modified_tabs,
+        )
+    ]
 
 
 def _calc_variables_pane_width(
@@ -287,8 +311,8 @@ def _format_help_overlay() -> list[str]:
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
         " Select: v cycle Block / Row / Col (+ Arrows)   Esc snap back to anchor",
         " Copy:   c cell or selection (with headers)   a all rows (with headers)   E export   Ctrl+y CLI",
-        " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
-        "         Tab complete/indent   Up/Down history   Ctrl+r search   PgUp/PgDn vars   !ls / !cd / !history",
+        " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Ctrl+l vars, Esc 100% table)",
+        "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !cd / !history",
         "         name = file.parquet | sample:penguins | clip | -filter ...  (create/load tab)",
         "         :tables   :refresh [tab]   :refresh_all   :rename [old] <new>   :drop [tab]   :clear_vars   :help",
         "         %py <python> (persistent ns; foo = df -> tab; @var)   %sql <query> (no quotes)",
