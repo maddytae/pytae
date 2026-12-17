@@ -447,6 +447,15 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         _release_os_memory()
         return
 
+    if flat_expr == ":clear_vars":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        keep_keys = {"pt", "pl", "__builtins__"} | set(st.tab_frames)
+        for k_v in [k for k in list(st.py_ns) if k not in keep_keys]:
+            st.py_ns.pop(k_v, None)
+        _release_os_memory()
+        return
+
     if flat_expr == ":help":
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
@@ -456,6 +465,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             (":refresh_all", "Reload all file-linked tables; clear > and derived tables; keep %py vars"),
             (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
             (":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
+            (":clear_vars", "Clear all %py session variables (keeps open tables; use '%py del x' for one)"),
             (":help", "Show this terminal command reference"),
             (":q", "Exit pytae -i (not saved to history)"),
             (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
@@ -480,7 +490,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr.startswith(":"):
         raise ValueError(
             f"Unknown command '{flat_expr}' "
-            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :banner_color, :banner_text_color, :help, :q)"
+            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :clear_vars, :banner_color, :banner_text_color, :help, :q)"
         )
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:

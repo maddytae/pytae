@@ -217,9 +217,10 @@ summary = titanic.filter(f"fare > {cutoff}").by("pclass").agg(n="n()")
   pytae> -filter "fare > @cutoff"
   pytae> @cutoff
   ```
-- Remove a `%py` variable at any time with standard Python `del`:
+- Remove a single `%py` variable at any time with standard Python `del`, or wipe all user `%py` variables at once with `:clear_vars` (without touching open tables):
   ```text
   pytae> %py del cutoff
+  pytae> :clear_vars
   ```
 
 ### Quote-Free Multi-Line SQL (`%sql`)
@@ -255,7 +256,8 @@ Track and reload file-linked tables with `-i` session commands:
 | `:refresh <tab>` | Reloads a specific file-backed table (e.g. `:refresh sales`) with a fresh view |
 | `:refresh_all` | Reloads all file-backed tables with fresh views, clears `>` and derived tables (releasing RAM), and keeps `%py` variables untouched |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
-| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` |
+| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
 | `:help` | Displays all `:` terminal commands and syntax in `>` |
 | `:q` | Exits `pytae -i` (not saved to command history) |
 

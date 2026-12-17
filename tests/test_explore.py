@@ -2486,6 +2486,30 @@ def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
     assert "Reset 'wide_pin' to original state" in plain_pin
 
 
+def test_explore_clear_vars_command_and_completion(capsys):
+    """Verify `:clear_vars` wipes %py variables while keeping open tables intact and supports Tab completion."""
+    from pytae.explore.execution import _complete_cmd_token
+
+    buf, cur, _ = _complete_cmd_token(":cl", 3, ["a"], ["t1", ">"])
+    assert (buf, cur) == (":clear_vars", 11)
+
+    df = pl.DataFrame({"a": [1, 2, 3]})
+    keys = iter([
+        ":",
+        *"%py cutoff = 50; items = [1, 2]", "enter", "enter",
+        *"@cutoff", "enter", "enter",
+        *":clear_vars", "enter", "enter",
+        *"@cutoff", "enter", "enter",  # must now raise 'not defined'
+        "\x15",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(df, title="t1", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "50" in plain
+    assert "Variable 'cutoff' is not defined" in plain
+    assert " t1 " in plain
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

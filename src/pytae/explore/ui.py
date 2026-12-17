@@ -290,7 +290,7 @@ def _format_help_overlay() -> list[str]:
         " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
         "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
         "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
-        "         :tables   :refresh [tab]   :refresh_all   :rename [old] <new>   :drop [tab]   :help",
+        "         :tables   :refresh [tab]   :refresh_all   :rename [old] <new>   :drop [tab]   :clear_vars   :help",
         "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
         " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
     ]
