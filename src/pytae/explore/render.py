@@ -666,11 +666,11 @@ def render_frame(
             cursor_seq = ""
     elif st.find_mode:
         if st.find_scope == "col":
-            f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
+            f_prefix = f" Find in '{cur_col_name}' [/ or Tab: scope]> "
         elif st.find_scope == "all":
-            f_prefix = " Find anywhere [Tab: scope]> "
+            f_prefix = " Find anywhere [/ or Tab: scope]> "
         else:
-            f_prefix = " Jump to column [Tab: scope]> "
+            f_prefix = " Jump to column [/ or Tab: scope]> "
         f_suffix = '  ("exact" | ~regex | Esc: cancel)'
         f_avail = max(8, term_w - len(f_prefix) - len(f_suffix) - 1)
         f_vis = st.find_buf[-f_avail:] if len(st.find_buf) > f_avail else st.find_buf

@@ -2510,6 +2510,22 @@ def test_explore_clear_vars_command_and_completion(capsys):
     assert " t1 " in plain
 
 
+def test_explore_find_slash_recycle_and_literal_slash(capsys):
+    """Verify `/` when find buffer is empty cycles col -> all -> header, while literal `/` works mid-query."""
+    df = pl.DataFrame({"date": ["12/15/2026", "01/01/2026"], "city": ["Boston", "Seattle"]})
+    keys = iter([
+        "/", *"12/15", "enter",           # col scope with literal `/` inside query
+        "/", "/", *"Seattle", "enter",    # `//` cycles to all-columns scope
+        "/", "/", "/", *"city", "enter",  # `///` cycles to header jump scope
+        "q", "q",
+    ])
+    explore_dataframe(df, title="find_slash", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Find anywhere [/ or Tab: scope]>" in plain
+    assert "Jump to column [/ or Tab: scope]>" in plain
+    assert "Column 'city'" in plain
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

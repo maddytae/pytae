@@ -107,7 +107,7 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
         if key in ("esc", "ctrl_c"):
             st.find_mode = False
             st.find_buf = ""
-        elif key == "\t":
+        elif key == "\t" or (key == "/" and st.find_buf == ""):
             st.find_scope = {"col": "all", "all": "header", "header": "col"}[st.find_scope]
         elif key == "enter":
             query = st.find_buf.strip()

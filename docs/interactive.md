@@ -105,7 +105,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 ### Finding Values & Columns (`/`)
 
 Press `/` to open the find bar:
-- **`Tab`** cycles search scope: **Current Column → All Columns → Column Header Names**.
+- **`/` (while empty) or `Tab`** cycles search scope: **Current Column (`/`) → All Columns (`//`) → Column Header Names (`///`)** (`/` still types a literal `/` once you've entered any character, e.g. `12/15/2026`).
 - Search syntax:
   - `abc` — case-insensitive substring match
   - `"exact"` — exact match
@@ -312,7 +312,7 @@ pytae> :banner_text_color = default
 | | `o` | Toggle `>` output tab |
 | | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
 | | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
-| **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `Tab` switches scope) |
+| **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
 | | `z` | Zoom focused column |
