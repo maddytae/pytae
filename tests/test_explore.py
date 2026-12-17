@@ -2330,7 +2330,7 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
     plain = _strip_ansi(raw_out)
     assert "sales*" in plain
     assert "df*" not in plain
-    assert "\x1b[3mdf " in raw_out              # derived table `df` rendered in italics in Variables
+    assert "\x1b[3m df " in raw_out             # derived table `df` rendered in italics in Variables
     assert "file_path" in plain
     assert str(sales_csv.resolve())[:25] in plain  # `:tables` showed resolved path
     assert "999" in plain                       # `:refresh sales` reloaded updated file after `!cd` with sep=";"

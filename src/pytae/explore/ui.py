@@ -281,18 +281,19 @@ def _build_variables_pane_lines(
     col3_w = max(len(c3) for _, _, _, _, c3, _ in items)
     col3_gap = 2 if col3_w > 0 else 0
     right_block_w = col2_w + col3_gap + col3_w
-    name_budget = max(6, pane_w - right_block_w - 2)
+    prefix_w = 1 if active_table else 0
+    name_budget = max(6, pane_w - right_block_w - 2 - prefix_w)
 
     rows: list[tuple[str, str]] = []
     for raw_name, item_kind, raw_lbl, c2, c3, style_k in items:
-        disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
+        is_active_tbl = item_kind == "table" and bool(active_table) and raw_name == active_table
+        lead = ("▸" if is_active_tbl else " ") if active_table else ""
+        disp_n = lead + (raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…"))
         c2_aligned = c2.rjust(col2_w)
         c3_part = ("  " + c3.rjust(col3_w)) if col3_w > 0 else ""
         right_str = f"{c2_aligned}{c3_part}"
         gap = max(1, pane_w - len(disp_n) - len(right_str))
-        row_style = style_k
-        if item_kind == "table" and active_table and raw_name == active_table:
-            row_style = "bold_italic" if style_k == "italic" else "bold"
+        row_style = ("bold_italic" if style_k == "italic" else "bold") if is_active_tbl else style_k
         rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], row_style))
     return rows
 
