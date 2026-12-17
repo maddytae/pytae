@@ -30,7 +30,7 @@ class _BannerStyles:
 _DEFAULT_BANNER_STYLES = _BannerStyles(
     base=_TOP_BANNER_STYLE,
     tab_active=_TAB_ACTIVE_STYLE,
-    tab_target="\x1b[1;97;40m",
+    tab_target=_TAB_ACTIVE_STYLE,
     tab_inactive=_TOP_BANNER_STYLE,
     title_bold="\x1b[1;97;40m",
 )
@@ -116,10 +116,11 @@ def _build_banner_styles(
 
     regular = f"\x1b[{fg};{bg}m"
     bold = f"\x1b[1;{fg};{bg}m"
+    active_pill = f"\x1b[1;{pill_fg};{pill_bg}m"
     return _BannerStyles(
         base=regular,
-        tab_active=f"\x1b[1;{pill_fg};{pill_bg}m",
-        tab_target=bold,
+        tab_active=active_pill,
+        tab_target=active_pill,
         tab_inactive=regular,
         title_bold=bold,
     )

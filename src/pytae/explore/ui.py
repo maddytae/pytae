@@ -259,11 +259,13 @@ def _build_variables_pane_lines(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
+    active_table: str | None = None,
 ) -> list[tuple[str, str]]:
     """Build 3-column aligned `(text, style_kind)` rows for the right-hand Variables explorer.
 
     Columns: ``name`` (left), ``shape / type`` (right-aligned), ``size / value`` (right-aligned).
-    ``style_kind`` is ``""`` (normal), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
+    ``style_kind`` is ``""`` (normal), ``"bold"`` (active file-linked table), ``"bold_italic"``
+    (active derived table), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
     """
     items = _collect_variables_items(
         tab_names,
@@ -282,13 +284,16 @@ def _build_variables_pane_lines(
     name_budget = max(6, pane_w - right_block_w - 2)
 
     rows: list[tuple[str, str]] = []
-    for _, _, raw_lbl, c2, c3, style_k in items:
+    for raw_name, item_kind, raw_lbl, c2, c3, style_k in items:
         disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
         c2_aligned = c2.rjust(col2_w)
         c3_part = ("  " + c3.rjust(col3_w)) if col3_w > 0 else ""
         right_str = f"{c2_aligned}{c3_part}"
         gap = max(1, pane_w - len(disp_n) - len(right_str))
-        rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], style_k))
+        row_style = style_k
+        if item_kind == "table" and active_table and raw_name == active_table:
+            row_style = "bold_italic" if style_k == "italic" else "bold"
+        rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], row_style))
     return rows
 
 

@@ -634,7 +634,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
     ])
     explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "\x1b[1;97;40m cust \x1b[0m" in out  # target table bold while viewing `>`
+    assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in out
     assert " pytae> " in out
     assert copied == ["cid\tname\n2\tBob"]
@@ -1314,7 +1314,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
-    assert "\x1b[1;97;40m sales \x1b[0m" in out  # target table bold while viewing `>`
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
     assert "unknown column(s): 'bad_col'" in plain
@@ -1530,7 +1530,7 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" not in bar_term_focus
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_term_focus
     assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True

@@ -496,6 +496,7 @@ def render_frame(
         file_linked=vars_file_linked,
         modified_tabs=vars_modified,
     )
+    active_vars_table = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
     var_rows_all: list[tuple[str, str]] = (
         _build_variables_pane_lines(
             st.tab_names,
@@ -504,6 +505,7 @@ def render_frame(
             vars_pane_w,
             file_linked=vars_file_linked,
             modified_tabs=vars_modified,
+            active_table=active_vars_table,
         )
         if vars_pane_w > 0
         else []
@@ -688,6 +690,10 @@ def render_frame(
                         v_style = theme.header_sel
                     elif v_kind == "dim":
                         v_style = "\x1b[90m"
+                    elif v_kind == "bold_italic":
+                        v_style = "\x1b[1;3m"
+                    elif v_kind == "bold":
+                        v_style = "\x1b[1m"
                     elif v_kind == "italic":
                         v_style = "\x1b[3m"
                     else:
