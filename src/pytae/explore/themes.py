@@ -25,6 +25,7 @@ class _BannerStyles:
     tab_target: str
     tab_inactive: str
     title_bold: str
+    output_active: str = _TAB_ACTIVE_STYLE
 
 
 _DEFAULT_BANNER_STYLES = _BannerStyles(
@@ -33,6 +34,7 @@ _DEFAULT_BANNER_STYLES = _BannerStyles(
     tab_target=_TAB_ACTIVE_STYLE,
     tab_inactive=_TOP_BANNER_STYLE,
     title_bold="\x1b[1;97;40m",
+    output_active=_TAB_ACTIVE_STYLE,
 )
 
 
@@ -52,12 +54,14 @@ def _build_banner_styles(
     banner_color: str | None,
     banner_text_color: str | None = None,
     active_table_color: str | None = None,
+    output_color: str | None = None,
 ) -> _BannerStyles:
-    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, and ``:active_table_color``."""
+    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, ``:active_table_color``, and ``:output_color``."""
     parsed_bg = _parse_hex_color(banner_color) if banner_color else None
     parsed_fg = _parse_hex_color(banner_text_color) if banner_text_color else None
     parsed_act = _parse_hex_color(active_table_color) if active_table_color else None
-    if parsed_bg is None and parsed_fg is None and parsed_act is None:
+    parsed_out = _parse_hex_color(output_color) if output_color else None
+    if parsed_bg is None and parsed_fg is None and parsed_act is None and parsed_out is None:
         return _DEFAULT_BANNER_STYLES
 
     if parsed_bg is not None:
@@ -117,12 +121,20 @@ def _build_banner_styles(
     regular = f"\x1b[{fg};{bg}m"
     bold = f"\x1b[1;{fg};{bg}m"
     active_pill = f"\x1b[1;{pill_fg};{pill_bg}m"
+    if parsed_out is not None:
+        _, (or_, og, ob) = parsed_out
+        out_is_light = (0.2126 * or_ + 0.7152 * og + 0.0722 * ob) >= 140.0
+        out_fg = fg if parsed_fg is not None else ("30" if out_is_light else "97")
+        out_pill = f"\x1b[1;{out_fg};48;2;{or_};{og};{ob}m"
+    else:
+        out_pill = active_pill
     return _BannerStyles(
         base=regular,
         tab_active=active_pill,
         tab_target=active_pill,
         tab_inactive=regular,
         title_bold=bold,
+        output_active=out_pill,
     )
 
 
@@ -211,13 +223,14 @@ def _default_config_path() -> Path:
     return base / "config.json"
 
 
-def _load_banner_config(path: Path | None) -> tuple[str | None, str | None, str | None]:
-    """Load persisted ``(banner_color, banner_text_color, active_table_color)`` hex strings from ``config.json``."""
+def _load_banner_config(path: Path | None) -> tuple[str | None, str | None, str | None, str | None]:
+    """Load persisted ``(banner_color, banner_text_color, active_table_color, output_color)`` from ``config.json``."""
     if path is None or not path.is_file():
-        return None, None, None
+        return None, None, None, None
     bg_c: str | None = None
     fg_c: str | None = None
     act_c: str | None = None
+    out_c: str | None = None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
@@ -236,9 +249,14 @@ def _load_banner_config(path: Path | None) -> tuple[str | None, str | None, str 
                 parsed = _parse_hex_color(raw_act)
                 if parsed is not None:
                     act_c = parsed[0]
+            raw_out = data.get("output_color")
+            if isinstance(raw_out, str):
+                parsed = _parse_hex_color(raw_out)
+                if parsed is not None:
+                    out_c = parsed[0]
     except Exception:
         pass
-    return bg_c, fg_c, act_c
+    return bg_c, fg_c, act_c, out_c
 
 
 def _save_banner_config(
@@ -246,8 +264,9 @@ def _save_banner_config(
     banner_text_color: str | None,
     active_table_color: str | None,
     path: Path | None,
+    output_color: str | None = None,
 ) -> None:
-    """Persist ``banner_color``, ``banner_text_color``, and ``active_table_color`` atomically to ``config.json``."""
+    """Persist ``banner_color``, ``banner_text_color``, ``active_table_color``, and ``output_color`` atomically."""
     if path is None:
         return
     try:
@@ -263,6 +282,7 @@ def _save_banner_config(
             ("banner_color", banner_color),
             ("banner_text_color", banner_text_color),
             ("active_table_color", active_table_color),
+            ("output_color", output_color),
         ):
             if v_cfg:
                 data[k_cfg] = v_cfg

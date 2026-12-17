@@ -74,6 +74,7 @@ class _ExploreState:
     banner_color: str | None = None
     banner_text_color: str | None = None
     active_table_color: str | None = None
+    output_color: str | None = None
     vars_mode: bool = False
     vars_idx: int = 0
     vars_scroll: int = 0

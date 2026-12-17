@@ -279,17 +279,19 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color` / `:output_color`)
 
-Give the top table-tabs banner, middle terminal/`Variables` banner, and active table pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
+Give the top table-tabs banner, middle terminal/`Variables` banner, active table pill, and `>` output pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
 
 ```text
 pytae> :banner_color = '#54B949'
 pytae> :banner_text_color = '#FFFFFF'
 pytae> :active_table_color = '#2B5B84'
+pytae> :output_color = '#E07A5F'
 pytae> :banner_color = default
 pytae> :banner_text_color = default
 pytae> :active_table_color = default
+pytae> :output_color = default
 ```
 
 ---

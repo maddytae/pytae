@@ -247,7 +247,9 @@ def render_frame(
     out: list[str] = ["\x1b[?25l\x1b[H"]
 
     # 1. Header Banner
-    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color, st.active_table_color)
+    banner_styles = _build_banner_styles(
+        st.banner_color, st.banner_text_color, st.active_table_color, st.output_color
+    )
     table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
@@ -258,6 +260,7 @@ def render_frame(
         theme,
         pane_focused=table_pane_focused,
         banner_styles=banner_styles,
+        is_output_pill=True,
     )
     right_seg_ansi = f"{out_pill_ansi} "
     right_w = out_pill_w + 1

@@ -57,18 +57,19 @@ def _format_tab_bar_ansi(
     *,
     pane_focused: bool = True,
     banner_styles: _BannerStyles | None = None,
+    is_output_pill: bool = False,
 ) -> tuple[str, int]:
     """Render a 1-row ANSI tab bar with active tab pill consistent across all tabs.
-
-    When *pane_focused* is False (Terminal pane has focus), the active tab renders with a calm
-    bold cue so only the focused pane's pill lights up brightly.
 
     Returns ``(ansi_text, plain_visual_width)``.
     """
     if not tab_names:
         return "", 0
     bs = banner_styles or _DEFAULT_BANNER_STYLES
-    reg_active_style = bs.tab_active if pane_focused else bs.tab_target
+    if is_output_pill:
+        reg_active_style = bs.output_active
+    else:
+        reg_active_style = bs.tab_active if pane_focused else bs.tab_target
     inactive_style = bs.tab_inactive
 
     def _style_tab(lbl: str, is_active: bool) -> str:

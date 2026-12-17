@@ -36,7 +36,7 @@ from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
-    r"^\s*:(banner_color|banner_text_color|active_table_color)(?:\s*=\s*|\s+)(.*?)\s*$",
+    r"^\s*:(banner_color|banner_text_color|active_table_color|output_color)(?:\s*=\s*|\s+)(.*?)\s*$",
     re.IGNORECASE,
 )
 
@@ -496,6 +496,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
             (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             (":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
+            (":output_color = '#HEX'", "Set > output tab pill background color ('default' to match active table)"),
             ("name = file | sample:x", "Load a file (supports -opts) or sample dataset into a new tab"),
             ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
             ("-filter / -agg / ...", "Run a Pytae CLI pipeline against the active target table (-> >)"),
@@ -516,7 +517,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr.startswith(":"):
         raise ValueError(
             f"Unknown command '{flat_expr}' "
-            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :help, :q)"
+            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
         )
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:
@@ -715,9 +716,17 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_color = None
                     elif setting_key == "banner_text_color":
                         st.banner_text_color = None
-                    else:
+                    elif setting_key == "active_table_color":
                         st.active_table_color = None
-                    _save_banner_config(st.banner_color, st.banner_text_color, st.active_table_color, st.config_path)
+                    else:
+                        st.output_color = None
+                    _save_banner_config(
+                        st.banner_color,
+                        st.banner_text_color,
+                        st.active_table_color,
+                        st.config_path,
+                        st.output_color,
+                    )
                 else:
                     parsed_c = _parse_hex_color(raw_val)
                     if parsed_c is None:
@@ -730,9 +739,17 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_color = parsed_c[0]
                     elif setting_key == "banner_text_color":
                         st.banner_text_color = parsed_c[0]
-                    else:
+                    elif setting_key == "active_table_color":
                         st.active_table_color = parsed_c[0]
-                    _save_banner_config(st.banner_color, st.banner_text_color, st.active_table_color, st.config_path)
+                    else:
+                        st.output_color = parsed_c[0]
+                    _save_banner_config(
+                        st.banner_color,
+                        st.banner_text_color,
+                        st.active_table_color,
+                        st.config_path,
+                        st.output_color,
+                    )
                 if not st.cmd_history or st.cmd_history[-1] != expr:
                     st.cmd_history.append(expr)
                 st.cmd_buf = ""

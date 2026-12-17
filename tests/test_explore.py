@@ -2184,28 +2184,32 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     df = pl.DataFrame({"a": [1, 2, 3]})
     cfg = tmp_path / "config.json"
 
-    # 1. Set bright green '#54B949', override text color to '#FFFFFF', and set active table pill '#2B5B84'
+    # 1. Set bright green '#54B949', override text color to '#FFFFFF', active pill '#2B5B84', output pill '#E07A5F'
     keys1 = iter([
         ":",
         *":banner_color='#54B949'", "enter", "enter",
         *":banner_text_color='#FFFFFF'", "enter", "enter",
         *":active_table_color='#2B5B84'", "enter", "enter",
+        *":output_color='#E07A5F'", "enter", "enter",
+        *"-head 1", "enter", "enter",  # activates `>` so output pill renders
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
     assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
-    assert "\x1b[38;2;255;255;255;48;2;84;185;73m > \x1b[0m" in out1     # inactive tab on banner bg
+    assert "\x1b[1;38;2;255;255;255;48;2;224;122;95m > \x1b[0m" in out1  # output pill #E07A5F
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
     assert "#FFFFFF" in cfg_txt
     assert "#2B5B84" in cfg_txt
+    assert "#E07A5F" in cfg_txt
 
-    # 2. Next session reloads all three automatically, then resets them
+    # 2. Next session reloads all four automatically, then resets them
     keys2 = iter([
         ":",
+        *":output_color = default", "enter", "enter",
         *":active_table_color = default", "enter", "enter",
         *":banner_text_color = default", "enter", "enter",
         *":banner_color = '#1E3A5F'", "enter", "enter",
