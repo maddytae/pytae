@@ -542,7 +542,7 @@ def render_frame(
             else:
                 v_title = " Variables"
             vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
-            vars_hdr_style = banner_styles.tab_active if st.vars_mode else banner_styles.title_bold
+            vars_hdr_style = banner_styles.title_bold if st.vars_mode else banner_styles.tab_inactive
             out.append(
                 f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{vars_hdr_txt}\x1b[0m"
                 + ("\n" if has_below else "")
