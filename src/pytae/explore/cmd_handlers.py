@@ -484,7 +484,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr == ":help":
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
-        st.set_tab_df(_OUTPUT_TAB, _build_help_df(terminal_first=True), cmd_label=":help")
+        st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="terminal"), cmd_label=":help")
         return
 
     if flat_expr.startswith(":"):

@@ -606,7 +606,7 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "(no tables loaded)" in out
-    assert "key / command" in out
+    assert "Arrows / h,j,k,l" in out
     assert " p " in _strip_ansi(out)
 
 

@@ -66,11 +66,11 @@ def handle_table_key(
     if key == "?":
         st.show_stats = False
         st.shell_overlay = []
-        if st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) in ("?", ":help") and real_tabs:
+        if st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) == "?" and real_tabs:
             target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
             st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
         else:
-            st.set_tab_df(_OUTPUT_TAB, _build_help_df(), cmd_label="?", clear_selection=True)
+            st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="table"), cmd_label="?", clear_selection=True)
         return False
 
     if st.show_stats and key in ("esc", "enter", "ctrl_c"):
