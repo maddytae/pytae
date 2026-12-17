@@ -98,6 +98,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 | `G` | Jump directly to a row or cell (`row` or `row,col`, 1-based) |
 | `Enter` | Peek full untruncated cell value (useful for long strings, JSON, or lists) |
 | `z` | Toggle full-width zoom on the focused column |
+| `P` | Cycle freeze panes up to focused cell: **Cols `1..c`** (locked left behind `│`) → **Rows `1..r`** (locked top above `─`) → **Both** → **Off** (cleared by `0`) |
 | `i` | Open inline column stats drawer; tap `i` a **second time** to promote full `freq` (categorical) or 10-bin `hist` with ASCII bars (numeric) into the `>` tab |
 | `?` | Toggle the in-app Quick Help drawer |
 
@@ -170,7 +171,7 @@ Press **`:`** to open the 60/40 split with the `pytae>` prompt and the right-han
 |---|---|
 | `Enter` | Insert newline in multi-line input; **press `Enter` twice** (on an empty trailing line) to execute |
 | `Ctrl+d` | Execute immediately (single-line or multi-line) |
-| `Tab` | Context-aware completion for flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
+| `Tab` | Context-aware completion for `:` session commands & table args, CLI flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
 | `Up` / `Down` | Navigate multi-line draft or recall command history |
 | `Ctrl+r` | Interactive reverse search across persistent 10,000-entry history |
 | `Ctrl+a` / `Ctrl+e` | Jump to start / end of current line |
@@ -242,6 +243,7 @@ Load files or built-in sample datasets into new tabs at any time (including `-op
 pytae> penguins = sample:penguins
 pytae> q1 = sales_q1.parquet
 pytae> feb = report.xlsx -opts "sheet=Feb, skiprows=2"
+pytae> pasted = clip                               # import table from clipboard (derived)
 ```
 
 Track and reload file-linked tables with `-i` session commands:
@@ -312,6 +314,7 @@ pytae> :banner_text_color = default
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
 | | `z` | Zoom focused column |
+| | `P` | Cycle pin: Column → Row → Both → Off (cleared by `0`) |
 | | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
 | | `?` | Quick Help drawer |
 | **Filter & Sort** | `f` / `F` | Quick cell filter (`==` → `!=` → off) / clear all filters |

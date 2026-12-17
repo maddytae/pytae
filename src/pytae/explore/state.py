@@ -37,6 +37,8 @@ class _ExploreState:
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
     tab_sorts: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
     tab_zoom: dict[str, str | None] = field(default_factory=dict)
+    tab_pin_col: dict[str, int] = field(default_factory=dict)
+    tab_pin_row: dict[str, int] = field(default_factory=dict)
     py_ns: dict[str, Any] = field(default_factory=dict)
     theme: _Theme = _DEFAULT_THEME
 
@@ -130,6 +132,8 @@ class _ExploreState:
         self.tab_filters.pop(name, None)
         self.tab_sorts.pop(name, None)
         self.tab_zoom.pop(name, None)
+        self.tab_pin_col.pop(name, None)
+        self.tab_pin_row.pop(name, None)
         if include_sources:
             self.tab_sources.pop(name, None)
             self.tab_source_opts.pop(name, None)

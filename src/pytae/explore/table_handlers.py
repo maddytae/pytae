@@ -196,9 +196,31 @@ def handle_table_key(
                 hide_cursor=True,
                 clear_selection=True,
             )
+    elif key == "P":
+        if total_rows > 0 and total_cols > 0:
+            cur_pin_c = st.tab_pin_col.get(st.title)
+            cur_pin_r = st.tab_pin_row.get(st.title)
+            if cur_pin_c is None and cur_pin_r is None:
+                st.tab_pin_col[st.title] = st.selected_col_idx
+                st.notice_msg = f"Pinned cols 1..{st.selected_col_idx + 1} ('{cur_col_name}') (P: rows | both | off)"
+            elif cur_pin_c is not None and cur_pin_r is None:
+                st.tab_pin_col.pop(st.title, None)
+                st.tab_pin_row[st.title] = st.selected_row_idx
+                st.notice_msg = f"Pinned rows 1..{st.selected_row_idx + 1:,} (P: both | off)"
+            elif cur_pin_c is None and cur_pin_r is not None:
+                st.tab_pin_col[st.title] = st.selected_col_idx
+                st.notice_msg = (
+                    f"Pinned cols 1..{st.selected_col_idx + 1} ('{cur_col_name}') + "
+                    f"rows 1..{cur_pin_r + 1:,} (P: off)"
+                )
+            else:
+                st.tab_pin_col.pop(st.title, None)
+                st.tab_pin_row.pop(st.title, None)
+                st.notice_msg = "Unpinned columns & rows"
     elif key == "s":
         if total_cols > 0:
             st.sel_anchor = None
+            st.tab_pin_row.pop(st.title, None)
             target_col = col_names[st.selected_col_idx]
             existing_i = next((i for i, (c, _) in enumerate(cur_sorts) if c == target_col), None)
             if existing_i is None:
@@ -218,6 +240,7 @@ def handle_table_key(
     elif key == "S":
         if cur_sorts:
             cur_sorts.clear()
+            st.tab_pin_row.pop(st.title, None)
             st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
             st.sel_anchor = None
             st.selected_row_idx = 0
@@ -249,6 +272,7 @@ def handle_table_key(
                 changed = True
             if changed:
                 try:
+                    st.tab_pin_row.pop(st.title, None)
                     st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
                     st.sel_anchor = None
                     st.selected_row_idx = 0
@@ -446,7 +470,13 @@ def handle_table_key(
             had_any_fmt = bool(
                 fmt_comma_cols or fmt_rate_cols or fmt_scale_cols or fmt_dec_cols or fmt_str_cols
             )
-            had_view_mods = bool(cur_filters or cur_sorts or st.tab_zoom.get(st.title))
+            had_view_mods = bool(
+                cur_filters
+                or cur_sorts
+                or st.tab_zoom.get(st.title)
+                or st.tab_pin_col.get(st.title) is not None
+                or st.tab_pin_row.get(st.title) is not None
+            )
             if had_col_fmt:
                 fmt_comma_cols.discard(target_c)
                 fmt_rate_cols.pop(target_c, None)
@@ -465,6 +495,8 @@ def handle_table_key(
                 cur_filters.clear()
                 cur_sorts.clear()
                 st.tab_zoom[st.title] = None
+                st.tab_pin_col.pop(st.title, None)
+                st.tab_pin_row.pop(st.title, None)
                 if had_view_mods:
                     st.display_df = st.raw_df
                     st.selected_row_idx = 0

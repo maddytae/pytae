@@ -283,7 +283,7 @@ def _format_help_overlay() -> list[str]:
         " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
         " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   X clear >   :drop close tab",
         ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
-        " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
+        " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   P pin col/row   Enter peek",
         " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
         " Select: v cycle Block / Row / Col (+ Arrows)   Esc snap back to anchor",
         " Copy:   c cell or selection (with headers)   a all rows (with headers)   E export   Ctrl+y CLI",

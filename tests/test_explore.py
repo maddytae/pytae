@@ -2431,6 +2431,61 @@ def test_explore_X_clears_output_only_and_elastic_variables_width(capsys, monkey
     assert "(no tables loaded)" not in plain
 
 
+def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
+    """Verify `:` Tab completion, `df = clip` derived import, and `P` pin col/row/both/off."""
+    import os
+
+    from pytae.explore.execution import _complete_cmd_token
+
+    # 1. `:` Tab completion (commands + file-linked arg filtering for :refresh vs :drop)
+    buf, cur, _ = _complete_cmd_token(":tab", 4, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf, cur) == (":tables", 7)
+    buf2, cur2, _ = _complete_cmd_token(":refresh s", 10, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf2, cur2) == (":refresh sales", 14)
+    # :refresh must NOT complete derived table
+    buf3, cur3, _ = _complete_cmd_token(":refresh d", 10, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf3, cur3) == (":refresh d", 10)
+    # :drop DOES complete derived table
+    buf4, cur4, _ = _complete_cmd_token(":drop d", 7, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf4, cur4) == (":drop derived", 13)
+
+    # 2. `df = clip` loads from clipboard as derived (not in :tables)
+    monkeypatch.setattr(
+        "pytae.explore.execution._read_clipboard_df",
+        lambda: pl.DataFrame({"k": [1, 2], "v": [10, 20]}),
+    )
+    keys_clip = iter([*"pasted = clip", "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
+    explore_dataframe(None, allow_empty=True, input_fn=lambda: next(keys_clip))
+    plain_clip = _strip_ansi(capsys.readouterr().out)
+    assert "pasted" in plain_clip
+    assert "(no file-linked tables)" in plain_clip
+
+    # 3. `P` cycles Prefix Freeze: Cols 1..c -> Rows 1..r -> Both -> Off, and `0` unpins
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((80, 16)),
+    )
+    wide_df = pl.DataFrame({f"col_{i:02d}": [f"r{r}_c{i}" for r in range(30)] for i in range(10)})
+    keys_pin = iter([
+        "right",                 # focus col_01 (2nd col)
+        "P",                     # pin cols 1..2 (col_00, col_01)
+        "]", "]",                # scroll far right -> col_00 & col_01 stay pinned behind `│`
+        "down",                  # focus row #2
+        "P",                     # switch to pin rows 1..2
+        "page_down",             # scroll down -> rows 1..2 stay pinned above `─`
+        "P",                     # pin both cols & rows
+        "0",                     # universal reset unpins both
+        "q", "q",
+    ])
+    explore_dataframe(wide_df, title="wide_pin", input_fn=lambda: next(keys_pin))
+    plain_pin = _strip_ansi(capsys.readouterr().out)
+    assert "Pinned cols 1..2 ('col_01')" in plain_pin
+    assert "Pinned rows 1..2" in plain_pin
+    assert "+ rows 1..2" in plain_pin
+    assert "│" in plain_pin
+    assert "Reset 'wide_pin' to original state" in plain_pin
+
+
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""
     import os

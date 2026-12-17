@@ -379,6 +379,8 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             st.tab_sorts,
             st.tab_formats,
             st.tab_zoom,
+            st.tab_pin_col,
+            st.tab_pin_row,
             st.tab_cmds,
             st.tab_sources,
             st.tab_source_opts,
@@ -768,7 +770,11 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         if col_c not in comp_cols:
                             comp_cols.append(col_c)
             st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_cmd_token(
-                st.cmd_buf, st.cmd_cursor, comp_cols or list(st.raw_df.columns), st.tab_names
+                st.cmd_buf,
+                st.cmd_cursor,
+                comp_cols or list(st.raw_df.columns),
+                st.tab_names,
+                file_linked_tabs=list(st.tab_sources),
             )
     elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
         if st.cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(st.cmd_buf)):

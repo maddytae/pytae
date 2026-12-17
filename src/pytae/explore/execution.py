@@ -110,6 +110,10 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 
 
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
+_COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
+    ":banner_color", ":banner_text_color", ":drop", ":help", ":q",
+    ":refresh", ":refresh_all", ":rename", ":tables",
+)
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
     "-cols", "-complete", "-concat", "-corr", "-count", "-describe", "-diff",
@@ -126,11 +130,58 @@ def _complete_cmd_token(
     cursor: int,
     col_names: list[str],
     tab_names: list[str],
+    *,
+    file_linked_tabs: list[str] | None = None,
 ) -> tuple[str, int, str]:
-    """Tab-complete the partial CLI flag, column name (including spaces), or tab alias before *cursor*.
+    """Tab-complete `:cmds`, CLI flags, column names (including spaces), or tab aliases before *cursor*.
 
     Returns ``(new_buf, new_cursor, notice_msg)``.
     """
+    before = buf[:cursor]
+    stripped_before = before.lstrip()
+    if stripped_before.startswith(":"):
+        lead_ws = len(before) - len(stripped_before)
+        if " " not in stripped_before and "\t" not in stripped_before and "\n" not in stripped_before:
+            c_prefix = stripped_before
+            c_matches = [c for c in _COLON_CMDS_FOR_COMPLETION if c.startswith(c_prefix)]
+            if not c_matches:
+                c_matches = [c for c in _COLON_CMDS_FOR_COMPLETION if c.lower().startswith(c_prefix.lower())]
+            if not c_matches:
+                return buf, cursor, ""
+            if len(c_matches) == 1:
+                chosen = c_matches[0]
+                return buf[:lead_ws] + chosen + buf[cursor:], lead_ws + len(chosen), ""
+            common = os.path.commonprefix(c_matches)
+            new_buf = buf[:lead_ws] + common + buf[cursor:] if len(common) > len(c_prefix) else buf
+            new_cur = lead_ws + len(common) if len(common) > len(c_prefix) else cursor
+            preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
+            return new_buf, new_cur, f"Matches: {preview}"
+        cmd_head = stripped_before.split(None, 1)[0].lower()
+        if cmd_head in (":refresh", ":drop", ":rename"):
+            arg_start = cursor
+            while arg_start > 0 and buf[arg_start - 1] not in " \t\n,":
+                arg_start -= 1
+            arg_prefix = buf[arg_start:cursor]
+            real_pool = [t for t in tab_names if t != _OUTPUT_TAB]
+            arg_pool = (
+                [t for t in (file_linked_tabs or []) if t in real_pool]
+                if cmd_head == ":refresh"
+                else real_pool
+            )
+            a_matches = [t for t in arg_pool if t.startswith(arg_prefix)]
+            if not a_matches and arg_prefix:
+                a_matches = [t for t in arg_pool if t.lower().startswith(arg_prefix.lower())]
+            if not a_matches:
+                return buf, cursor, ""
+            if len(a_matches) == 1:
+                chosen = a_matches[0]
+                return buf[:arg_start] + chosen + buf[cursor:], arg_start + len(chosen), ""
+            common = os.path.commonprefix(a_matches)
+            new_buf = buf[:arg_start] + common + buf[cursor:] if len(common) > len(arg_prefix) else buf
+            new_cur = arg_start + len(common) if len(common) > len(arg_prefix) else cursor
+            preview = ", ".join(a_matches[:6]) + (", ..." if len(a_matches) > 6 else "")
+            return new_buf, new_cur, f"Matches: {preview}"
+
     # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
     #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
     wide_start = cursor
@@ -226,7 +277,7 @@ def _parse_file_load_rhs(rhs: str, tab_names: set[str]) -> tuple[str, dict[str, 
     if not tokens:
         return None
     raw_path = tokens[0].strip("\"'")
-    if not raw_path or raw_path in tab_names or raw_path.startswith("-"):
+    if not raw_path or raw_path in tab_names or raw_path.startswith("-") or raw_path.lower() == "clip":
         return None
 
     read_opts: dict[str, Any] = {}
@@ -286,18 +337,30 @@ def _reload_source_df(source_path: str, read_opts: dict[str, Any] | None = None)
     return reader.to_polars(nrows=nrows)
 
 
+def _read_clipboard_df() -> pl.DataFrame:
+    """Read a tabular dataset from the OS clipboard (TSV/Excel/whitespace) into a Polars DataFrame."""
+    import pandas as pd
+
+    clip_df = pd.read_clipboard()
+    if clip_df is None or clip_df.empty:
+        raise ValueError("Clipboard does not contain tabular data")
+    return pl.from_pandas(clip_df)
+
+
 def _load_or_eval_tab_rhs(
     raw_df: pl.DataFrame,
     rhs: str,
     tables: dict[str, pl.DataFrame] | None = None,
     py_ns: dict[str, Any] | None = None,
 ) -> tuple[pl.DataFrame | None, str | None]:
-    """Evaluate the RHS of ``name = <path | sample:name | pipeline>`` inside the ``:`` prompt."""
+    """Evaluate the RHS of ``name = <path | sample:name | clip | pipeline>`` inside the ``:`` prompt."""
     rhs_clean = rhs.strip()
     if not rhs_clean:
         raise ValueError("empty assignment target")
     if tables and rhs_clean in tables:
         return tables[rhs_clean], None
+    if rhs_clean.strip("\"'").lower() == "clip":
+        return _read_clipboard_df(), None
     parsed_file = _parse_file_load_rhs(rhs_clean, set(tables or ()))
     if parsed_file is not None:
         src_path, src_opts = parsed_file

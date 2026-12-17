@@ -142,45 +142,72 @@ def render_frame(
         return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
 
     _is_wide_two_col_out = st.title == _OUTPUT_TAB and total_cols == 2
-    col_widths: list[int] = []
-    visible_cols: list[int] = []
-    curr_w = 0
-    for c_idx in range(st.col_offset, total_cols):
-        c_nm = col_names[c_idx]
-        wide_cap = (
-            max(12, rem_w - curr_w - (1 if visible_cols else 0))
-            if (_is_wide_two_col_out and c_nm in ("file_path", "description"))
-            else None
-        )
-        cw = _calc_col_width(c_nm, _wide_out_cap=wide_cap)
-        space_needed = cw if not visible_cols else (cw + 1)
-        if curr_w + space_needed > rem_w and visible_cols:
-            break
-        visible_cols.append(c_idx)
-        col_widths.append(cw)
-        curr_w += space_needed
+    pin_col_raw = st.tab_pin_col.get(st.title)
+    pin_col_end: int | None = (
+        min(pin_col_raw, total_cols - 1) if (pin_col_raw is not None and total_cols > 0) else None
+    )
+    pin_row_raw = st.tab_pin_row.get(st.title)
+    max_pin_rows = max(0, (visible_data_rows - 2) // 2)
+    pin_row_count: int = (
+        min(pin_row_raw + 1, total_rows, max_pin_rows)
+        if (pin_row_raw is not None and pin_row_raw >= 0 and total_rows > 0 and max_pin_rows >= 1)
+        else 0
+    )
 
-    if st.selected_col_idx >= st.col_offset + len(visible_cols) and visible_cols:
-        new_offset = st.selected_col_idx
-        used_w = _calc_col_width(col_names[st.selected_col_idx])
-        for c_idx in range(st.selected_col_idx - 1, -1, -1):
-            cw = _calc_col_width(col_names[c_idx])
-            if used_w + cw + 1 > rem_w:
+    def _layout_cols(start_offset: int) -> tuple[list[int], list[int], int]:
+        v_cols: list[int] = []
+        c_ws: list[int] = []
+        used = 0
+        pinned_shown = 0
+        if pin_col_end is not None:
+            for p_i in range(pin_col_end + 1):
+                pw = _calc_col_width(col_names[p_i])
+                sep_p = 1 if v_cols else 0
+                if used + sep_p + pw > rem_w and v_cols:
+                    break
+                v_cols.append(p_i)
+                c_ws.append(pw)
+                used += sep_p + pw
+                pinned_shown += 1
+        scroll_start = max(start_offset, (pin_col_end + 1) if pin_col_end is not None else 0)
+        for c_i in range(scroll_start, total_cols):
+            c_nm = col_names[c_i]
+            sep_w = 3 if (pinned_shown > 0 and len(v_cols) == pinned_shown) else (1 if v_cols else 0)
+            wide_cap = (
+                max(12, rem_w - used - sep_w)
+                if (_is_wide_two_col_out and c_nm in ("file_path", "description"))
+                else None
+            )
+            cw = _calc_col_width(c_nm, _wide_out_cap=wide_cap)
+            if used + sep_w + cw > rem_w and v_cols:
                 break
-            used_w += cw + 1
-            new_offset = c_idx
-        st.col_offset = new_offset
-        visible_cols = []
-        col_widths = []
-        curr_w = 0
-        for c_idx in range(st.col_offset, total_cols):
-            cw = _calc_col_width(col_names[c_idx])
-            space_needed = cw if not visible_cols else (cw + 1)
-            if curr_w + space_needed > rem_w and visible_cols:
-                break
-            visible_cols.append(c_idx)
-            col_widths.append(cw)
-            curr_w += space_needed
+            v_cols.append(c_i)
+            c_ws.append(cw)
+            used += sep_w + cw
+        return v_cols, c_ws, pinned_shown
+
+    visible_cols, col_widths, pinned_col_count = _layout_cols(st.col_offset)
+    if total_cols > 0 and st.selected_col_idx not in visible_cols:
+        min_scroll = (pin_col_end + 1) if pin_col_end is not None else 0
+        if st.selected_col_idx < st.col_offset:
+            st.col_offset = max(min_scroll, st.selected_col_idx)
+        elif st.selected_col_idx >= min_scroll:
+            pin_reserve = (
+                sum(col_widths[:pinned_col_count]) + max(0, pinned_col_count - 1) + 3
+                if pinned_col_count > 0
+                else 0
+            )
+            avail_scroll_w = max(12, rem_w - pin_reserve)
+            new_offset = st.selected_col_idx
+            used_w = _calc_col_width(col_names[st.selected_col_idx])
+            for c_idx in range(st.selected_col_idx - 1, min_scroll - 1, -1):
+                cw = _calc_col_width(col_names[c_idx])
+                if used_w + cw + 1 > avail_scroll_w:
+                    break
+                used_w += cw + 1
+                new_offset = c_idx
+            st.col_offset = new_offset
+        visible_cols, col_widths, pinned_col_count = _layout_cols(st.col_offset)
 
     # Compute active selection rectangle bounds if any
     sel_bounds: tuple[int, int, int, int] | None = None
@@ -304,12 +331,61 @@ def render_frame(
         else:
             header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
             dtype_parts.append(f"{theme.dtype}{disp_dtype}\x1b[0m")
-    out.append(f"\x1b[2K{' '.join(header_parts)}\n")
-    out.append(f"\x1b[2K{' '.join(dtype_parts)}\n")
+    def _join_grid_parts(parts: list[str]) -> str:
+        split_at = 1 + pinned_col_count
+        if pinned_col_count > 0 and len(parts) > split_at:
+            return f"{' '.join(parts[:split_at])} {theme.rule}│\x1b[0m {' '.join(parts[split_at:])}"
+        return " ".join(parts)
+
+    out.append(f"\x1b[2K{_join_grid_parts(header_parts)}\n")
+    out.append(f"\x1b[2K{_join_grid_parts(dtype_parts)}\n")
     out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
 
     # 3. Data Rows
-    chunk_rows = chunk.shape[0]
+    def _render_data_row(row_src: pl.DataFrame, src_i: int, abs_row_zero: int) -> str:
+        abs_row_idx = abs_row_zero + 1
+        is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
+        if is_selected_row:
+            idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
+            row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
+        else:
+            row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
+        for i, c_idx in enumerate(visible_cols):
+            c_name = col_names[c_idx]
+            cw = col_widths[i]
+            val = row_src[c_name][src_i]
+            val_str = _format_cell_display(
+                val,
+                fmt_commas=(c_name in fmt_comma_cols),
+                rate_mode=fmt_rate_cols.get(c_name),
+                scale_mode=fmt_scale_cols.get(c_name),
+                decimals=fmt_dec_cols.get(c_name),
+                str_mode=fmt_str_cols.get(c_name),
+                single_line=True,
+            )
+            if st.title == _OUTPUT_TAB and c_name == "file_path" and len(val_str) > cw and cw >= 4:
+                disp_val = "…" + val_str[-(cw - 1) :]
+            else:
+                disp_val = val_str.ljust(cw)[:cw]
+            in_sel = (
+                sel_bounds is not None
+                and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
+                and sel_bounds[2] <= c_idx <= sel_bounds[3]
+            )
+            if is_selected_row and c_idx == st.selected_col_idx:
+                row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
+            elif in_sel:
+                row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
+            elif is_selected_row and sel_bounds is None:
+                row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
+            elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
+                row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
+            elif val is None:
+                row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
+            else:
+                row_parts.append(disp_val)
+        return f"\x1b[2K{_join_grid_parts(row_parts)}\n"
+
     empty_hints: list[str]
     if not real_tabs:
         empty_hints = [
@@ -330,51 +406,19 @@ def render_frame(
         ]
     else:
         empty_hints = []
-    for r_idx in range(visible_data_rows):
-        if r_idx < chunk_rows:
-            abs_row_zero = st.row_offset + r_idx
-            abs_row_idx = abs_row_zero + 1
-            is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
-            if is_selected_row:
-                idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
-                row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
-            else:
-                row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
-            for i, c_idx in enumerate(visible_cols):
-                c_name = col_names[c_idx]
-                cw = col_widths[i]
-                val = chunk[c_name][r_idx]
-                val_str = _format_cell_display(
-                    val,
-                    fmt_commas=(c_name in fmt_comma_cols),
-                    rate_mode=fmt_rate_cols.get(c_name),
-                    scale_mode=fmt_scale_cols.get(c_name),
-                    decimals=fmt_dec_cols.get(c_name),
-                    str_mode=fmt_str_cols.get(c_name),
-                    single_line=True,
-                )
-                if st.title == _OUTPUT_TAB and c_name == "file_path" and len(val_str) > cw and cw >= 4:
-                    disp_val = "…" + val_str[-(cw - 1) :]
-                else:
-                    disp_val = val_str.ljust(cw)[:cw]
-                in_sel = (
-                    sel_bounds is not None
-                    and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
-                    and sel_bounds[2] <= c_idx <= sel_bounds[3]
-                )
-                if is_selected_row and c_idx == st.selected_col_idx:
-                    row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
-                elif in_sel:
-                    row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
-                elif is_selected_row and sel_bounds is None:
-                    row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
-                elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
-                    row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
-                elif val is None:
-                    row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
-                else:
-                    row_parts.append(disp_val)
-            out.append(f"\x1b[2K{' '.join(row_parts)}\n")
+    scroll_data_rows = visible_data_rows
+    if pin_row_count > 0:
+        pin_slice = display_df.slice(0, pin_row_count)
+        for p_r in range(pin_row_count):
+            out.append(_render_data_row(pin_slice, p_r, p_r))
+        out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
+        scroll_data_rows = max(1, visible_data_rows - pin_row_count - 1)
+    scroll_row_start = max(st.row_offset, pin_row_count)
+    scroll_chunk = display_df.slice(scroll_row_start, scroll_data_rows) if total_rows > 0 else chunk
+    scroll_chunk_rows = scroll_chunk.shape[0]
+    for r_idx in range(scroll_data_rows):
+        if r_idx < scroll_chunk_rows:
+            out.append(_render_data_row(scroll_chunk, r_idx, scroll_row_start + r_idx))
         elif r_idx < len(empty_hints):
             out.append(f"\x1b[2K{theme.idx}{empty_hints[r_idx][:term_w]}\x1b[0m\n")
         else:
