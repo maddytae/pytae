@@ -1358,8 +1358,8 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
     assert "sales" in plain and "3x2" in plain
     assert "sub" in plain and "2x2" in plain
     assert "at_res" in plain and "1x2" in plain
-    assert "rate" in plain and "float 0.25" in plain
-    assert "items" in plain and "list[3]" in plain
+    assert "rate" in plain and "float" in plain and "0.25" in plain
+    assert "items" in plain and "list" in plain and "[3]" in plain
     assert "math" in plain and "mod" in plain
     assert copied == ["grp\tval\nB\t20"]
 
@@ -1515,9 +1515,9 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     joined = "\n".join(lines)
     assert "sales" in joined and "2x2" in joined
     assert "> " in joined and "1x1" in joined
-    assert "x" in joined and "str 'hello'" in joined
-    assert "d" in joined and "dict[2]" in joined
-    assert "lst" in joined and "list[3]" in joined
+    assert "x" in joined and "str" in joined and "'hello'" in joined
+    assert "d" in joined and "dict" in joined and "[2]" in joined
+    assert "lst" in joined and "list" in joined and "[3]" in joined
     assert "math" in joined and "mod" in joined
     assert "_private" not in joined
     assert all(len(ln) <= 32 for ln in lines)

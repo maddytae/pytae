@@ -521,14 +521,19 @@ def render_frame(
         show_vars_hdr = vars_pane_w > 0
         vars_hdr_w = vars_pane_w
         term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
-        rem_for_cwd = max(8, term_hdr_w - 5)
+        help_hint = ":help "
+        rem_for_cwd = max(8, term_hdr_w - len(help_hint) - 5)
         cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
         term_pill_txt = f" {cwd_lbl} "
         term_pill_style = banner_styles.title_bold if st.cmd_mode else banner_styles.tab_inactive
         term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{banner_styles.base}"
         left_used = 1 + len(term_pill_txt)
-        left_pad = " " * max(1, term_hdr_w - left_used)
-        left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
+        if term_hdr_w - left_used >= len(help_hint) + 1:
+            left_pad = " " * (term_hdr_w - left_used - len(help_hint))
+            left_hdr_ansi = f" {term_pill_ansi}{left_pad}{help_hint}"
+        else:
+            left_pad = " " * max(1, term_hdr_w - left_used)
+            left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
         if show_vars_hdr:
             if len(var_rows_all) > prompt_extra:
                 v_start = st.vars_scroll + 1

@@ -889,7 +889,7 @@ def handle_vars_key(st: _ExploreState, key: str) -> None:
     elif key in ("end", "G"):
         st.vars_idx = max(0, total - 1)
     elif key == "enter" and total > 0:
-        raw_name, item_kind, _, _, _ = items[st.vars_idx]
+        raw_name, item_kind, _, _, _, _ = items[st.vars_idx]
         if item_kind == "table" and raw_name in st.tab_frames:
             st.save_current_view()
             st.activate_tab(

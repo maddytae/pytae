@@ -163,14 +163,14 @@ def _collect_variables_items(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
-) -> list[tuple[str, str, str, str, str]]:
-    """Collect ``(raw_name, item_kind, label, meta, style_kind)`` entries for the Variables pane.
+) -> list[tuple[str, str, str, str, str, str]]:
+    """Collect ``(raw_name, item_kind, label, col2_shape_or_type, col3_size_or_val, style_kind)`` entries.
 
     ``item_kind`` is ``"table"`` or ``"var"``.
     """
     import types
 
-    entries: list[tuple[str, str, str, str, str]] = []
+    entries: list[tuple[str, str, str, str, str, str]] = []
     shown_names: set[str] = set()
 
     # 1. All session tables (real tables first, then > if non-empty)
@@ -182,63 +182,42 @@ def _collect_variables_items(
             continue
         shown_names.add(t_name)
         r_n, c_n = t_df.shape
+        shape_s = f"{r_n:,}x{c_n}"
         mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
-        meta = f"{r_n:,}x{c_n} {mem_s}"
         is_linked = file_linked is None or t_name == _OUTPUT_TAB or t_name in file_linked
         is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
         raw_lbl = f"{t_name}*" if is_mod else t_name
         style_k = "" if is_linked else "italic"
-        entries.append((t_name, "table", raw_lbl, meta, style_k))
+        entries.append((t_name, "table", raw_lbl, shape_s, mem_s, style_k))
 
     # 2. All %py session variables (scalars/collections first, imported modules last)
     skip_keys = {"pt", "pl", "df", "__builtins__"}
-    var_entries: list[tuple[str, str]] = []
-    mod_entries: list[tuple[str, str]] = []
+    var_entries: list[tuple[str, str, str]] = []
+    mod_entries: list[tuple[str, str, str]] = []
     for k, v in py_ns.items():
         if k in skip_keys or k in shown_names or k.startswith("_"):
             continue
         if isinstance(v, types.ModuleType):
-            mod_entries.append((k, "mod"))
+            mod_entries.append((k, "mod", ""))
         elif callable(v):
-            mod_entries.append((k, "fn"))
+            mod_entries.append((k, "fn", ""))
         elif isinstance(v, (list, tuple, set, dict)):
-            var_entries.append((k, f"{type(v).__name__}[{len(v)}]"))
+            var_entries.append((k, type(v).__name__, f"[{len(v)}]"))
         elif isinstance(v, bool):
-            var_entries.append((k, f"bool {v}"))
+            var_entries.append((k, "bool", str(v)))
         elif isinstance(v, (int, float)):
-            var_entries.append((k, f"{type(v).__name__} {v:g}"))
+            var_entries.append((k, type(v).__name__, f"{v:g}"))
         elif isinstance(v, str):
             v_s = v if len(v) <= 10 else v[:9] + "…"
-            var_entries.append((k, f"str {v_s!r}"))
+            var_entries.append((k, "str", repr(v_s)))
         else:
-            var_entries.append((k, type(v).__name__))
+            var_entries.append((k, type(v).__name__, ""))
 
-    for k, meta in var_entries:
-        entries.append((k, "var", k, meta, ""))
-    for k, meta in mod_entries:
-        entries.append((k, "var", k, meta, "dim"))
+    for k, c2, c3 in var_entries:
+        entries.append((k, "var", k, c2, c3, ""))
+    for k, c2, c3 in mod_entries:
+        entries.append((k, "var", k, c2, c3, "dim"))
     return entries
-
-
-def _collect_variables_entries(
-    tab_names: list[str],
-    tab_frames: dict[str, pl.DataFrame],
-    py_ns: dict[str, Any],
-    *,
-    file_linked: set[str] | None = None,
-    modified_tabs: set[str] | None = None,
-) -> list[tuple[str, str, str]]:
-    """Collect ``(label, meta, style_kind)`` entries for the Variables pane."""
-    return [
-        (lbl, meta, style_k)
-        for _, _, lbl, meta, style_k in _collect_variables_items(
-            tab_names,
-            tab_frames,
-            py_ns,
-            file_linked=file_linked,
-            modified_tabs=modified_tabs,
-        )
-    ]
 
 
 def _calc_variables_pane_width(
@@ -255,16 +234,20 @@ def _calc_variables_pane_width(
         return 0
     base_w = max(26, min(36, term_w // 4))
     max_w = max(base_w, min(64, int(term_w * 0.40)))
-    entries = _collect_variables_entries(
+    items = _collect_variables_items(
         tab_names,
         tab_frames,
         py_ns,
         file_linked=file_linked,
         modified_tabs=modified_tabs,
     )
-    needed = base_w
-    for lbl, meta, _ in entries:
-        needed = max(needed, len(lbl) + 2 + len(meta))
+    if not items:
+        return base_w
+    col1_w = max(len(lbl) for _, _, lbl, _, _, _ in items)
+    col2_w = max(len(c2) for _, _, _, c2, _, _ in items)
+    col3_w = max(len(c3) for _, _, _, _, c3, _ in items)
+    right_w = col2_w + (2 + col3_w if col3_w > 0 else 0)
+    needed = max(base_w, col1_w + 2 + right_w)
     return min(needed, max_w)
 
 
@@ -277,26 +260,35 @@ def _build_variables_pane_lines(
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
 ) -> list[tuple[str, str]]:
-    """Build `(text, style_kind)` rows for the right-hand Variables explorer.
+    """Build 3-column aligned `(text, style_kind)` rows for the right-hand Variables explorer.
 
+    Columns: ``name`` (left), ``shape / type`` (right-aligned), ``size / value`` (right-aligned).
     ``style_kind`` is ``""`` (normal), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
     """
-    entries = _collect_variables_entries(
+    items = _collect_variables_items(
         tab_names,
         tab_frames,
         py_ns,
         file_linked=file_linked,
         modified_tabs=modified_tabs,
     )
-    rows: list[tuple[str, str]] = []
-    for raw_lbl, meta, style_k in entries:
-        name_budget = max(6, pane_w - len(meta) - 1)
-        disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_n) - len(meta))
-        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], style_k))
+    if not items:
+        return [("(empty)", "dim")]
 
-    if not rows:
-        rows.append(("(empty)", "dim"))
+    col2_w = max(len(c2) for _, _, _, c2, _, _ in items)
+    col3_w = max(len(c3) for _, _, _, _, c3, _ in items)
+    col3_gap = 2 if col3_w > 0 else 0
+    right_block_w = col2_w + col3_gap + col3_w
+    name_budget = max(6, pane_w - right_block_w - 2)
+
+    rows: list[tuple[str, str]] = []
+    for _, _, raw_lbl, c2, c3, style_k in items:
+        disp_n = raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…")
+        c2_aligned = c2.rjust(col2_w)
+        c3_part = ("  " + c3.rjust(col3_w)) if col3_w > 0 else ""
+        right_str = f"{c2_aligned}{c3_part}"
+        gap = max(1, pane_w - len(disp_n) - len(right_str))
+        rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], style_k))
     return rows
 
 
