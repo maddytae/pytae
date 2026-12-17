@@ -289,7 +289,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
-    assert " ord │ cust " in plain_out
+    assert " ord  cust " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]

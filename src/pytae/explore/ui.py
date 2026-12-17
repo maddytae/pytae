@@ -106,18 +106,24 @@ def _format_tab_bar_ansi(
     parts_ansi: list[str] = []
     vis_w = 0
     if has_left:
-        parts_ansi.append("…│")
-        vis_w += 2
+        parts_ansi.append("…")
+        vis_w += 1
+        if chosen[0] != active_idx:
+            parts_ansi.append("│")
+            vis_w += 1
     for pos, idx_t in enumerate(chosen):
-        if pos > 0:
+        if pos > 0 and idx_t != active_idx and chosen[pos - 1] != active_idx:
             parts_ansi.append("│")
             vis_w += 1
         lbl = labels[idx_t]
         parts_ansi.append(_style_tab(lbl, idx_t == active_idx))
         vis_w += len(lbl)
     if has_right:
-        parts_ansi.append("│…")
-        vis_w += 2
+        if chosen[-1] != active_idx:
+            parts_ansi.append("│")
+            vis_w += 1
+        parts_ansi.append("…")
+        vis_w += 1
     return "".join(parts_ansi), vis_w
 
 
