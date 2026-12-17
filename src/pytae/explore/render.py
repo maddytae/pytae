@@ -247,7 +247,7 @@ def render_frame(
     out: list[str] = ["\x1b[?25l\x1b[H"]
 
     # 1. Header Banner
-    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color)
+    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color, st.active_table_color)
     table_pane_focused = not st.cmd_mode
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
@@ -487,6 +487,21 @@ def render_frame(
         file_linked=vars_file_linked,
         modified_tabs=vars_modified,
     )
+    var_rows_all: list[tuple[str, str]] = (
+        _build_variables_pane_lines(
+            st.tab_names,
+            st.tab_frames,
+            st.py_ns,
+            vars_pane_w,
+            file_linked=vars_file_linked,
+            modified_tabs=vars_modified,
+        )
+        if vars_pane_w > 0
+        else []
+    )
+    max_vars_scroll = max(0, len(var_rows_all) - prompt_extra)
+    st.vars_scroll = max(0, min(st.vars_scroll, max_vars_scroll))
+    var_rows_vis = var_rows_all[st.vars_scroll : st.vars_scroll + prompt_extra]
     if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
         show_vars_hdr = vars_pane_w > 0
         vars_hdr_w = vars_pane_w
@@ -500,7 +515,13 @@ def render_frame(
         left_pad = " " * max(1, term_hdr_w - left_used)
         left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
         if show_vars_hdr:
-            vars_hdr_txt = " Variables".ljust(vars_hdr_w)[:vars_hdr_w]
+            if len(var_rows_all) > prompt_extra:
+                v_start = st.vars_scroll + 1
+                v_end = min(len(var_rows_all), st.vars_scroll + prompt_extra)
+                v_title = f" Variables ({v_start}-{v_end}/{len(var_rows_all)})"
+            else:
+                v_title = " Variables"
+            vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
             out.append(
                 f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {banner_styles.title_bold}{vars_hdr_txt}\x1b[0m"
                 + ("\n" if has_below else "")
@@ -561,18 +582,7 @@ def render_frame(
         right_w = vars_pane_w
         left_w = (term_w - right_w - 3) if show_vars_pane else term_w
         avail_line_w = max(10, left_w - len(first_prefix) - 1)
-        var_rows: list[tuple[str, str]] = (
-            _build_variables_pane_lines(
-                st.tab_names,
-                st.tab_frames,
-                st.py_ns,
-                right_w,
-                file_linked=vars_file_linked,
-                modified_tabs=vars_modified,
-            )
-            if show_vars_pane
-            else []
-        )
+        var_rows = var_rows_vis
 
         left_rendered: list[tuple[str, int]] = []
         cur_term_row: int | None = None
@@ -670,7 +680,7 @@ def render_frame(
         elif st.find_scope == "all":
             f_prefix = " Find anywhere [/ or Tab: scope]> "
         elif st.find_scope == "table":
-            f_prefix = " Jump to table [/ or Tab: scope]> "
+            f_prefix = " Jump to table> "
         else:
             f_prefix = " Jump to column [/ or Tab: scope]> "
         f_suffix = '  ("exact" | ~regex | Esc: cancel)'

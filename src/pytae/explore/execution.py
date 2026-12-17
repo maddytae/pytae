@@ -111,7 +111,7 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
-    ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":help", ":q",
+    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":help", ":q",
     ":refresh", ":refresh_all", ":rename", ":tables",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (

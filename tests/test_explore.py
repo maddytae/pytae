@@ -1530,7 +1530,7 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_term_focus
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" not in bar_term_focus
     assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
@@ -2184,29 +2184,29 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     df = pl.DataFrame({"a": [1, 2, 3]})
     cfg = tmp_path / "config.json"
 
-    # 1. Set bright green '#54B949' -> dark fg (30) on 24-bit bg 48;2;84;185;73,
-    #    then override text color to '#FFFFFF' -> 38;2;255;255;255 on 48;2;84;185;73
-    #    (active tab bold, inactive tab regular weight, exact same fg/bg)
+    # 1. Set bright green '#54B949', override text color to '#FFFFFF', and set active table pill '#2B5B84'
     keys1 = iter([
         ":",
         *":banner_color='#54B949'", "enter", "enter",
         *":banner_text_color='#FFFFFF'", "enter", "enter",
+        *":active_table_color='#2B5B84'", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
-    assert "\x1b[1;38;2;255;255;255;48;2;84;185;73m t1 \x1b[0m" in out1  # active bold
-    assert "\x1b[38;2;255;255;255;48;2;84;185;73m > \x1b[0m" in out1     # inactive non-bold, same color
+    assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
+    assert "\x1b[38;2;255;255;255;48;2;84;185;73m > \x1b[0m" in out1     # inactive tab on banner bg
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
     assert "#FFFFFF" in cfg_txt
+    assert "#2B5B84" in cfg_txt
 
-    # 2. Next session reloads both automatically, then resets text color, tests dark bg auto-contrast,
-    #    invalid color error, text-only color on default black banner, and full reset
+    # 2. Next session reloads all three automatically, then resets them
     keys2 = iter([
         ":",
+        *":active_table_color = default", "enter", "enter",
         *":banner_text_color = default", "enter", "enter",
         *":banner_color = '#1E3A5F'", "enter", "enter",
         *":banner_color = 'nope'", "enter", "enter",
@@ -2218,7 +2218,7 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys2), config_path=cfg)
     out2 = capsys.readouterr().out
-    assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out2  # loaded both from config.json
+    assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out2  # loaded from config.json
     assert "\x1b[97;48;2;30;58;95m" in out2                 # dark bg -> auto bright white fg
     assert "\x1b[38;2;84;185;73;40m" in out2                # text-only tint on default black bg
     assert "Invalid banner_color" in _strip_ansi(out2)
@@ -2227,6 +2227,7 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     cfg_after = cfg.read_text(encoding="utf-8")
     assert "banner_color" not in cfg_after
     assert "banner_text_color" not in cfg_after
+    assert "active_table_color" not in cfg_after
 
 
 def test_shell_history_command_reads_histfile(tmp_path, monkeypatch):
@@ -2525,9 +2526,9 @@ def test_explore_find_slash_recycle_and_literal_slash(capsys):
     assert "Jump to column [/ or Tab: scope]>" in plain
     assert "Column 'city'" in plain
 
-    # Multi-table: `////sales` jumps directly to `sales_q1`
+    # Multi-table: dedicated `T` jumps directly to `sales_q1`
     keys_multi = iter([
-        "/", "/", "/", "/", *"sales", "enter",
+        "T", *"sales", "enter",
         "q", "q",
     ])
     explore_dataframe(
@@ -2539,9 +2540,31 @@ def test_explore_find_slash_recycle_and_literal_slash(capsys):
         input_fn=lambda: next(keys_multi),
     )
     plain_m = _strip_ansi(capsys.readouterr().out)
-    assert "Jump to table [/ or Tab: scope]>" in plain_m
+    assert "Jump to table>" in plain_m
     assert "Table 'sales_q1'" in plain_m
     assert "42" in plain_m
+
+
+def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
+    """Verify PgUp/PgDn in `:` mode scrolls Variables pane and shows (start-end/total) in header."""
+    import os
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((120, 22)),
+    )
+    many_tables = {f"tbl_{i:02d}": pl.DataFrame({"a": [i]}) for i in range(1, 16)}
+    keys = iter([
+        ":",
+        "page_down", "page_down",  # scroll Variables down to reveal tbl_15
+        "page_up",                 # scroll back up
+        "esc", "q", "q",
+    ])
+    explore_dataframe(many_tables, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Variables (1-" in plain
+    assert "/15)" in plain
+    assert "tbl_15" in plain
 
 
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):

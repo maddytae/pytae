@@ -76,6 +76,7 @@ Visual focus cues:
 When you load multiple files (at startup or via `name = ...` / `%py` inside `:`), each table gets its own tab in the top bar, alongside a pinned **`>`** output tab:
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
+- **`T`**: Open `Jump to table> ` to jump directly to any open table by name (substring, `"exact"`, or `~regex`).
 - **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
 - **`X` (on `>` only):** Clears the `>` output tab, releases its RAM, and returns to your active table (does nothing on real tables so you can't close data tabs by accident).
 - **`:drop [tab ...]`** (in `:` terminal):
@@ -105,7 +106,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 ### Finding Values & Columns (`/`)
 
 Press `/` to open the find bar:
-- **`/` (while empty) or `Tab`** cycles search scope: **Current Column (`/`) → All Columns (`//`) → Column Header Names (`///`) → Jump to Table (`////`, shown when 2+ tables are open)** (`/` still types a literal `/` once you've entered any character, e.g. `12/15/2026`).
+- **`/` (while empty) or `Tab`** cycles inside-table search scope: **Current Column (`/`) → All Columns (`//`) → Column Header Names (`///`)** (`/` still types a literal `/` once you've entered any character, e.g. `12/15/2026`).
 - Search syntax:
   - `abc` — case-insensitive substring match
   - `"exact"` — exact match
@@ -173,6 +174,7 @@ Press **`:`** to open the 60/40 split with the `pytae>` prompt and the right-han
 | `Ctrl+d` | Execute immediately (single-line or multi-line) |
 | `Tab` | Context-aware completion for `:` session commands & table args, CLI flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
 | `Up` / `Down` | Navigate multi-line draft or recall command history |
+| `PgUp` / `PgDn` | Scroll the right-hand `Variables` pane when many tables/variables are open (`Variables (start-end/total)`) |
 | `Ctrl+r` | Interactive reverse search across persistent 10,000-entry history |
 | `Ctrl+a` / `Ctrl+e` | Jump to start / end of current line |
 | `Ctrl+u` / `Ctrl+k` | Clear entire buffer / clear to end of line |
@@ -275,15 +277,17 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`:banner_color` / `:banner_text_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color`)
 
-Give the top table-tabs banner and middle terminal/`Variables` banner a personal accent color directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic light/dark text contrast when `:banner_text_color` is unset; active tabs render **bold** and inactive tabs render regular weight in the same text color):
+Give the top table-tabs banner, middle terminal/`Variables` banner, and active table pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
 
 ```text
 pytae> :banner_color = '#54B949'
 pytae> :banner_text_color = '#FFFFFF'
+pytae> :active_table_color = '#2B5B84'
 pytae> :banner_color = default
 pytae> :banner_text_color = default
+pytae> :active_table_color = default
 ```
 
 ---
@@ -309,6 +313,7 @@ pytae> :banner_text_color = default
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
 | **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
+| | `T` | Jump directly to an open table by name |
 | | `o` | Toggle `>` output tab |
 | | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
 | | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |

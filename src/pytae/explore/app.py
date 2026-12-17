@@ -139,7 +139,9 @@ def explore_dataframe(
         config_path if config_path is not None else (_default_config_path() if input_fn is None else None)
     )
     cmd_history = _load_cmd_history(resolved_hist_path)
-    initial_banner_color, initial_banner_text_color = _load_banner_config(resolved_config_path)
+    initial_banner_color, initial_banner_text_color, initial_active_table_color = _load_banner_config(
+        resolved_config_path
+    )
     initial_hist_len = len(cmd_history)
     cmd_mode = start_in_cmd or (not real_tab_names)
     last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
@@ -165,6 +167,7 @@ def explore_dataframe(
         ),
         banner_color=initial_banner_color,
         banner_text_color=initial_banner_text_color,
+        active_table_color=initial_active_table_color,
         config_path=resolved_config_path,
         grid_cursor_visible=not cmd_mode,
     )

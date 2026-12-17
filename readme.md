@@ -172,9 +172,9 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+
 
 Inside `-i`:
 - **`Arrows` / `h,j,k,l` / `[` `]` / `g` / `G`**: Move cursor (`[`/`]` pages wide columns, `g` cycles 4 corners, `G` jumps `row,col`, `Enter` peeks full cell, `z` zooms column)
-- **`Tab` / `Shift+Tab` / `o`**: Cycle real table tabs (`Tab`/`Shift+Tab`) or toggle the pinned `>` output tab (`o`)
+- **`Tab` / `Shift+Tab` / `T` / `o`**: Cycle real table tabs (`Tab`/`Shift+Tab`), jump to a table by name (`T`), or toggle the pinned `>` output tab (`o`)
 - **`:` / `Ctrl+w` / `Esc`**: Open/focus 60/40 `pytae>` Terminal + 25% live `Variables` HUD (`:` runs Pytae CLI pipelines, `%py` persistent Python with `@var` expansion/inspection & DataFrame auto-tabs, quote-free multi-line `%sql`, `!shell`, `name = ...`; `2xEnter`/`Ctrl+d` runs; `Ctrl+r` searches 10k persistent history; `Ctrl+c` clears draft; `Ctrl+w` moves focus to Table; `Esc` returns to 100% Table view)
-- **`/` / `n` / `N`**: Find (`abc` substring, `"exact"`, `~regex`, `null`; `Tab` cycles col → all → header)
+- **`/` / `n` / `N`**: Find inside table (`abc` substring, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` cycles col → all → header)
 - **`f` / `F` & `s` / `S`**: AND-stacked quick cell filter (`==` → `!=` keeping nulls → remove) and cumulative multi-column sort (`▲1`/`▼2`), with live runnable `-filter ... -arrange ...` CLI bar (`Ctrl+y` copies full CLI)
 - **`i`**: Inline column stats drawer (2nd tap `i` promotes full `freq` or 10-bin `hist` with ASCII bars to `>`); **`?`**: Quick-help drawer
 - **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (focused col → all formats, filters, sorts & zoom)

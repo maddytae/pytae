@@ -73,6 +73,8 @@ class _ExploreState:
     quit_confirm: bool = False
     banner_color: str | None = None
     banner_text_color: str | None = None
+    active_table_color: str | None = None
+    vars_scroll: int = 0
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)

@@ -325,6 +325,13 @@ def handle_table_key(
             wrapped.append(" [Press Esc / Enter to close]")
             st.shell_overlay = wrapped
             st.show_stats = False
+    elif key == "T":
+        if real_tabs:
+            st.show_stats = False
+            st.shell_overlay = []
+            st.find_mode = True
+            st.find_scope = "table"
+            st.find_buf = ""
     elif key == "/":
         st.sel_anchor = None
         st.show_stats = False

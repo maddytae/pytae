@@ -148,11 +148,11 @@ CHEATSHEET_TEXT = """\
   pytae ord=orders.parquet cust=customers.csv -i                  # Multi-file tabbed explorer (Tab / Shift+Tab / o)
   # Inside -i:
   #   Arrows / h,j,k,l / [,]  : Move cursor ([ / ] page cols; g corners; G jump row,col; Enter peeks cell)
-  #   Tab / Shift+Tab / o     : Switch real tables (Tab/Shift+Tab) or toggle '>' output tab (o)
+  #   Tab / Shift+Tab / T / o : Switch tables (Tab/Shift+Tab), jump by name (T), or toggle '>' output tab (o)
   #   : / Ctrl+w / Esc        : 60/40 pytae> Terminal + Variables HUD (:), focus Table (Ctrl+w), 100% Table (Esc)
   #   v                       : Cycle Block -> Row -> Col -> Off + live Count/Sum/Avg (Esc snaps to anchor)
   #   c / a / E / Ctrl+y      : Copy cell/selection (+headers), all (+headers), export raw (E), copy CLI (Ctrl+y)
-  #   / / n / N               : Find (abc | "exact" | ~regex | null; Tab cycles col -> all -> header)
+  #   / / n / N               : Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)
   #   f / F, s / S            : Quick AND-stacked cell filter (f/F) and cumulative multi-col sort (s/S)
   #   i / z                   : Column stats drawer (2x i: full freq/hist in '>') and column zoom (z)
   #   , / p / m / . / t / 0   : Per-tab formatting (commas, %/bps, K/M/B, 0-6dp, case+trim, 0 reset to original)
