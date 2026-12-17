@@ -256,14 +256,14 @@ def render_frame(
     real_tabs = st.real_tabs
     out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
         [_OUTPUT_TAB],
-        0 if st.title == _OUTPUT_TAB else -1,
+        0 if (st.title == _OUTPUT_TAB or st.output_color) else -1,
         theme,
         pane_focused=table_pane_focused,
         banner_styles=banner_styles,
         is_output_pill=True,
     )
-    right_seg_ansi = f"{out_pill_ansi} "
-    right_w = out_pill_w + 1
+    right_seg_ansi = out_pill_ansi
+    right_w = out_pill_w
     if not real_tabs and total_rows == 0 and total_cols == 0:
         left_txt = f"{brand}(no tables loaded)"
         pad_mid = " " * max(1, term_w - len(left_txt) - right_w)

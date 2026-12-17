@@ -2191,14 +2191,13 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
         *":banner_text_color='#FFFFFF'", "enter", "enter",
         *":active_table_color='#2B5B84'", "enter", "enter",
         *":output_color='#E07A5F'", "enter", "enter",
-        *"-head 1", "enter", "enter",  # activates `>` so output pill renders
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
     assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
-    assert "\x1b[1;38;2;255;255;255;48;2;224;122;95m > \x1b[0m" in out1  # output pill #E07A5F
+    assert "\x1b[1;38;2;255;255;255;48;2;224;122;95m > \x1b[0m" in out1  # output pill #E07A5F always active
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
