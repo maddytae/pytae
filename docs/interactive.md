@@ -105,7 +105,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 ### Finding Values & Columns (`/`)
 
 Press `/` to open the find bar:
-- **`/` (while empty) or `Tab`** cycles search scope: **Current Column (`/`) → All Columns (`//`) → Column Header Names (`///`)** (`/` still types a literal `/` once you've entered any character, e.g. `12/15/2026`).
+- **`/` (while empty) or `Tab`** cycles search scope: **Current Column (`/`) → All Columns (`//`) → Column Header Names (`///`) → Jump to Table (`////`, shown when 2+ tables are open)** (`/` still types a literal `/` once you've entered any character, e.g. `12/15/2026`).
 - Search syntax:
   - `abc` — case-insensitive substring match
   - `"exact"` — exact match

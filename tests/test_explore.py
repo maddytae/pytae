@@ -2525,6 +2525,24 @@ def test_explore_find_slash_recycle_and_literal_slash(capsys):
     assert "Jump to column [/ or Tab: scope]>" in plain
     assert "Column 'city'" in plain
 
+    # Multi-table: `////sales` jumps directly to `sales_q1`
+    keys_multi = iter([
+        "/", "/", "/", "/", *"sales", "enter",
+        "q", "q",
+    ])
+    explore_dataframe(
+        {
+            "alpha": pl.DataFrame({"x": [1]}),
+            "sales_q1": pl.DataFrame({"rev": [42]}),
+            "titanic": pl.DataFrame({"pclass": [3]}),
+        },
+        input_fn=lambda: next(keys_multi),
+    )
+    plain_m = _strip_ansi(capsys.readouterr().out)
+    assert "Jump to table [/ or Tab: scope]>" in plain_m
+    assert "Table 'sales_q1'" in plain_m
+    assert "42" in plain_m
+
 
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
     """Verify long filter+sort CLI wraps up to 3 lines while Ctrl+y copies full CLI and shows 1-line left-truncated notice."""

@@ -669,6 +669,8 @@ def render_frame(
             f_prefix = f" Find in '{cur_col_name}' [/ or Tab: scope]> "
         elif st.find_scope == "all":
             f_prefix = " Find anywhere [/ or Tab: scope]> "
+        elif st.find_scope == "table":
+            f_prefix = " Jump to table [/ or Tab: scope]> "
         else:
             f_prefix = " Jump to column [/ or Tab: scope]> "
         f_suffix = '  ("exact" | ~regex | Esc: cancel)'

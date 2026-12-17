@@ -108,16 +108,38 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
             st.find_mode = False
             st.find_buf = ""
         elif key == "\t" or (key == "/" and st.find_buf == ""):
-            st.find_scope = {"col": "all", "all": "header", "header": "col"}[st.find_scope]
+            scopes = ["col", "all", "header", "table"] if len(st.real_tabs) >= 2 else ["col", "all", "header"]
+            cur_si = scopes.index(st.find_scope) if st.find_scope in scopes else 0
+            st.find_scope = scopes[(cur_si + 1) % len(scopes)]
         elif key == "enter":
             query = st.find_buf.strip()
             st.find_mode = False
             st.find_buf = ""
-            if query and total_cols > 0:
+            if query and (total_cols > 0 or st.find_scope == "table"):
                 f_mode, f_needle, f_regex, f_err = _parse_find_query(query)
                 if f_err:
                     st.find_matches = []
                     st.notice_msg = f_err
+                elif st.find_scope == "table":
+                    r_tabs = st.real_tabs
+                    if f_mode == "exact":
+                        t_hits = [t for t in r_tabs if t.lower() == f_needle]
+                    elif f_mode == "regex" and f_regex is not None:
+                        t_hits = [t for t in r_tabs if f_regex.search(t) is not None]
+                    else:
+                        t_hits = [t for t in r_tabs if f_needle in t.lower()]
+                    if t_hits:
+                        exact_t = (
+                            next((t for t in t_hits if t.lower() == f_needle), None)
+                            if f_mode == "sub"
+                            else None
+                        )
+                        hit_t = exact_t or t_hits[0]
+                        st.save_current_view()
+                        st.activate_tab(hit_t, restore_view=True, update_target=True, clear_selection=True)
+                        st.notice_msg = f"Table '{hit_t}'"
+                    else:
+                        st.notice_msg = f"No table matching '{query}'"
                 elif st.find_scope == "header":
                     if f_mode == "exact":
                         col_hits = [(-1, idx_c) for idx_c, cn in enumerate(col_names) if cn.lower() == f_needle]
