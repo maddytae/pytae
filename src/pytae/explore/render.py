@@ -269,9 +269,9 @@ def render_frame(
         pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
         out.append(f"\x1b[2K{banner_styles.base}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
     else:
-        if (not st.cmd_pane_open) and table_focused and total_cols > 0:
+        if total_cols > 0:
             stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){sel_label}"
-        elif (not st.cmd_pane_open) and sel_label:
+        elif sel_label:
             stats_tail = sel_label
         else:
             stats_tail = ""
@@ -299,14 +299,15 @@ def render_frame(
             )
         else:
             tabs_ansi, tabs_w = "", 0
-        used_w = len(brand) + tabs_w + len(stats_tail)
+        stats_right = f"{stats_tail.strip()}  " if stats_tail.strip() else ""
+        used_w = len(brand) + tabs_w + len(stats_right)
         if used_w + right_w + 1 > term_w:
             trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)
-            stats_tail = (stats_tail[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
-            used_w = len(brand) + tabs_w + len(stats_tail)
+            stats_right = (stats_right[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
+            used_w = len(brand) + tabs_w + len(stats_right)
         pad_mid = " " * max(1, term_w - used_w - right_w)
         out.append(
-            f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{stats_tail}{pad_mid}{right_seg_ansi}\x1b[0m\n"
+            f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{pad_mid}{stats_right}{right_seg_ansi}\x1b[0m\n"
         )
 
     # 2. Sticky Header Columns
@@ -561,7 +562,7 @@ def render_frame(
             else:
                 v_title = " Variables"
             vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
-            vars_hdr_style = banner_styles.title_bold if st.vars_mode else banner_styles.tab_inactive
+            vars_hdr_style = banner_styles.title_bold
             out.append(
                 f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{vars_hdr_txt}\x1b[0m"
                 + ("\n" if has_below else "")
