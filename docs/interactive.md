@@ -102,7 +102,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 | `z` | Toggle full-width zoom on the focused column |
 | `P` | Cycle freeze panes up to focused cell: **Cols `1..c`** (locked left behind `│`) → **Rows `1..r`** (locked top above `─`) → **Both** → **Off** (cleared by `0`) |
 | `i` | Open inline column stats drawer; tap `i` a **second time** to promote full `freq` (categorical) or 10-bin `hist` with ASCII bars (numeric) into the `>` tab |
-| `?` | Toggle the in-app Quick Help drawer |
+| `?` | Toggle 2-column Table keybindings help table in `>` (2nd `?` returns to your table) |
 
 ### Finding Values & Columns (`/`)
 

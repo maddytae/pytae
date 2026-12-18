@@ -31,7 +31,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table " in _strip_ansi(captured.out)
-    assert "(col 1/3)   > " in _strip_ansi(captured.out)
+    assert "│ (col 1/3) │ > " in _strip_ansi(captured.out)
     assert "\x1b[97;40m > \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
@@ -82,11 +82,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert " cmd_test " in plain_out
-    assert "(col 1/3)   > " in plain_out
+    assert "│ (col 1/3) │ > " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test " in plain_out
-    assert "(col 1/3)   > " in plain_out
+    assert "│ (col 1/3) │ > " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
@@ -216,7 +216,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
     assert " cursor_test " in _strip_ansi(out)
-    assert "(col 1/2)   > " in _strip_ansi(out)
+    assert "│ (col 1/2) │ > " in _strip_ansi(out)
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 

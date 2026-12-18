@@ -299,7 +299,7 @@ def render_frame(
             )
         else:
             tabs_ansi, tabs_w = "", 0
-        stats_right = f"{stats_tail.strip()}  " if stats_tail.strip() else ""
+        stats_right = f"│ {stats_tail.strip()} │" if stats_tail.strip() else ""
         used_w = len(brand) + tabs_w + len(stats_right)
         if used_w + right_w + 1 > term_w:
             trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)

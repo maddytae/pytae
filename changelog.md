@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented in this file.
 
+## [4.1.0] - 2026-12-17
+
+### Added
+- **Interactive Explorer (`pytae -i`) Session Commands & File-Link Tracking (`src/pytae/explore/`, `cli.py`, `cli_run.py`)**:
+  - **`:tables`**: Displays a clean 2-column `table | file_path` list of all file-linked tables in `>`.
+  - **`:refresh [tab]` & `:refresh_all`**: Persists each file-linked table's resolved absolute path and reader options (`-opts`, `sep`, `encoding`, `sheet_name`, `nrows`) so reloads survive both `!cd` and custom `-opts`. `:refresh [tab]` reloads one table with a fresh view and syncs its `%py` binding; `:refresh_all` reloads all file-linked tables, clears `>` and derived tables (releasing OS RAM), and keeps `%py` variables untouched.
+  - **`:rename [old] <new>`**: Renames a tab in place while preserving its file link, reader options, view state, and `%py` binding.
+  - **`:drop [tab ...]`**: Closes active (bare `:drop`) or named tab(s) / `>` and releases OS RAM directly from `pytae>`.
+  - **`:clear_vars`**: Wipes all user `%py` session variables and releases OS RAM while keeping open tables intact (`%py del x` removes a single variable).
+  - **`:` Tab Completion**: Pressing `Tab` after `:` completes session commands (`:tables`, `:refresh`, `:refresh_all`, `:rename`, `:drop`, `:clear_vars`, `:banner_color`, `:banner_text_color`, `:active_table_color`, `:output_color`, `:help`, `:q`) and their table arguments (`:refresh ` filters to file-linked tables only).
+  - **Clipboard Import (`df = clip`)**: Import tabular data directly from the OS clipboard (Excel/Sheets/TSV/whitespace) as a derived tab.
+  - **Separate 2-Column Help Tables (`?` & `:help`)**: `?` opens a searchable, scrollable 2-column `key | description` table of Table keybindings in `>` (2nd `?` toggles back); `:help` opens a 2-column `command | description` table of `:` Terminal commands in `>`.
+- **Navigation, Freeze Panes & Interactive `Variables` Explorer**:
+  - **`P` Freeze Panes**: Cycles inclusive prefix freeze (`Cols 1..c` behind `│` → `Rows 1..r` above `─` → `Both` → `Off`), reset cleanly by `0`.
+  - **`T` Jump to Table**: Dedicated 1-key jump to any open table by name (keeping `/` strictly inside-table with empty-buffer `/` scope cycling: `/` col → `//` all → `///` header, plus `Tab` mid-query).
+  - **Focusable 3-Column `Variables` Explorer (`Ctrl+l`)**: 3-column aligned layout (`name | shape/type | size/val`) with elastic width (`n` → `n + m`), `▸` active-table marker (cross-platform Windows/macOS parity), `sales*` modified indicator for file-linked tables, *italic* derived tables, `↑`/`↓`/`PgUp`/`PgDn` scrolling with `(start-end/total)` header indicator, and `Enter` to open a table or inspect a `%py` variable in `>`.
+- **Personalization (`:banner_color`, `:banner_text_color`, `:active_table_color`, `:output_color`)**:
+  - Colon-prefixed hex accent color settings persisted to `~/.pytae/config.json` with automatic contrast, persistent active-table pill across all focus contexts, and always-visible flush right-edge `>` pill when `:output_color` is set.
+- **CI Release Guard (`.github/workflows/ci.yml`)**:
+  - Enforces that PyPI publishing runs only for tagged commits merged into `origin/master`.
+
+### Changed & Improved
+- Restricted **`X`** strictly to clearing the `>` output tab (eliminating accidental single-keystroke closing of real tables; `:drop` handles closing tables).
+- Expanded 2-column `>` tables (`:tables`'s `file_path` and `?`/`:help`'s `description`) to use full remaining terminal width, with left-truncation (`…/parent/file.csv`) on narrow terminals.
+- Added contextual **`0 Reset`** (when formats/filters/sorts/zoom/freeze are active) and **`Tab/T Switch`** (when 2+ tables are open) to the bottom help ribbon, a right-aligned `:help` hint on the terminal banner, and a persistent right-aligned `│ (col k/m) │` indicator before ` > `.
+- Added clear error messages for unknown bare words (e.g. `refresh` → suggests `:refresh`) and unknown `:` commands in `pytae>`.
+
 ## [4.0.3] - 2026-12-14
 
 ### Added
