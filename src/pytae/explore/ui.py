@@ -294,8 +294,7 @@ def _build_variables_pane_lines(
         c3_part = ("  " + c3.rjust(col3_w)) if col3_w > 0 else ""
         right_str = f"{c2_aligned}{c3_part}"
         gap = max(1, pane_w - len(disp_n) - len(right_str))
-        row_style = ("bold_italic" if style_k == "italic" else "bold") if is_active_tbl else style_k
-        rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], row_style))
+        rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], style_k))
     return rows
 
 
