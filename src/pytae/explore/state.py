@@ -32,10 +32,13 @@ class _ExploreState:
     tab_views: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_cmds: dict[str, str] = field(default_factory=dict)
     tab_sources: dict[str, str] = field(default_factory=dict)
+    tab_source_opts: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
     tab_sorts: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
     tab_zoom: dict[str, str | None] = field(default_factory=dict)
+    tab_pin_col: dict[str, int] = field(default_factory=dict)
+    tab_pin_row: dict[str, int] = field(default_factory=dict)
     py_ns: dict[str, Any] = field(default_factory=dict)
     theme: _Theme = _DEFAULT_THEME
 
@@ -70,6 +73,11 @@ class _ExploreState:
     quit_confirm: bool = False
     banner_color: str | None = None
     banner_text_color: str | None = None
+    active_table_color: str | None = None
+    output_color: str | None = None
+    vars_mode: bool = False
+    vars_idx: int = 0
+    vars_scroll: int = 0
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)
@@ -77,6 +85,19 @@ class _ExploreState:
     @property
     def real_tabs(self) -> list[str]:
         return [t for t in self.tab_names if t != _OUTPUT_TAB]
+
+    def is_file_linked(self, name: str) -> bool:
+        return name != _OUTPUT_TAB and name in self.tab_sources
+
+    def is_view_modified(self, name: str) -> bool:
+        if not self.is_file_linked(name):
+            return False
+        if self.tab_filters.get(name) or self.tab_sorts.get(name):
+            return True
+        fmt = self.tab_formats.get(name)
+        if fmt and any(fmt.get(k) for k in ("comma", "rate", "scale", "dec", "str")):
+            return True
+        return False
 
     def cur_fmt_state(self) -> dict[str, Any]:
         return self.tab_formats.setdefault(
@@ -105,12 +126,22 @@ class _ExploreState:
                 "col_offset": self.col_offset,
             }
 
-    def clear_tab_meta(self, name: str, *, include_formats: bool = False) -> None:
+    def clear_tab_meta(
+        self,
+        name: str,
+        *,
+        include_formats: bool = False,
+        include_sources: bool = True,
+    ) -> None:
         self.tab_views.pop(name, None)
         self.tab_filters.pop(name, None)
         self.tab_sorts.pop(name, None)
         self.tab_zoom.pop(name, None)
-        self.tab_sources.pop(name, None)
+        self.tab_pin_col.pop(name, None)
+        self.tab_pin_row.pop(name, None)
+        if include_sources:
+            self.tab_sources.pop(name, None)
+            self.tab_source_opts.pop(name, None)
         if include_formats:
             self.tab_cmds.pop(name, None)
             self.tab_formats.pop(name, None)
@@ -158,6 +189,8 @@ class _ExploreState:
         *,
         cmd_label: str = "",
         source_path: str | None = None,
+        source_opts: dict[str, Any] | None = None,
+        clear_formats: bool = False,
         save_current: bool = True,
         activate: bool = True,
         clear_selection: bool = False,
@@ -165,9 +198,14 @@ class _ExploreState:
         if save_current:
             self.save_current_view()
         self.tab_frames[target_name] = new_df
-        self.clear_tab_meta(target_name, include_formats=(target_name == _OUTPUT_TAB))
+        self.clear_tab_meta(
+            target_name,
+            include_formats=(clear_formats or target_name == _OUTPUT_TAB),
+            include_sources=True,
+        )
         if source_path is not None:
             self.tab_sources[target_name] = source_path
+            self.tab_source_opts[target_name] = dict(source_opts or {})
         if cmd_label:
             self.tab_cmds[target_name] = cmd_label
         else:

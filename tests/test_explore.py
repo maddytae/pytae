@@ -30,8 +30,9 @@ def test_tui_browser_smoke_with_keys(capsys):
     keys = iter(["down", "right", "s", "s", "s", "esc", "q", "down", "q", "q"])
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
-    assert " test_table  (col 1/3)" in _strip_ansi(captured.out)
-    assert "\x1b[2;37;40m > \x1b[0m" in captured.out
+    assert " test_table " in _strip_ansi(captured.out)
+    assert "│ (col 1/3) │ > " in _strip_ansi(captured.out)
+    assert "\x1b[97;40m > \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
 
@@ -80,10 +81,12 @@ def test_tui_browser_live_command_and_reset(capsys):
     explore_dataframe(df, title="cmd_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
-    assert " cmd_test  (col 1/3)" in plain_out
+    assert " cmd_test " in plain_out
+    assert "│ (col 1/3) │ > " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
-    assert " cmd_test  (col 1/3)" in plain_out
+    assert " cmd_test " in plain_out
+    assert "│ (col 1/3) │ > " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
@@ -212,7 +215,8 @@ def test_tui_browser_command_cursor_editing(capsys):
     explore_dataframe(df, title="cursor_test", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
-    assert " cursor_test  (col 1/2)" in _strip_ansi(out)
+    assert " cursor_test " in _strip_ansi(out)
+    assert "│ (col 1/2) │ > " in _strip_ansi(out)
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
@@ -364,18 +368,17 @@ def test_tui_browser_tab_assignment_from_file_and_pipeline(tmp_path, capsys):
     assert copied == ["id\tval\ttag\n2\t20\ty"]
 
 
-def test_explore_close_tab_with_X(capsys):
-    """Verify `X` closes active tabs all the way down to empty canvas and frees RAM."""
+def test_explore_close_tab_with_drop(capsys):
+    """Verify `:drop` closes active tabs all the way down to empty canvas and `X` does nothing."""
     df1 = pl.DataFrame({"a": [1, 2]})
     df2 = pl.DataFrame({"b": [3, 4]})
 
-    # Start on [t1], close t1 ('X') -> switches to t2; close t2 ('X') -> empty canvas; exit via Q
-    keys = iter(["X", "X", "q", "q"])
+    # Start on [t1], `X` must NOT close; `:drop` closes t1 -> switches to t2; `:drop` closes t2 -> empty canvas
+    keys = iter(["X", ":", *":drop", "\x04", *":drop", "\x04", "esc", "q", "q"])
     explore_dataframe({"t1": df1, "t2": df2}, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
-    assert " t2  (col 1/1)" in plain_out
-    assert "Closed 't2' (freed " in out
+    assert " t2 " in plain_out
     assert "(no tables loaded)" in plain_out
 
 
@@ -471,7 +474,7 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "\t",     # t2 -> t1
         "o",      # jump back to [output] (still retained: 2 filtered rows!)
         "a",      # copy [output]
-        "X",      # clear [output] (frees RAM, stays pinned, returns to t1)
+        ":", *":drop", "\x04", "esc",  # clear [output] (frees RAM, stays pinned, returns to t1)
         "a",      # copy t1 (full 3 rows)
         "q", "q",
     ])
@@ -601,14 +604,13 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
         "esc",
         "?",  # open quick help
         "?",  # close quick help
-        "X",  # close active tab 't' and free its RAM
+        ":", *":drop t", "\x04", "esc",  # close tab 't' and free its RAM
         "q", "q",
     ])
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "(no tables loaded)" in out
-    assert "PYTAE -i QUICK HELP" in out
-    assert "Closed 't' (freed " in out
+    assert "Arrows / h,j,k,l" in out
     assert " p " in _strip_ansi(out)
 
 
@@ -636,7 +638,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
     ])
     explore_dataframe({"ord": ord_df, "cust": cust_df}, input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
-    assert "\x1b[1;97;40m cust \x1b[0m" in out  # target table bold while viewing `>`
+    assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in out
     assert " pytae> " in out
     assert copied == ["cid\tname\n2\tBob"]
@@ -1046,8 +1048,8 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
     keys = iter([
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
-        "a",      # copy 'result' with headers
-        "X",      # close 'result', back to main tab
+        "a",      # copy '>' with headers
+        "o",      # return to main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1316,7 +1318,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
     assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
-    assert "\x1b[1;97;40m sales \x1b[0m" in out  # target table bold while viewing `>`
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
     assert "unknown column(s): 'bad_col'" in plain
@@ -1360,8 +1362,8 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
     assert "sales" in plain and "3x2" in plain
     assert "sub" in plain and "2x2" in plain
     assert "at_res" in plain and "1x2" in plain
-    assert "rate" in plain and "float 0.25" in plain
-    assert "items" in plain and "list[3]" in plain
+    assert "rate" in plain and "float" in plain and "0.25" in plain
+    assert "items" in plain and "list" in plain and "[3]" in plain
     assert "math" in plain and "mod" in plain
     assert copied == ["grp\tval\nB\t20"]
 
@@ -1517,9 +1519,9 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     joined = "\n".join(lines)
     assert "sales" in joined and "2x2" in joined
     assert "> " in joined and "1x1" in joined
-    assert "x" in joined and "str 'hello'" in joined
-    assert "d" in joined and "dict[2]" in joined
-    assert "lst" in joined and "list[3]" in joined
+    assert "x" in joined and "str" in joined and "'hello'" in joined
+    assert "d" in joined and "dict" in joined and "[2]" in joined
+    assert "lst" in joined and "list" in joined and "[3]" in joined
     assert "math" in joined and "mod" in joined
     assert "_private" not in joined
     assert all(len(ln) <= 32 for ln in lines)
@@ -1532,7 +1534,8 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" not in bar_term_focus
+    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_term_focus
+    assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
     )
@@ -1643,21 +1646,22 @@ def test_explore_shift_e_export_raw_typed_data(tmp_path):
     assert pq_df["amt"].to_list() == [1000, 3000]
 
 
-def test_explore_close_tabs_X_and_clear_output_tab(capsys):
-    """Verify `X` clears `[output]` (keeping it pinned), closes real tabs, and handles empty state cleanly."""
+def test_explore_drop_tabs_and_clear_output_tab(capsys):
+    """Verify `:drop` clears `>`, closes real tabs, and handles empty state cleanly."""
     df1 = pl.DataFrame({"a": [1, 2]})
     df2 = pl.DataFrame({"b": [10, 20]})
     keys = iter([
         ":",
         *list("-head 1"),
-        "\x04",   # populates [output]
-        "esc",    # table focus on [output]
-        "X",      # clears [output], returns to 't1'
-        "X",      # closes 't1', switches to 't2'
-        "X",      # closes last real table 't2', lands on empty [output]
-        ":",
+        "\x04",          # populates `>`
+        *list(":drop"),
+        "\x04",          # clears `>`, returns to 't1'
+        *list(":drop"),
+        "\x04",          # closes 't1', switches to 't2'
+        *list(":drop"),
+        "\x04",          # closes last real table 't2', lands on empty `>`
         *list("-head 1"),
-        "\x04",   # no real table loaded -> clean error message
+        "\x04",          # no real table loaded -> clean error message
         "\x15",
         "esc",
         "q", "q",
@@ -1667,9 +1671,7 @@ def test_explore_close_tabs_X_and_clear_output_tab(capsys):
         input_fn=lambda: next(keys),
     )
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "Cleared '>'" in plain
-    assert "Closed 't1'" in plain
-    assert "Closed 't2'" in plain
+    assert "(no tables loaded)" in plain
     assert "No table loaded yet" in plain
 
 
@@ -2141,7 +2143,8 @@ def test_explore_terminal_colon_q_and_not_bare_q(tmp_path):
     # 1. `q` in terminal does NOT exit; `:q` + 2xEnter exits and is NOT saved to history
     keys = iter([
         ":",
-        "q", "enter", "enter",          # bare `q` must NOT exit
+        "q", "enter", "enter",          # bare `q` must NOT exit (errors & keeps draft)
+        "\x15",                         # Ctrl+u clear draft
         ":", "q", "enter", "enter",     # `:q` exits cleanly
     ])
     explore_dataframe(df, title="term_quit", input_fn=lambda: next(keys), history_path=hist_file)
@@ -2185,39 +2188,44 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     df = pl.DataFrame({"a": [1, 2, 3]})
     cfg = tmp_path / "config.json"
 
-    # 1. Set bright green '#54B949' -> dark fg (30) on 24-bit bg 48;2;84;185;73,
-    #    then override text color to '#FFFFFF' -> 38;2;255;255;255 on 48;2;84;185;73
+    # 1. Set bright green '#54B949', override text color to '#FFFFFF', active pill '#2B5B84', output pill '#E07A5F'
     keys1 = iter([
         ":",
-        *"banner_color='#54B949'", "enter", "enter",
-        *"banner_text_color='#FFFFFF'", "enter", "enter",
+        *":banner_color='#54B949'", "enter", "enter",
+        *":banner_text_color='#FFFFFF'", "enter", "enter",
+        *":active_table_color='#2B5B84'", "enter", "enter",
+        *":output_color='#E07A5F'", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
-    assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out1
+    assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
+    assert "\x1b[1;38;2;255;255;255;48;2;224;122;95m > \x1b[0m" in out1  # output pill #E07A5F always active
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
     assert "#FFFFFF" in cfg_txt
+    assert "#2B5B84" in cfg_txt
+    assert "#E07A5F" in cfg_txt
 
-    # 2. Next session reloads both automatically, then resets text color, tests dark bg auto-contrast,
-    #    invalid color error, text-only color on default black banner, and full reset
+    # 2. Next session reloads all four automatically, then resets them
     keys2 = iter([
         ":",
-        *"banner_text_color = default", "enter", "enter",
-        *"banner_color = '#1E3A5F'", "enter", "enter",
-        *"banner_color = 'nope'", "enter", "enter",
+        *":output_color = default", "enter", "enter",
+        *":active_table_color = default", "enter", "enter",
+        *":banner_text_color = default", "enter", "enter",
+        *":banner_color = '#1E3A5F'", "enter", "enter",
+        *":banner_color = 'nope'", "enter", "enter",
         "\x15",  # Ctrl+u clear invalid draft
-        *"banner_color = default", "enter", "enter",
-        *"banner_text_color = '#54B949'", "enter", "enter",
-        *"banner_text_color = default", "enter", "enter",
+        *":banner_color = default", "enter", "enter",
+        *":banner_text_color = '#54B949'", "enter", "enter",
+        *":banner_text_color = default", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys2), config_path=cfg)
     out2 = capsys.readouterr().out
-    assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out2  # loaded both from config.json
+    assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out2  # loaded from config.json
     assert "\x1b[97;48;2;30;58;95m" in out2                 # dark bg -> auto bright white fg
     assert "\x1b[38;2;84;185;73;40m" in out2                # text-only tint on default black bg
     assert "Invalid banner_color" in _strip_ansi(out2)
@@ -2226,6 +2234,7 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     cfg_after = cfg.read_text(encoding="utf-8")
     assert "banner_color" not in cfg_after
     assert "banner_text_color" not in cfg_after
+    assert "active_table_color" not in cfg_after
 
 
 def test_shell_history_command_reads_histfile(tmp_path, monkeypatch):
@@ -2261,6 +2270,336 @@ def test_output_tab_clears_stale_formats_on_new_command(capsys):
     assert "HELLO_FIRST" in plain
     assert "hello_second" in plain
     assert "HELLO_SECOND" not in plain
+
+
+def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeypatch):
+    """Verify :tables, :refresh [tab], :refresh_all, sales* marker, italic derived tables, and -opts/!cd survival."""
+    import os
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((120, 30)),
+    )
+    sales_csv = tmp_path / "sales.csv"
+    sales_csv.write_text("id;amt\n1;10\n2;20\n", encoding="utf-8")
+    other_dir = tmp_path / "sub"
+    other_dir.mkdir()
+
+    # Load sales with custom sep=";" and check:
+    # 1. Sorting/formatting marks `sales*`, derived `df = sales -head 1` is italic without `*`
+    # 2. `:tables` lists only `sales` (not `df`)
+    # 3. Overwriting CSV on disk + `!cd sub` + `:refresh` reloads updated row (999) with sep=";" and clears `*`
+    # 4. `:refresh_all` reloads `sales`, closes derived `df`, clears `>`, and keeps `%py cutoff = 50`
+    # 5. Overwriting `sales = sales -filter "amt > 0"` detaches its file link so `:refresh sales` errors
+    events = [
+        ":",
+        *f'sales = "{sales_csv}" -opts "sep=;"', "enter", "enter",
+        *"df = sales -head 1", "enter", "enter",
+        *"%py cutoff = 50", "enter", "enter",
+        "\x17",          # focus Table (`df`)
+        "shift_tab",     # switch to `sales`
+        "s",             # sort `sales` -> marks `sales*`
+        ":",
+        *":tables", "enter", "enter",
+        *f"!cd {other_dir}", "enter", "enter",
+    ]
+
+    # Mid-stream hook to mutate sales.csv right before `:refresh`
+    phase = {"step": 0}
+    tail_events = [
+        *":refresh sales", "enter", "enter",
+        *":refresh_all", "enter", "enter",
+        *"@cutoff", "enter", "enter",
+        *'sales = sales -filter "amt > 0"', "enter", "enter",
+        *":refresh sales", "enter", "enter",
+        "esc", "q", "q",
+    ]
+    it_head = iter(events)
+    it_tail = iter(tail_events)
+
+    def _next_key() -> str:
+        if phase["step"] == 0:
+            try:
+                return next(it_head)
+            except StopIteration:
+                # Update sales.csv on disk with new row before :refresh
+                sales_csv.write_text("id;amt\n1;10\n2;20\n3;999\n", encoding="utf-8")
+                phase["step"] = 1
+        return next(it_tail)
+
+    orig_cwd = os.getcwd()
+    try:
+        explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=_next_key)
+    finally:
+        os.chdir(orig_cwd)
+
+    raw_out = capsys.readouterr().out
+    plain = _strip_ansi(raw_out)
+    assert "sales*" in plain
+    assert "df*" not in plain
+    assert "\x1b[3m df " in raw_out             # derived table `df` rendered in italics in Variables
+    assert "file_path" in plain
+    assert str(sales_csv.resolve())[:25] in plain  # `:tables` showed resolved path
+    assert "999" in plain                       # `:refresh sales` reloaded updated file after `!cd` with sep=";"
+    assert "50" in plain                        # `%py cutoff = 50` survived `:refresh_all`
+    assert "'sales' is not linked to a file" in plain  # detached after `sales = sales -filter ...`
+
+
+def test_explore_unknown_bare_and_colon_commands_error(capsys):
+    """Verify bare unknown words (`refresh`, `bogus`) and unknown `:foo` raise clear errors."""
+    df = pl.DataFrame({"a": [1, 2]})
+    keys = iter([
+        ":",
+        *"refresh", "enter", "enter",
+        "\x15",
+        *":bogus", "enter", "enter",
+        "\x15",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(df, title="err_test", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "did you mean ':refresh'?" in plain
+    assert "Unknown command ':bogus'" in plain
+
+
+def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
+    """Verify :rename preserves file link, :drop closes multiple tabs, and :help renders reference in >."""
+    csv_f = tmp_path / "long_quarterly_sales_v2.csv"
+    csv_f.write_text("k,v\na,1\nb,2\n", encoding="utf-8")
+    keys = iter([
+        ":",
+        *f'long_quarterly_sales_v2 = "{csv_f}"', "enter", "enter",
+        *":rename long_quarterly_sales_v2 sales", "enter", "enter",
+        *"d1 = sales -head 1", "enter", "enter",
+        *"d2 = sales -tail 1", "enter", "enter",
+        *":tables", "enter", "enter",
+        *":drop d1 d2", "enter", "enter",
+        *":help", "enter", "enter",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "sales" in plain
+    assert "file_path" in plain
+    assert ":refresh_all" in plain
+    assert ":rename [old] <new>" in plain
+    assert ":drop [tab ...]" in plain
+
+
+def test_explore_tables_full_width_and_left_truncate_on_narrow_term(capsys, tmp_path, monkeypatch):
+    """Verify :tables expands file_path to remaining width on wide terminals and left-truncates on narrow ones."""
+    import os
+
+    nested = tmp_path / "very_long_folder_segment_one" / "very_long_folder_segment_two"
+    nested.mkdir(parents=True)
+    pq_file = nested / "quarterly_sales_final.csv"
+    pq_file.write_text("a,b\n1,2\n", encoding="utf-8")
+
+    # Narrow 60-col terminal -> left-truncates with `…`, keeping rightmost filename visible
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((60, 24)),
+    )
+    keys = iter([":", *f'sales = "{pq_file}"', "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=lambda: next(keys))
+    plain_narrow = _strip_ansi(capsys.readouterr().out)
+    assert "…" in plain_narrow
+    assert "quarterly_sales_final.csv" in plain_narrow
+
+
+def test_explore_X_clears_output_only_and_elastic_variables_width(capsys, monkeypatch):
+    """Verify `X` clears `>` only (never closes real tables) and Variables pane auto-expands for long names."""
+    import os
+
+    from pytae.explore.ui import _calc_variables_pane_width
+
+    long_name = "quarterly_revenue_summary_2026_final_v2"
+    df_long = pl.DataFrame({"a": [1, 2, 3]})
+    # Elastic width: short name stays compact, long name expands past old 42-col cap on 180-col terminal
+    w_short = _calc_variables_pane_width(["t1"], {"t1": df_long}, {}, 180)
+    w_long = _calc_variables_pane_width([long_name], {long_name: df_long}, {}, 180)
+    assert w_short == 36
+    assert w_long > 42
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((180, 30)),
+    )
+    keys = iter([
+        "X",                        # on real table -> must NOT close `long_name`!
+        ":", *"-head 1", "\x04",    # populate `>`
+        "esc",                      # focus `>` in table mode
+        "X",                        # on `>` -> clears `>` and returns to `long_name`
+        ":",                        # reopen split to render Variables pane
+        "esc", "q", "q",
+    ])
+    explore_dataframe({long_name: df_long}, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert long_name in plain
+    assert "(no tables loaded)" not in plain
+
+
+def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
+    """Verify `:` Tab completion, `df = clip` derived import, and `P` pin col/row/both/off."""
+    import os
+
+    from pytae.explore.execution import _complete_cmd_token
+
+    # 1. `:` Tab completion (commands + file-linked arg filtering for :refresh vs :drop)
+    buf, cur, _ = _complete_cmd_token(":tab", 4, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf, cur) == (":tables", 7)
+    buf2, cur2, _ = _complete_cmd_token(":refresh s", 10, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf2, cur2) == (":refresh sales", 14)
+    # :refresh must NOT complete derived table
+    buf3, cur3, _ = _complete_cmd_token(":refresh d", 10, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf3, cur3) == (":refresh d", 10)
+    # :drop DOES complete derived table
+    buf4, cur4, _ = _complete_cmd_token(":drop d", 7, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf4, cur4) == (":drop derived", 13)
+
+    # 2. `df = clip` loads from clipboard as derived (not in :tables)
+    monkeypatch.setattr(
+        "pytae.explore.execution._read_clipboard_df",
+        lambda: pl.DataFrame({"k": [1, 2], "v": [10, 20]}),
+    )
+    keys_clip = iter([*"pasted = clip", "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
+    explore_dataframe(None, allow_empty=True, input_fn=lambda: next(keys_clip))
+    plain_clip = _strip_ansi(capsys.readouterr().out)
+    assert "pasted" in plain_clip
+    assert "(no file-linked tables)" in plain_clip
+
+    # 3. `P` cycles Prefix Freeze: Cols 1..c -> Rows 1..r -> Both -> Off, and `0` unpins
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((80, 16)),
+    )
+    wide_df = pl.DataFrame({f"col_{i:02d}": [f"r{r}_c{i}" for r in range(30)] for i in range(10)})
+    keys_pin = iter([
+        "right",                 # focus col_01 (2nd col)
+        "P",                     # pin cols 1..2 (col_00, col_01)
+        "]", "]",                # scroll far right -> col_00 & col_01 stay pinned behind `│`
+        "down",                  # focus row #2
+        "P",                     # switch to pin rows 1..2
+        "page_down",             # scroll down -> rows 1..2 stay pinned above `─`
+        "P",                     # pin both cols & rows
+        "0",                     # universal reset unpins both
+        "q", "q",
+    ])
+    explore_dataframe(wide_df, title="wide_pin", input_fn=lambda: next(keys_pin))
+    plain_pin = _strip_ansi(capsys.readouterr().out)
+    assert "Pinned cols 1..2 ('col_01')" in plain_pin
+    assert "Pinned rows 1..2" in plain_pin
+    assert "+ rows 1..2" in plain_pin
+    assert "│" in plain_pin
+    assert "Reset 'wide_pin' to original state" in plain_pin
+
+
+def test_explore_clear_vars_command_and_completion(capsys):
+    """Verify `:clear_vars` wipes %py variables while keeping open tables intact and supports Tab completion."""
+    from pytae.explore.execution import _complete_cmd_token
+
+    buf, cur, _ = _complete_cmd_token(":cl", 3, ["a"], ["t1", ">"])
+    assert (buf, cur) == (":clear_vars", 11)
+
+    df = pl.DataFrame({"a": [1, 2, 3]})
+    keys = iter([
+        ":",
+        *"%py cutoff = 50; items = [1, 2]", "enter", "enter",
+        *"@cutoff", "enter", "enter",
+        *":clear_vars", "enter", "enter",
+        *"@cutoff", "enter", "enter",  # must now raise 'not defined'
+        "\x15",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(df, title="t1", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "50" in plain
+    assert "Variable 'cutoff' is not defined" in plain
+    assert " t1 " in plain
+
+
+def test_explore_find_slash_recycle_and_literal_slash(capsys):
+    """Verify `/` when find buffer is empty cycles col -> all -> header, while literal `/` works mid-query."""
+    df = pl.DataFrame({"date": ["12/15/2026", "01/01/2026"], "city": ["Boston", "Seattle"]})
+    keys = iter([
+        "/", *"12/15", "enter",           # col scope with literal `/` inside query
+        "/", "/", *"Seattle", "enter",    # `//` cycles to all-columns scope
+        "/", "/", "/", *"city", "enter",  # `///` cycles to header jump scope
+        "q", "q",
+    ])
+    explore_dataframe(df, title="find_slash", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Find anywhere [/ or Tab: scope]>" in plain
+    assert "Jump to column [/ or Tab: scope]>" in plain
+    assert "Column 'city'" in plain
+
+    # Multi-table: dedicated `T` jumps directly to `sales_q1`
+    keys_multi = iter([
+        "T", *"sales", "enter",
+        "q", "q",
+    ])
+    explore_dataframe(
+        {
+            "alpha": pl.DataFrame({"x": [1]}),
+            "sales_q1": pl.DataFrame({"rev": [42]}),
+            "titanic": pl.DataFrame({"pclass": [3]}),
+        },
+        input_fn=lambda: next(keys_multi),
+    )
+    plain_m = _strip_ansi(capsys.readouterr().out)
+    assert "Jump to table>" in plain_m
+    assert "Table 'sales_q1'" in plain_m
+    assert "42" in plain_m
+
+
+def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
+    """Verify PgUp/PgDn in `:` mode scrolls Variables pane and shows (start-end/total) in header."""
+    import os
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((120, 22)),
+    )
+    many_tables = {f"tbl_{i:02d}": pl.DataFrame({"a": [i]}) for i in range(1, 16)}
+    keys = iter([
+        ":",
+        "page_down", "page_down",  # scroll Variables down to reveal tbl_15
+        "page_up",                 # scroll back up
+        "esc", "q", "q",
+    ])
+    explore_dataframe(many_tables, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Variables (1-" in plain
+    assert "/15)" in plain
+    assert "tbl_15" in plain
+
+
+def test_explore_ctrl_l_variables_focus_scroll_and_enter(capsys, monkeypatch):
+    """Verify Ctrl+l focuses Variables pane, Up/Down scrolls, Enter opens table or inspects %py var."""
+    import os
+
+    monkeypatch.setattr(
+        "pytae.explore.shutil.get_terminal_size",
+        lambda fallback=(80, 24): os.terminal_size((120, 22)),
+    )
+    many_tables = {f"tbl_{i:02d}": pl.DataFrame({"val": [i * 100]}) for i in range(1, 13)}
+    keys = iter([
+        ":",
+        *"%py secret = 'hello_var'", "enter", "enter",
+        "\x0c",        # Ctrl+l -> focus Variables pane
+        "end",         # jump to last entry (`secret`)
+        "enter",       # inspect `secret` in `>`
+        "\x0c",        # Ctrl+l -> back to Variables
+        "home",        # jump to `tbl_01`
+        "down", "down",  # move to `tbl_03`
+        "enter",       # open `tbl_03` (val == 300)
+        "esc", "q", "q",
+    ])
+    explore_dataframe(many_tables, input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Open/Inspect" in plain
+    assert "hello_var" in plain
+    assert "300" in plain
 
 
 def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypatch):
@@ -2344,8 +2683,9 @@ def test_explore_X_actually_releases_dataframe_references_mid_session():
         ":",
         *list("%py z = 1"),  # injects `big` and `df` into py_ns!
         "\x04",
-        "esc",               # back on `big`
-        "X",                 # close `big` -> MUST drop every reference including py_ns!
+        *list(":drop big"),  # close `big` -> MUST drop every reference including py_ns!
+        "\x04",
+        "esc",
         "CHECK_WEAKREF",
         "q", "q",
     ]

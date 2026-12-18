@@ -14,13 +14,12 @@ from .formatting import (
     _df_to_tsv,
     _format_cell_display,
     _format_copied_cli_notice,
-    _format_mem_size,
     _format_view_cli_notice,
 )
 from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB
-from .ui import _format_help_overlay
+from .ui import _build_help_df
 
 
 def handle_table_key(
@@ -66,8 +65,12 @@ def handle_table_key(
 
     if key == "?":
         st.show_stats = False
-        help_lines = _format_help_overlay()
-        st.shell_overlay = help_lines[: max(4, term_h - 9)]
+        st.shell_overlay = []
+        if st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) == "?" and real_tabs:
+            target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
+            st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
+        else:
+            st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="table"), cmd_label="?", clear_selection=True)
         return False
 
     if st.show_stats and key in ("esc", "enter", "ctrl_c"):
@@ -81,7 +84,7 @@ def handle_table_key(
         st.sel_kind = "block"
         return False
 
-    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "?"):
+    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
         st.grid_cursor_visible = True
 
     if key in ("q", "Q"):
@@ -197,9 +200,31 @@ def handle_table_key(
                 hide_cursor=True,
                 clear_selection=True,
             )
+    elif key == "P":
+        if total_rows > 0 and total_cols > 0:
+            cur_pin_c = st.tab_pin_col.get(st.title)
+            cur_pin_r = st.tab_pin_row.get(st.title)
+            if cur_pin_c is None and cur_pin_r is None:
+                st.tab_pin_col[st.title] = st.selected_col_idx
+                st.notice_msg = f"Pinned cols 1..{st.selected_col_idx + 1} ('{cur_col_name}') (P: rows | both | off)"
+            elif cur_pin_c is not None and cur_pin_r is None:
+                st.tab_pin_col.pop(st.title, None)
+                st.tab_pin_row[st.title] = st.selected_row_idx
+                st.notice_msg = f"Pinned rows 1..{st.selected_row_idx + 1:,} (P: both | off)"
+            elif cur_pin_c is None and cur_pin_r is not None:
+                st.tab_pin_col[st.title] = st.selected_col_idx
+                st.notice_msg = (
+                    f"Pinned cols 1..{st.selected_col_idx + 1} ('{cur_col_name}') + "
+                    f"rows 1..{cur_pin_r + 1:,} (P: off)"
+                )
+            else:
+                st.tab_pin_col.pop(st.title, None)
+                st.tab_pin_row.pop(st.title, None)
+                st.notice_msg = "Unpinned columns & rows"
     elif key == "s":
         if total_cols > 0:
             st.sel_anchor = None
+            st.tab_pin_row.pop(st.title, None)
             target_col = col_names[st.selected_col_idx]
             existing_i = next((i for i, (c, _) in enumerate(cur_sorts) if c == target_col), None)
             if existing_i is None:
@@ -219,6 +244,7 @@ def handle_table_key(
     elif key == "S":
         if cur_sorts:
             cur_sorts.clear()
+            st.tab_pin_row.pop(st.title, None)
             st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
             st.sel_anchor = None
             st.selected_row_idx = 0
@@ -250,6 +276,7 @@ def handle_table_key(
                 changed = True
             if changed:
                 try:
+                    st.tab_pin_row.pop(st.title, None)
                     st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
                     st.sel_anchor = None
                     st.selected_row_idx = 0
@@ -302,6 +329,20 @@ def handle_table_key(
             wrapped.append(" [Press Esc / Enter to close]")
             st.shell_overlay = wrapped
             st.show_stats = False
+    elif key == "\x0c":  # Ctrl-L: open split (if closed) & focus Variables pane
+        st.show_stats = False
+        st.shell_overlay = []
+        st.cmd_pane_open = True
+        st.cmd_mode = False
+        st.vars_mode = True
+        st.grid_cursor_visible = False
+    elif key == "T":
+        if real_tabs:
+            st.show_stats = False
+            st.shell_overlay = []
+            st.find_mode = True
+            st.find_scope = "table"
+            st.find_buf = ""
     elif key == "/":
         st.sel_anchor = None
         st.show_stats = False
@@ -447,7 +488,13 @@ def handle_table_key(
             had_any_fmt = bool(
                 fmt_comma_cols or fmt_rate_cols or fmt_scale_cols or fmt_dec_cols or fmt_str_cols
             )
-            had_view_mods = bool(cur_filters or cur_sorts or st.tab_zoom.get(st.title))
+            had_view_mods = bool(
+                cur_filters
+                or cur_sorts
+                or st.tab_zoom.get(st.title)
+                or st.tab_pin_col.get(st.title) is not None
+                or st.tab_pin_row.get(st.title) is not None
+            )
             if had_col_fmt:
                 fmt_comma_cols.discard(target_c)
                 fmt_rate_cols.pop(target_c, None)
@@ -466,6 +513,8 @@ def handle_table_key(
                 cur_filters.clear()
                 cur_sorts.clear()
                 st.tab_zoom[st.title] = None
+                st.tab_pin_col.pop(st.title, None)
+                st.tab_pin_row.pop(st.title, None)
                 if had_view_mods:
                     st.display_df = st.raw_df
                     st.selected_row_idx = 0
@@ -555,39 +604,14 @@ def handle_table_key(
                     st.notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                 else:
                     st.notice_msg = "Clipboard unavailable"
-    elif key == "X":
-        if st.title == _OUTPUT_TAB:
-            freed_df = st.tab_frames.get(_OUTPUT_TAB)
-            freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
-            del freed_df
-            st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
-            st.clear_tab_meta(_OUTPUT_TAB, include_formats=True)
-            if real_tabs:
-                target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
-                st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
-            else:
-                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
-            st.chunk = pl.DataFrame()
-            _release_os_memory()
-            st.notice_msg = f"Cleared '{_OUTPUT_TAB}' (freed {_format_mem_size(freed_bytes)})"
+    elif key == "X" and st.title == _OUTPUT_TAB:
+        st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+        st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+        if real_tabs:
+            target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
+            st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
         else:
-            closed_name = st.tab_names.pop(st.active_tab_idx)
-            freed_df = st.tab_frames.pop(closed_name, None)
-            freed_bytes = int(freed_df.estimated_size()) if freed_df is not None else 0
-            del freed_df
-            st.py_ns.pop(closed_name, None)
-            st.py_ns.pop("df", None)
-            st.clear_tab_meta(closed_name, include_formats=True)
-            rem_real = st.real_tabs
-            if rem_real:
-                next_t = rem_real[min(st.active_tab_idx, len(rem_real) - 1)]
-                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
-            else:
-                st.last_source_tab = _OUTPUT_TAB
-                st.cmd_target_tab = ""
-                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
-                st.show_stats = False
-            st.chunk = pl.DataFrame()
-            _release_os_memory()
-            st.notice_msg = f"Closed '{closed_name}' (freed {_format_mem_size(freed_bytes)})"
+            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+        st.chunk = pl.DataFrame()
+        _release_os_memory()
     return False

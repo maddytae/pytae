@@ -20,7 +20,7 @@ Explore one or more datasets interactively in your terminal with multi-file tabs
   - [Persistent Python (`%py`) & `@var` Expansion](#persistent-python-py--var-expansion)
   - [Quote-Free Multi-Line SQL (`%sql`)](#quote-free-multi-line-sql-sql)
   - [Loading Tables, Shell Commands & History](#loading-tables-shell-commands--history)
-- [Memory Management (`X`) & Safe Exit (`qq` / `:q`)](#memory-management-x--safe-exit-qq--q)
+- [Memory Management (`:drop`) & Safe Exit (`qq` / `:q`)](#memory-management-drop--safe-exit-qq--q)
 - [Complete Keybinding Reference](#complete-keybinding-reference)
 
 ---
@@ -62,8 +62,9 @@ Focus switching is explicit and predictable:
 | Key | Action |
 |---|---|
 | `:` | Open (or focus) the `pytae>` Terminal pane |
-| `Ctrl+w` | Move focus from Terminal back to the Table (keeps the 60/40 split and any unfinished draft open) |
-| `Esc` | From Table view when split is open (or from Terminal): close the split and return to 100% Table view |
+| `Ctrl+w` | Move focus to the Table pane (keeps the 60/40 split and any unfinished draft open) |
+| `Ctrl+l` | Focus the `Variables` pane from Table or Terminal (`↑`/`↓`/`j`/`k` to scroll, `Enter` to open a table or inspect a `%py` variable in `>`) |
+| `Esc` | Close the split and return to 100% Table view |
 
 Visual focus cues:
 - The **active table tab** is highlighted in the top bar (and bold when it is the active command target while typing in `:` or viewing `>`).
@@ -76,10 +77,12 @@ Visual focus cues:
 When you load multiple files (at startup or via `name = ...` / `%py` inside `:`), each table gets its own tab in the top bar, alongside a pinned **`>`** output tab:
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
+- **`T`**: Open `Jump to table> ` to jump directly to any open table by name (substring, `"exact"`, or `~regex`).
 - **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
-- **`X`**:
-  - On **`>`**: Clears the output tab and releases its RAM.
-  - On a **real table tab**: Closes the tab, removes its binding from the session namespace, and triggers an OS-level memory release (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
+- **`X` (on `>` only):** Clears the `>` output tab, releases its RAM, and returns to your active table (does nothing on real tables so you can't close data tabs by accident).
+- **`:drop [tab ...]`** (in `:` terminal):
+  - Bare **`:drop`** clears **`>`** if you're viewing `>`, or closes the active real table tab and releases its OS RAM (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
+  - **`:drop tab1 tab2`** closes one or more named tabs at once and frees their RAM.
 
 ---
 
@@ -97,13 +100,14 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 | `G` | Jump directly to a row or cell (`row` or `row,col`, 1-based) |
 | `Enter` | Peek full untruncated cell value (useful for long strings, JSON, or lists) |
 | `z` | Toggle full-width zoom on the focused column |
+| `P` | Cycle freeze panes up to focused cell: **Cols `1..c`** (locked left behind `│`) → **Rows `1..r`** (locked top above `─`) → **Both** → **Off** (cleared by `0`) |
 | `i` | Open inline column stats drawer; tap `i` a **second time** to promote full `freq` (categorical) or 10-bin `hist` with ASCII bars (numeric) into the `>` tab |
-| `?` | Toggle the in-app Quick Help drawer |
+| `?` | Toggle 2-column Table keybindings help table in `>` (2nd `?` returns to your table) |
 
 ### Finding Values & Columns (`/`)
 
 Press `/` to open the find bar:
-- **`Tab`** cycles search scope: **Current Column → All Columns → Column Header Names**.
+- **`/` (while empty) or `Tab`** cycles inside-table search scope: **Current Column (`/`) → All Columns (`//`) → Column Header Names (`///`)** (`/` still types a literal `/` once you've entered any character, e.g. `12/15/2026`).
 - Search syntax:
   - `abc` — case-insensitive substring match
   - `"exact"` — exact match
@@ -169,8 +173,10 @@ Press **`:`** to open the 60/40 split with the `pytae>` prompt and the right-han
 |---|---|
 | `Enter` | Insert newline in multi-line input; **press `Enter` twice** (on an empty trailing line) to execute |
 | `Ctrl+d` | Execute immediately (single-line or multi-line) |
-| `Tab` | Context-aware completion for flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
+| `Tab` | Context-aware completion for `:` session commands & table args, CLI flags, column names, table names, and file paths (inserts 4-space indent inside `%py` blocks) |
 | `Up` / `Down` | Navigate multi-line draft or recall command history |
+| `Ctrl+l` | Focus the `Variables` pane (`↑`/`↓`/`j`/`k` to scroll, `Enter` to jump to table or inspect `%py` var in `>`) |
+| `PgUp` / `PgDn` | Quick-scroll the `Variables` pane while staying in `pytae>` |
 | `Ctrl+r` | Interactive reverse search across persistent 10,000-entry history |
 | `Ctrl+a` / `Ctrl+e` | Jump to start / end of current line |
 | `Ctrl+u` / `Ctrl+k` | Clear entire buffer / clear to end of line |
@@ -215,9 +221,10 @@ summary = titanic.filter(f"fare > {cutoff}").by("pclass").agg(n="n()")
   pytae> -filter "fare > @cutoff"
   pytae> @cutoff
   ```
-- Remove a `%py` variable at any time with standard Python `del`:
+- Remove a single `%py` variable at any time with standard Python `del`, or wipe all user `%py` variables at once with `:clear_vars` (without touching open tables):
   ```text
   pytae> %py del cutoff
+  pytae> :clear_vars
   ```
 
 ### Quote-Free Multi-Line SQL (`%sql`)
@@ -233,14 +240,34 @@ GROUP BY pclass
 ORDER BY pclass
 ```
 
-### Loading Tables, Shell Commands & History
+### Loading Tables, Refreshing, Shell Commands & History
 
-Load files or built-in sample datasets into new tabs at any time:
+Load files or built-in sample datasets into new tabs at any time (including `-opts`):
 
 ```text
 pytae> penguins = sample:penguins
 pytae> q1 = sales_q1.parquet
+pytae> feb = report.xlsx -opts "sheet=Feb, skiprows=2"
+pytae> pasted = clip                               # import table from clipboard (derived)
 ```
+
+Track and reload file-linked tables with `-i` session commands:
+
+| Command | Behavior |
+|---|---|
+| `:tables` | Lists all file-linked tables (`table` and `file_path`) in `>` |
+| `:refresh` | Reloads the active file-backed table from disk (preserving saved `-opts` and surviving `!cd`) with a fresh view |
+| `:refresh <tab>` | Reloads a specific file-backed table (e.g. `:refresh sales`) with a fresh view |
+| `:refresh_all` | Reloads all file-backed tables with fresh views, clears `>` and derived tables (releasing RAM), and keeps `%py` variables untouched |
+| `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
+| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
+| `:help` | Displays all `:` terminal commands and syntax in `>` |
+| `:q` | Exits `pytae -i` (not saved to command history) |
+
+Visual cues for file-linked vs. derived tables:
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** (in both the top bar and `Variables`) whenever quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` reset or `:refresh`.
+- **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:refresh_all`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
 
@@ -252,22 +279,26 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`banner_color` / `banner_text_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color` / `:output_color`)
 
-Give the top table-tabs banner and middle terminal/`Variables` banner a personal accent color directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic light/dark text contrast when `banner_text_color` is unset):
+Give the top table-tabs banner, middle terminal/`Variables` banner, active table pill, and `>` output pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
 
 ```text
-pytae> banner_color = '#54B949'
-pytae> banner_text_color = '#FFFFFF'
-pytae> banner_color = default
-pytae> banner_text_color = default
+pytae> :banner_color = '#54B949'
+pytae> :banner_text_color = '#FFFFFF'
+pytae> :active_table_color = '#2B5B84'
+pytae> :output_color = '#E07A5F'
+pytae> :banner_color = default
+pytae> :banner_text_color = default
+pytae> :active_table_color = default
+pytae> :output_color = default
 ```
 
 ---
 
-## Memory Management (`X`) & Safe Exit (`qq` / `:q`)
+## Memory Management (`:drop`) & Safe Exit (`qq` / `:q`)
 
-- **Releasing RAM mid-session (`X`):** Closing a large table tab with `X` drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
+- **Releasing RAM mid-session (`:drop` / `:refresh_all`):** Closing large table tabs with `:drop` (or clearing derived tables with `:refresh_all`) drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
 - **Accident-proof exit (`qq` or `:q`):**
   - In **Table mode**, press **`q`** twice (`qq`) to exit — the first `q` prompts `Press q again to exit (any other key to cancel)` and any other key cancels cleanly without running a table action.
   - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).
@@ -286,12 +317,15 @@ pytae> banner_text_color = default
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
 | **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
+| | `T` | Jump directly to an open table by name |
 | | `o` | Toggle `>` output tab |
-| | `X` | Clear `>` or close active tab & release RAM |
-| **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `Tab` switches scope) |
+| | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
+| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
+| **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
 | | `z` | Zoom focused column |
+| | `P` | Cycle pin: Column → Row → Both → Off (cleared by `0`) |
 | | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
 | | `?` | Quick Help drawer |
 | **Filter & Sort** | `f` / `F` | Quick cell filter (`==` → `!=` → off) / clear all filters |

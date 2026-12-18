@@ -10,7 +10,7 @@ from typing import Any
 
 import polars as pl
 
-from .cmd_handlers import handle_cmd_key, handle_submode_key
+from .cmd_handlers import handle_cmd_key, handle_submode_key, handle_vars_key
 from .execution import _extract_polars
 from .formatting import _default_clipboard_copy
 from .render import render_frame
@@ -43,6 +43,7 @@ def explore_dataframe(
     history_path: Path | None = None,
     config_path: Path | None = None,
     table_sources: dict[str, str] | None = None,
+    table_source_opts: dict[str, dict[str, Any]] | None = None,
     start_in_cmd: bool = False,
     consume_input: bool = False,
 ) -> None:
@@ -138,7 +139,9 @@ def explore_dataframe(
         config_path if config_path is not None else (_default_config_path() if input_fn is None else None)
     )
     cmd_history = _load_cmd_history(resolved_hist_path)
-    initial_banner_color, initial_banner_text_color = _load_banner_config(resolved_config_path)
+    initial_banner_color, initial_banner_text_color, initial_active_table_color, initial_output_color = (
+        _load_banner_config(resolved_config_path)
+    )
     initial_hist_len = len(cmd_history)
     cmd_mode = start_in_cmd or (not real_tab_names)
     last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
@@ -156,6 +159,7 @@ def explore_dataframe(
         cmd_pane_open=cmd_mode,
         cmd_history=cmd_history,
         tab_sources=dict(table_sources) if table_sources else {},
+        tab_source_opts={k: dict(v) for k, v in table_source_opts.items()} if table_source_opts else {},
         notice_msg=(
             "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls"
             if not real_tab_names
@@ -163,6 +167,8 @@ def explore_dataframe(
         ),
         banner_color=initial_banner_color,
         banner_text_color=initial_banner_text_color,
+        active_table_color=initial_active_table_color,
+        output_color=initial_output_color,
         config_path=resolved_config_path,
         grid_cursor_visible=not cmd_mode,
     )
@@ -206,6 +212,9 @@ def explore_dataframe(
                 break
 
             if handle_submode_key(st, key, visible_data_rows):
+                continue
+            if st.vars_mode:
+                handle_vars_key(st, key)
                 continue
             if st.cmd_mode:
                 if handle_cmd_key(st, key, copy_fn):

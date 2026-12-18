@@ -57,18 +57,19 @@ def _format_tab_bar_ansi(
     *,
     pane_focused: bool = True,
     banner_styles: _BannerStyles | None = None,
+    is_output_pill: bool = False,
 ) -> tuple[str, int]:
     """Render a 1-row ANSI tab bar with active tab pill consistent across all tabs.
-
-    When *pane_focused* is False (Terminal pane has focus), the active tab renders with a calm
-    bold cue so only the focused pane's pill lights up brightly.
 
     Returns ``(ansi_text, plain_visual_width)``.
     """
     if not tab_names:
         return "", 0
     bs = banner_styles or _DEFAULT_BANNER_STYLES
-    reg_active_style = bs.tab_active if pane_focused else bs.tab_target
+    if is_output_pill:
+        reg_active_style = bs.output_active
+    else:
+        reg_active_style = bs.tab_active if pane_focused else bs.tab_target
     inactive_style = bs.tab_inactive
 
     def _style_tab(lbl: str, is_active: bool) -> str:
@@ -156,19 +157,24 @@ def _format_help_ribbon(
 
 
 
-def _build_variables_pane_lines(
+def _collect_variables_items(
     tab_names: list[str],
     tab_frames: dict[str, pl.DataFrame],
     py_ns: dict[str, Any],
-    pane_w: int,
-) -> list[tuple[str, bool]]:
-    """Build `(text, is_dim)` rows for the 25% right-hand Variables explorer (header lives on unified banner)."""
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+) -> list[tuple[str, str, str, str, str, str]]:
+    """Collect ``(raw_name, item_kind, label, col2_shape_or_type, col3_size_or_val, style_kind)`` entries.
+
+    ``item_kind`` is ``"table"`` or ``"var"``.
+    """
     import types
 
-    rows: list[tuple[str, bool]] = []
+    entries: list[tuple[str, str, str, str, str, str]] = []
     shown_names: set[str] = set()
 
-    # 1. All session tables (real tables first, then [output] if non-empty)
+    # 1. All session tables (real tables first, then > if non-empty)
     for t_name in tab_names:
         t_df = tab_frames.get(t_name)
         if t_df is None:
@@ -177,68 +183,179 @@ def _build_variables_pane_lines(
             continue
         shown_names.add(t_name)
         r_n, c_n = t_df.shape
+        shape_s = f"{r_n:,}x{c_n}"
         mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
-        meta = f"{r_n:,}x{c_n} {mem_s}"
-        name_budget = max(6, pane_w - len(meta) - 1)
-        disp_n = t_name if len(t_name) <= name_budget else (t_name[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_n) - len(meta))
-        rows.append((f"{disp_n}{' ' * gap}{meta}"[:pane_w], False))
+        is_linked = file_linked is None or t_name == _OUTPUT_TAB or t_name in file_linked
+        is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
+        raw_lbl = f"{t_name}*" if is_mod else t_name
+        style_k = "" if is_linked else "italic"
+        entries.append((t_name, "table", raw_lbl, shape_s, mem_s, style_k))
 
     # 2. All %py session variables (scalars/collections first, imported modules last)
     skip_keys = {"pt", "pl", "df", "__builtins__"}
-    var_entries: list[tuple[str, str]] = []
-    mod_entries: list[tuple[str, str]] = []
+    var_entries: list[tuple[str, str, str]] = []
+    mod_entries: list[tuple[str, str, str]] = []
     for k, v in py_ns.items():
         if k in skip_keys or k in shown_names or k.startswith("_"):
             continue
         if isinstance(v, types.ModuleType):
-            mod_entries.append((k, "mod"))
+            mod_entries.append((k, "mod", ""))
         elif callable(v):
-            mod_entries.append((k, "fn"))
+            mod_entries.append((k, "fn", ""))
         elif isinstance(v, (list, tuple, set, dict)):
-            var_entries.append((k, f"{type(v).__name__}[{len(v)}]"))
+            var_entries.append((k, type(v).__name__, f"[{len(v)}]"))
         elif isinstance(v, bool):
-            var_entries.append((k, f"bool {v}"))
+            var_entries.append((k, "bool", str(v)))
         elif isinstance(v, (int, float)):
-            var_entries.append((k, f"{type(v).__name__} {v:g}"))
+            var_entries.append((k, type(v).__name__, f"{v:g}"))
         elif isinstance(v, str):
             v_s = v if len(v) <= 10 else v[:9] + "…"
-            var_entries.append((k, f"str {v_s!r}"))
+            var_entries.append((k, "str", repr(v_s)))
         else:
-            var_entries.append((k, type(v).__name__))
+            var_entries.append((k, type(v).__name__, ""))
 
-    for k, meta in var_entries:
-        name_budget = max(6, pane_w - len(meta) - 1)
-        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_k) - len(meta))
-        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], False))
-    for k, meta in mod_entries:
-        name_budget = max(6, pane_w - len(meta) - 1)
-        disp_k = k if len(k) <= name_budget else (k[: name_budget - 1] + "…")
-        gap = max(1, pane_w - len(disp_k) - len(meta))
-        rows.append((f"{disp_k}{' ' * gap}{meta}"[:pane_w], True))
+    for k, c2, c3 in var_entries:
+        entries.append((k, "var", k, c2, c3, ""))
+    for k, c2, c3 in mod_entries:
+        entries.append((k, "var", k, c2, c3, "dim"))
+    return entries
 
-    if not rows:
-        rows.append(("(empty)", True))
+
+def _calc_variables_pane_width(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    term_w: int,
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+) -> int:
+    """Compute elastic Variables pane width: base ``n`` auto-expanding up to ``n + m`` for long names."""
+    if term_w < 100:
+        return 0
+    base_w = max(26, min(36, term_w // 4))
+    max_w = max(base_w, min(64, int(term_w * 0.40)))
+    items = _collect_variables_items(
+        tab_names,
+        tab_frames,
+        py_ns,
+        file_linked=file_linked,
+        modified_tabs=modified_tabs,
+    )
+    if not items:
+        return base_w
+    col1_w = max(len(lbl) for _, _, lbl, _, _, _ in items)
+    col2_w = max(len(c2) for _, _, _, c2, _, _ in items)
+    col3_w = max(len(c3) for _, _, _, _, c3, _ in items)
+    right_w = col2_w + (2 + col3_w if col3_w > 0 else 0)
+    needed = max(base_w, col1_w + 2 + right_w)
+    return min(needed, max_w)
+
+
+def _build_variables_pane_lines(
+    tab_names: list[str],
+    tab_frames: dict[str, pl.DataFrame],
+    py_ns: dict[str, Any],
+    pane_w: int,
+    *,
+    file_linked: set[str] | None = None,
+    modified_tabs: set[str] | None = None,
+    active_table: str | None = None,
+) -> list[tuple[str, str]]:
+    """Build 3-column aligned `(text, style_kind)` rows for the right-hand Variables explorer.
+
+    Columns: ``name`` (left), ``shape / type`` (right-aligned), ``size / value`` (right-aligned).
+    ``style_kind`` is ``""`` (normal), ``"bold"`` (active file-linked table), ``"bold_italic"``
+    (active derived table), ``"italic"`` (derived/in-memory tables), or ``"dim"`` (modules/functions).
+    """
+    items = _collect_variables_items(
+        tab_names,
+        tab_frames,
+        py_ns,
+        file_linked=file_linked,
+        modified_tabs=modified_tabs,
+    )
+    if not items:
+        return [("(empty)", "dim")]
+
+    col2_w = max(len(c2) for _, _, _, c2, _, _ in items)
+    col3_w = max(len(c3) for _, _, _, _, c3, _ in items)
+    col3_gap = 2 if col3_w > 0 else 0
+    right_block_w = col2_w + col3_gap + col3_w
+    prefix_w = 1 if active_table else 0
+    name_budget = max(6, pane_w - right_block_w - 2 - prefix_w)
+
+    rows: list[tuple[str, str]] = []
+    for raw_name, item_kind, raw_lbl, c2, c3, style_k in items:
+        is_active_tbl = item_kind == "table" and bool(active_table) and raw_name == active_table
+        lead = ("▸" if is_active_tbl else " ") if active_table else ""
+        disp_n = lead + (raw_lbl if len(raw_lbl) <= name_budget else (raw_lbl[: name_budget - 1] + "…"))
+        c2_aligned = c2.rjust(col2_w)
+        c3_part = ("  " + c3.rjust(col3_w)) if col3_w > 0 else ""
+        right_str = f"{c2_aligned}{c3_part}"
+        gap = max(1, pane_w - len(disp_n) - len(right_str))
+        rows.append((f"{disp_n}{' ' * gap}{right_str}"[:pane_w], style_k))
     return rows
 
 
-def _format_help_overlay() -> list[str]:
-    """Build a compact quick-help drawer for `?` inside `pytae -i`."""
-    return [
-        " PYTAE -i QUICK HELP  (press ?, Esc, or Enter to close)",
-        " Nav:    Arrows / h,j,k,l   PgUp/PgDn (u/d)   [ / ] page cols   g corners   G jump row,col",
-        " Tabs:   Tab / Shift+Tab switch tables   o toggle > output   X close/clear",
-        ' Find:   / find (abc | "exact" | ~regex; Tab: col -> all -> col name)   n / N next/prev',
-        " View:   s/S sort   f/F filter   i stats (2x: freq/hist)   z zoom col   Enter peek",
-        " Format: , commas   p %/bps   m K/M/B   . 0-6dp   t text case   0 reset (col -> original)",
-        " Select: v cycle Block / Row / Col (+ Arrows)   Esc snap back to anchor",
-        " Copy:   c cell or selection (with headers)   a all rows (with headers)   E export   Ctrl+y CLI",
-        " Cmd:    : pytae> terminal  (2xEnter/Ctrl+d run, Ctrl+w table, Esc 100% table)",
-        "         Tab complete/indent   Up/Down history   Ctrl+r search   !ls / !pwd / !cd",
-        "         name = file.parquet | sample:penguins | -filter ...  (create/load tab)",
-        "         %py <python> (persistent ns; foo = df -> tab)   %sql <query> (no quotes)",
-        " Exit:   qq (press q twice, or ':q' in : terminal; Ctrl+C clears/cancels without exiting)",
+def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
+    """Build a 2-column help table for `?` (``scope='table'``) or `:help` (``scope='terminal'``)."""
+    if scope == "terminal":
+        rows: list[tuple[str, str]] = [
+            ("2xEnter / Ctrl+d", "Run command (Tab completes :cmds, flags, cols, tables; Ctrl+r searches history)"),
+            (":tables", "List file-linked tables (table | file_path)"),
+            (":refresh [tab]", "Reload active (or named) file-linked table with fresh view"),
+            (":refresh_all", "Reload all file-linked tables; clear > and derived tables; keep %py vars"),
+            (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
+            (":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
+            (":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
+            (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
+            (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
+            (":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
+            (":output_color = '#HEX'", "Set > output tab pill background color ('default' to match active table)"),
+            (":help / :q", "Show this terminal help (:help) / exit pytae -i (:q)"),
+            ("name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),
+            ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
+            ("-filter / -agg / ...", "Run Pytae CLI pipeline against active target table (-> >)"),
+            ("%py <python>  (@var)", "Persistent Python (DataFrames -> tabs; del x removes var; @var inspects/expands)"),
+            ("%sql <query>", "Quote-free multi-line Polars SQL across all open tabs"),
+            ("!<shell>", "Run shell command (!cd updates cwd; !history reads shell history)"),
+        ]
+        return pl.DataFrame(
+            {
+                "command": [r[0] for r in rows],
+                "description": [r[1] for r in rows],
+            }
+        )
+
+    table_rows: list[tuple[str, str]] = [
+        ("Arrows / h,j,k,l", "Move cell cursor"),
+        ("PgUp/PgDn (u/d)", "Page rows up / down"),
+        ("[ / ]", "Page columns left / right"),
+        ("Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
+        ("Tab / Shift+Tab", "Switch real table tabs"),
+        ("T", "Jump directly to an open table by name"),
+        ("o", "Toggle > output tab"),
+        ("X", "Clear > output tab & release RAM (when viewing >)"),
+        ("/  (n / N)", 'Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)'),
+        ("Enter", "Peek full untruncated cell value"),
+        ("z", "Toggle full-width zoom on focused column"),
+        ("P", "Cycle freeze panes: Cols 1..c -> Rows 1..r -> Both -> Off"),
+        ("f / F", "Quick AND-stacked cell filter (== -> != -> off) / clear all filters"),
+        ("s / S", "Cumulative multi-column sort (asc -> desc -> off) / clear all sorts"),
+        ("i  (2x i)", "Column stats drawer; 2nd tap promotes full freq / 10-bin hist to >"),
+        (", / p / m / . / t", "Per-tab format: commas, %/bps, K/M/B, 0-6dp, UPPER/lower/Proper"),
+        ("0", "Reset focused column format -> reset all formats, filters, sorts, zoom & freeze"),
+        ("v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
+        ("c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
+        (": / Ctrl+w / Ctrl+l", "Focus Terminal (:), Table (Ctrl+w), or Variables explorer (Ctrl+l); Esc -> 100% Table"),
+        ("? / qq", "Toggle this table help (?) / press q twice to exit (qq)"),
     ]
+    return pl.DataFrame(
+        {
+            "key": [r[0] for r in table_rows],
+            "description": [r[1] for r in table_rows],
+        }
+    )
 
 

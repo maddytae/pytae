@@ -27,7 +27,7 @@ from .themes import (
     _Theme,
 )
 from .ui import (
-    _format_help_overlay,
+    _build_help_df,
     _format_help_ribbon,
     _format_tab_bar,
     _format_tab_bar_ansi,
@@ -43,7 +43,7 @@ __all__ = [
     "_complete_cmd_token",
     "_format_cell_display",
     "_format_cwd_compact",
-    "_format_help_overlay",
+    "_build_help_df",
     "_format_help_ribbon",
     "_format_tab_bar",
     "_format_tab_bar_ansi",

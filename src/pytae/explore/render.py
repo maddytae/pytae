@@ -18,7 +18,12 @@ from .formatting import (
 )
 from .state import _ExploreState
 from .themes import _OUTPUT_TAB, _build_banner_styles
-from .ui import _build_variables_pane_lines, _format_help_ribbon, _format_tab_bar_ansi
+from .ui import (
+    _build_variables_pane_lines,
+    _calc_variables_pane_width,
+    _format_help_ribbon,
+    _format_tab_bar_ansi,
+)
 
 
 def render_frame(
@@ -106,6 +111,7 @@ def render_frame(
         _stcols: dict[str, str] = fmt_str_cols,
         _zcol: str | None = cur_zoom_col,
         _full_single_out: bool = (st.title == _OUTPUT_TAB and total_cols == 1),
+        _wide_out_cap: int | None = None,
     ) -> int:
         max_val_len = 0
         use_comma = col_name in _fcols
@@ -127,42 +133,81 @@ def render_frame(
                 )
                 if vl > max_val_len:
                     max_val_len = vl
-        cap_w = _rem_w if (_full_single_out or col_name == _zcol) else min(38, _rem_w)
+        if _full_single_out or col_name == _zcol:
+            cap_w = _rem_w
+        elif _wide_out_cap is not None:
+            cap_w = max(12, _wide_out_cap)
+        else:
+            cap_w = min(38, _rem_w)
         return min(max(len(col_name), max_val_len, 10) + 2, max(12, cap_w))
 
-    col_widths: list[int] = []
-    visible_cols: list[int] = []
-    curr_w = 0
-    for c_idx in range(st.col_offset, total_cols):
-        cw = _calc_col_width(col_names[c_idx])
-        space_needed = cw if not visible_cols else (cw + 1)
-        if curr_w + space_needed > rem_w and visible_cols:
-            break
-        visible_cols.append(c_idx)
-        col_widths.append(cw)
-        curr_w += space_needed
+    _is_wide_out_table = st.title == _OUTPUT_TAB and total_cols in (2, 3)
+    pin_col_raw = st.tab_pin_col.get(st.title)
+    pin_col_end: int | None = (
+        min(pin_col_raw, total_cols - 1) if (pin_col_raw is not None and total_cols > 0) else None
+    )
+    pin_row_raw = st.tab_pin_row.get(st.title)
+    max_pin_rows = max(0, (visible_data_rows - 2) // 2)
+    pin_row_count: int = (
+        min(pin_row_raw + 1, total_rows, max_pin_rows)
+        if (pin_row_raw is not None and pin_row_raw >= 0 and total_rows > 0 and max_pin_rows >= 1)
+        else 0
+    )
 
-    if st.selected_col_idx >= st.col_offset + len(visible_cols) and visible_cols:
-        new_offset = st.selected_col_idx
-        used_w = _calc_col_width(col_names[st.selected_col_idx])
-        for c_idx in range(st.selected_col_idx - 1, -1, -1):
-            cw = _calc_col_width(col_names[c_idx])
-            if used_w + cw + 1 > rem_w:
+    def _layout_cols(start_offset: int) -> tuple[list[int], list[int], int]:
+        v_cols: list[int] = []
+        c_ws: list[int] = []
+        used = 0
+        pinned_shown = 0
+        if pin_col_end is not None:
+            for p_i in range(pin_col_end + 1):
+                pw = _calc_col_width(col_names[p_i])
+                sep_p = 1 if v_cols else 0
+                if used + sep_p + pw > rem_w and v_cols:
+                    break
+                v_cols.append(p_i)
+                c_ws.append(pw)
+                used += sep_p + pw
+                pinned_shown += 1
+        scroll_start = max(start_offset, (pin_col_end + 1) if pin_col_end is not None else 0)
+        for c_i in range(scroll_start, total_cols):
+            c_nm = col_names[c_i]
+            sep_w = 3 if (pinned_shown > 0 and len(v_cols) == pinned_shown) else (1 if v_cols else 0)
+            wide_cap = (
+                max(12, rem_w - used - sep_w)
+                if (_is_wide_out_table and c_nm in ("file_path", "description"))
+                else None
+            )
+            cw = _calc_col_width(c_nm, _wide_out_cap=wide_cap)
+            if used + sep_w + cw > rem_w and v_cols:
                 break
-            used_w += cw + 1
-            new_offset = c_idx
-        st.col_offset = new_offset
-        visible_cols = []
-        col_widths = []
-        curr_w = 0
-        for c_idx in range(st.col_offset, total_cols):
-            cw = _calc_col_width(col_names[c_idx])
-            space_needed = cw if not visible_cols else (cw + 1)
-            if curr_w + space_needed > rem_w and visible_cols:
-                break
-            visible_cols.append(c_idx)
-            col_widths.append(cw)
-            curr_w += space_needed
+            v_cols.append(c_i)
+            c_ws.append(cw)
+            used += sep_w + cw
+        return v_cols, c_ws, pinned_shown
+
+    visible_cols, col_widths, pinned_col_count = _layout_cols(st.col_offset)
+    if total_cols > 0 and st.selected_col_idx not in visible_cols:
+        min_scroll = (pin_col_end + 1) if pin_col_end is not None else 0
+        if st.selected_col_idx < st.col_offset:
+            st.col_offset = max(min_scroll, st.selected_col_idx)
+        elif st.selected_col_idx >= min_scroll:
+            pin_reserve = (
+                sum(col_widths[:pinned_col_count]) + max(0, pinned_col_count - 1) + 3
+                if pinned_col_count > 0
+                else 0
+            )
+            avail_scroll_w = max(12, rem_w - pin_reserve)
+            new_offset = st.selected_col_idx
+            used_w = _calc_col_width(col_names[st.selected_col_idx])
+            for c_idx in range(st.selected_col_idx - 1, min_scroll - 1, -1):
+                cw = _calc_col_width(col_names[c_idx])
+                if used_w + cw + 1 > avail_scroll_w:
+                    break
+                used_w += cw + 1
+                new_offset = c_idx
+            st.col_offset = new_offset
+        visible_cols, col_widths, pinned_col_count = _layout_cols(st.col_offset)
 
     # Compute active selection rectangle bounds if any
     sel_bounds: tuple[int, int, int, int] | None = None
@@ -202,28 +247,31 @@ def render_frame(
     out: list[str] = ["\x1b[?25l\x1b[H"]
 
     # 1. Header Banner
-    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color)
-    table_pane_focused = not st.cmd_mode
+    banner_styles = _build_banner_styles(
+        st.banner_color, st.banner_text_color, st.active_table_color, st.output_color
+    )
+    table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
     real_tabs = st.real_tabs
     out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
         [_OUTPUT_TAB],
-        0 if st.title == _OUTPUT_TAB else -1,
+        0 if (st.title == _OUTPUT_TAB or st.output_color) else -1,
         theme,
         pane_focused=table_pane_focused,
         banner_styles=banner_styles,
+        is_output_pill=True,
     )
-    right_seg_ansi = f"{out_pill_ansi} "
-    right_w = out_pill_w + 1
+    right_seg_ansi = out_pill_ansi
+    right_w = out_pill_w
     if not real_tabs and total_rows == 0 and total_cols == 0:
         left_txt = f"{brand}(no tables loaded)"
         pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
         out.append(f"\x1b[2K{banner_styles.base}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
     else:
-        if (not st.cmd_pane_open) and table_focused and total_cols > 0:
+        if total_cols > 0:
             stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){sel_label}"
-        elif (not st.cmd_pane_open) and sel_label:
+        elif sel_label:
             stats_tail = sel_label
         else:
             stats_tail = ""
@@ -240,8 +288,9 @@ def render_frame(
                 real_active_i = real_tabs.index(target_real) if target_real else -1
                 real_pill_focused = False
             tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
+            real_tab_labels = [f"{t}*" if st.is_view_modified(t) else t for t in real_tabs]
             tabs_ansi, tabs_w = _format_tab_bar_ansi(
-                real_tabs,
+                real_tab_labels,
                 real_active_i,
                 theme,
                 max_chars=tab_budget,
@@ -250,14 +299,15 @@ def render_frame(
             )
         else:
             tabs_ansi, tabs_w = "", 0
-        used_w = len(brand) + tabs_w + len(stats_tail)
+        stats_right = f"│ {stats_tail.strip()} │" if stats_tail.strip() else ""
+        used_w = len(brand) + tabs_w + len(stats_right)
         if used_w + right_w + 1 > term_w:
             trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)
-            stats_tail = (stats_tail[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
-            used_w = len(brand) + tabs_w + len(stats_tail)
+            stats_right = (stats_right[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
+            used_w = len(brand) + tabs_w + len(stats_right)
         pad_mid = " " * max(1, term_w - used_w - right_w)
         out.append(
-            f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{stats_tail}{pad_mid}{right_seg_ansi}\x1b[0m\n"
+            f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{pad_mid}{stats_right}{right_seg_ansi}\x1b[0m\n"
         )
 
     # 2. Sticky Header Columns
@@ -285,12 +335,61 @@ def render_frame(
         else:
             header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
             dtype_parts.append(f"{theme.dtype}{disp_dtype}\x1b[0m")
-    out.append(f"\x1b[2K{' '.join(header_parts)}\n")
-    out.append(f"\x1b[2K{' '.join(dtype_parts)}\n")
+    def _join_grid_parts(parts: list[str]) -> str:
+        split_at = 1 + pinned_col_count
+        if pinned_col_count > 0 and len(parts) > split_at:
+            return f"{' '.join(parts[:split_at])} {theme.rule}│\x1b[0m {' '.join(parts[split_at:])}"
+        return " ".join(parts)
+
+    out.append(f"\x1b[2K{_join_grid_parts(header_parts)}\n")
+    out.append(f"\x1b[2K{_join_grid_parts(dtype_parts)}\n")
     out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
 
     # 3. Data Rows
-    chunk_rows = chunk.shape[0]
+    def _render_data_row(row_src: pl.DataFrame, src_i: int, abs_row_zero: int) -> str:
+        abs_row_idx = abs_row_zero + 1
+        is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
+        if is_selected_row:
+            idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
+            row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
+        else:
+            row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
+        for i, c_idx in enumerate(visible_cols):
+            c_name = col_names[c_idx]
+            cw = col_widths[i]
+            val = row_src[c_name][src_i]
+            val_str = _format_cell_display(
+                val,
+                fmt_commas=(c_name in fmt_comma_cols),
+                rate_mode=fmt_rate_cols.get(c_name),
+                scale_mode=fmt_scale_cols.get(c_name),
+                decimals=fmt_dec_cols.get(c_name),
+                str_mode=fmt_str_cols.get(c_name),
+                single_line=True,
+            )
+            if st.title == _OUTPUT_TAB and c_name == "file_path" and len(val_str) > cw and cw >= 4:
+                disp_val = "…" + val_str[-(cw - 1) :]
+            else:
+                disp_val = val_str.ljust(cw)[:cw]
+            in_sel = (
+                sel_bounds is not None
+                and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
+                and sel_bounds[2] <= c_idx <= sel_bounds[3]
+            )
+            if is_selected_row and c_idx == st.selected_col_idx:
+                row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
+            elif in_sel:
+                row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
+            elif is_selected_row and sel_bounds is None:
+                row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
+            elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
+                row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
+            elif val is None:
+                row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
+            else:
+                row_parts.append(disp_val)
+        return f"\x1b[2K{_join_grid_parts(row_parts)}\n"
+
     empty_hints: list[str]
     if not real_tabs:
         empty_hints = [
@@ -311,48 +410,19 @@ def render_frame(
         ]
     else:
         empty_hints = []
-    for r_idx in range(visible_data_rows):
-        if r_idx < chunk_rows:
-            abs_row_zero = st.row_offset + r_idx
-            abs_row_idx = abs_row_zero + 1
-            is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
-            if is_selected_row:
-                idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
-                row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
-            else:
-                row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
-            for i, c_idx in enumerate(visible_cols):
-                c_name = col_names[c_idx]
-                cw = col_widths[i]
-                val = chunk[c_name][r_idx]
-                val_str = _format_cell_display(
-                    val,
-                    fmt_commas=(c_name in fmt_comma_cols),
-                    rate_mode=fmt_rate_cols.get(c_name),
-                    scale_mode=fmt_scale_cols.get(c_name),
-                    decimals=fmt_dec_cols.get(c_name),
-                    str_mode=fmt_str_cols.get(c_name),
-                    single_line=True,
-                )
-                disp_val = val_str.ljust(cw)[:cw]
-                in_sel = (
-                    sel_bounds is not None
-                    and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
-                    and sel_bounds[2] <= c_idx <= sel_bounds[3]
-                )
-                if is_selected_row and c_idx == st.selected_col_idx:
-                    row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
-                elif in_sel:
-                    row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
-                elif is_selected_row and sel_bounds is None:
-                    row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
-                elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
-                    row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
-                elif val is None:
-                    row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
-                else:
-                    row_parts.append(disp_val)
-            out.append(f"\x1b[2K{' '.join(row_parts)}\n")
+    scroll_data_rows = visible_data_rows
+    if pin_row_count > 0:
+        pin_slice = display_df.slice(0, pin_row_count)
+        for p_r in range(pin_row_count):
+            out.append(_render_data_row(pin_slice, p_r, p_r))
+        out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
+        scroll_data_rows = max(1, visible_data_rows - pin_row_count - 1)
+    scroll_row_start = max(st.row_offset, pin_row_count)
+    scroll_chunk = display_df.slice(scroll_row_start, scroll_data_rows) if total_rows > 0 else chunk
+    scroll_chunk_rows = scroll_chunk.shape[0]
+    for r_idx in range(scroll_data_rows):
+        if r_idx < scroll_chunk_rows:
+            out.append(_render_data_row(scroll_chunk, r_idx, scroll_row_start + r_idx))
         elif r_idx < len(empty_hints):
             out.append(f"\x1b[2K{theme.idx}{empty_hints[r_idx][:term_w]}\x1b[0m\n")
         else:
@@ -370,9 +440,18 @@ def render_frame(
                 ("2xEnter/Ctrl+d", "Run"),
                 ("Tab", "Complete"),
                 ("Ctrl+w", "Table"),
+                ("Ctrl+l", "Vars"),
                 ("Ctrl+r", "History"),
             ])
             ribbon_tail = [("Esc", "100% Table")]
+    elif st.vars_mode:
+        ribbon_items.extend([
+            ("↑/↓", "Navigate"),
+            ("Enter", "Open/Inspect"),
+            (":", "Terminal"),
+            ("Ctrl+w", "Table"),
+        ])
+        ribbon_tail = [("Esc", "100% Table")]
     elif st.find_mode:
         ribbon_items.extend([("Enter", "Jump"), ("Tab", "Cycle Scope")])
         ribbon_tail = [("Esc", "Cancel")]
@@ -384,7 +463,7 @@ def render_frame(
         ribbon_tail = [("Esc", "Cancel")]
     else:
         if len(real_tabs) > 1:
-            ribbon_items.append(("Tab", "Switch"))
+            ribbon_items.append(("Tab/T", "Switch"))
         if real_tabs:
             ribbon_items.append(("o", "Output"))
         ribbon_items.append((":", "Terminal"))
@@ -396,8 +475,22 @@ def render_frame(
             ("i", "Stats"),
             ("c/a", "Copy"),
         ])
-        if real_tabs or total_rows > 0:
-            ribbon_items.append(("X", "Clear" if st.title == _OUTPUT_TAB else "Close"))
+        has_resettable = bool(
+            cur_filters
+            or cur_sorts
+            or cur_zoom_col
+            or st.tab_pin_col.get(st.title) is not None
+            or st.tab_pin_row.get(st.title) is not None
+            or fmt_comma_cols
+            or fmt_rate_cols
+            or fmt_scale_cols
+            or fmt_dec_cols
+            or fmt_str_cols
+        )
+        if has_resettable:
+            ribbon_items.append(("0", "Reset"))
+        if st.title == _OUTPUT_TAB and total_rows > 0:
+            ribbon_items.append(("X", "Clear"))
         ribbon_tail = [("?", "Help"), ("qq", "Exit")]
     help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
     has_below = (
@@ -411,22 +504,67 @@ def render_frame(
     )
     out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
     out.append(f"\x1b[2K{help_rendered}\n")
+    vars_file_linked = set(st.tab_sources)
+    vars_modified = {t for t in real_tabs if st.is_view_modified(t)}
+    vars_pane_w = _calc_variables_pane_width(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        term_w,
+        file_linked=vars_file_linked,
+        modified_tabs=vars_modified,
+    )
+    active_vars_table = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+    var_rows_all: list[tuple[str, str]] = (
+        _build_variables_pane_lines(
+            st.tab_names,
+            st.tab_frames,
+            st.py_ns,
+            vars_pane_w,
+            file_linked=vars_file_linked,
+            modified_tabs=vars_modified,
+            active_table=active_vars_table,
+        )
+        if vars_pane_w > 0
+        else []
+    )
+    max_vars_scroll = max(0, len(var_rows_all) - prompt_extra)
+    if st.vars_mode and var_rows_all:
+        st.vars_idx = max(0, min(st.vars_idx, len(var_rows_all) - 1))
+        if st.vars_idx < st.vars_scroll:
+            st.vars_scroll = st.vars_idx
+        elif st.vars_idx >= st.vars_scroll + prompt_extra:
+            st.vars_scroll = st.vars_idx - prompt_extra + 1
+    st.vars_scroll = max(0, min(st.vars_scroll, max_vars_scroll))
+    var_rows_vis = var_rows_all[st.vars_scroll : st.vars_scroll + prompt_extra]
     if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
-        show_vars_hdr = term_w >= 100
-        vars_hdr_w = max(24, min(42, term_w // 4)) if show_vars_hdr else 0
+        show_vars_hdr = vars_pane_w > 0
+        vars_hdr_w = vars_pane_w
         term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
-        rem_for_cwd = max(8, term_hdr_w - 5)
+        help_hint = ":help "
+        rem_for_cwd = max(8, term_hdr_w - len(help_hint) - 5)
         cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
         term_pill_txt = f" {cwd_lbl} "
         term_pill_style = banner_styles.title_bold if st.cmd_mode else banner_styles.tab_inactive
         term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{banner_styles.base}"
         left_used = 1 + len(term_pill_txt)
-        left_pad = " " * max(1, term_hdr_w - left_used)
-        left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
+        if term_hdr_w - left_used >= len(help_hint) + 1:
+            left_pad = " " * (term_hdr_w - left_used - len(help_hint))
+            left_hdr_ansi = f" {term_pill_ansi}{left_pad}{help_hint}"
+        else:
+            left_pad = " " * max(1, term_hdr_w - left_used)
+            left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
         if show_vars_hdr:
-            vars_hdr_txt = " Variables".ljust(vars_hdr_w)[:vars_hdr_w]
+            if len(var_rows_all) > prompt_extra:
+                v_start = st.vars_scroll + 1
+                v_end = min(len(var_rows_all), st.vars_scroll + prompt_extra)
+                v_title = f" Variables ({v_start}-{v_end}/{len(var_rows_all)})"
+            else:
+                v_title = " Variables"
+            vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
+            vars_hdr_style = banner_styles.title_bold
             out.append(
-                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {banner_styles.title_bold}{vars_hdr_txt}\x1b[0m"
+                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{vars_hdr_txt}\x1b[0m"
                 + ("\n" if has_below else "")
             )
         else:
@@ -481,13 +619,11 @@ def render_frame(
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
         first_prefix = " pytae> "
         cont_prefix = " " * len(first_prefix)
-        show_vars_pane = term_w >= 100
-        right_w = max(24, min(42, term_w // 4)) if show_vars_pane else 0
+        show_vars_pane = vars_pane_w > 0
+        right_w = vars_pane_w
         left_w = (term_w - right_w - 3) if show_vars_pane else term_w
         avail_line_w = max(10, left_w - len(first_prefix) - 1)
-        var_rows: list[tuple[str, bool]] = (
-            _build_variables_pane_lines(st.tab_names, st.tab_frames, st.py_ns, right_w) if show_vars_pane else []
-        )
+        var_rows = var_rows_vis
 
         left_rendered: list[tuple[str, int]] = []
         cur_term_row: int | None = None
@@ -566,8 +702,16 @@ def render_frame(
             if show_vars_pane:
                 l_pad = " " * max(0, left_w - l_len)
                 if idx_r < len(var_rows):
-                    v_txt, v_dim = var_rows[idx_r]
-                    v_style = "\x1b[90m" if v_dim else "\x1b[0m"
+                    v_txt, v_kind = var_rows[idx_r]
+                    abs_v_idx = st.vars_scroll + idx_r
+                    if st.vars_mode and abs_v_idx == st.vars_idx and v_txt != "(empty)":
+                        v_style = "\x1b[30;48;5;250m"
+                    elif v_kind == "dim":
+                        v_style = "\x1b[90m"
+                    elif v_kind == "italic":
+                        v_style = "\x1b[3m"
+                    else:
+                        v_style = "\x1b[0m"
                     r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
                 else:
                     r_seg = " " * right_w
@@ -581,11 +725,13 @@ def render_frame(
             cursor_seq = ""
     elif st.find_mode:
         if st.find_scope == "col":
-            f_prefix = f" Find in '{cur_col_name}' [Tab: scope]> "
+            f_prefix = f" Find in '{cur_col_name}' [/ or Tab: scope]> "
         elif st.find_scope == "all":
-            f_prefix = " Find anywhere [Tab: scope]> "
+            f_prefix = " Find anywhere [/ or Tab: scope]> "
+        elif st.find_scope == "table":
+            f_prefix = " Jump to table> "
         else:
-            f_prefix = " Jump to column [Tab: scope]> "
+            f_prefix = " Jump to column [/ or Tab: scope]> "
         f_suffix = '  ("exact" | ~regex | Esc: cancel)'
         f_avail = max(8, term_w - len(f_prefix) - len(f_suffix) - 1)
         f_vis = st.find_buf[-f_avail:] if len(st.find_buf) > f_avail else st.find_buf

@@ -110,6 +110,10 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 
 
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
+_COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
+    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":help",
+    ":output_color", ":q", ":refresh", ":refresh_all", ":rename", ":tables",
+)
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
     "-cols", "-complete", "-concat", "-corr", "-count", "-describe", "-diff",
@@ -126,11 +130,58 @@ def _complete_cmd_token(
     cursor: int,
     col_names: list[str],
     tab_names: list[str],
+    *,
+    file_linked_tabs: list[str] | None = None,
 ) -> tuple[str, int, str]:
-    """Tab-complete the partial CLI flag, column name (including spaces), or tab alias before *cursor*.
+    """Tab-complete `:cmds`, CLI flags, column names (including spaces), or tab aliases before *cursor*.
 
     Returns ``(new_buf, new_cursor, notice_msg)``.
     """
+    before = buf[:cursor]
+    stripped_before = before.lstrip()
+    if stripped_before.startswith(":"):
+        lead_ws = len(before) - len(stripped_before)
+        if " " not in stripped_before and "\t" not in stripped_before and "\n" not in stripped_before:
+            c_prefix = stripped_before
+            c_matches = [c for c in _COLON_CMDS_FOR_COMPLETION if c.startswith(c_prefix)]
+            if not c_matches:
+                c_matches = [c for c in _COLON_CMDS_FOR_COMPLETION if c.lower().startswith(c_prefix.lower())]
+            if not c_matches:
+                return buf, cursor, ""
+            if len(c_matches) == 1:
+                chosen = c_matches[0]
+                return buf[:lead_ws] + chosen + buf[cursor:], lead_ws + len(chosen), ""
+            common = os.path.commonprefix(c_matches)
+            new_buf = buf[:lead_ws] + common + buf[cursor:] if len(common) > len(c_prefix) else buf
+            new_cur = lead_ws + len(common) if len(common) > len(c_prefix) else cursor
+            preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
+            return new_buf, new_cur, f"Matches: {preview}"
+        cmd_head = stripped_before.split(None, 1)[0].lower()
+        if cmd_head in (":refresh", ":drop", ":rename"):
+            arg_start = cursor
+            while arg_start > 0 and buf[arg_start - 1] not in " \t\n,":
+                arg_start -= 1
+            arg_prefix = buf[arg_start:cursor]
+            real_pool = [t for t in tab_names if t != _OUTPUT_TAB]
+            arg_pool = (
+                [t for t in (file_linked_tabs or []) if t in real_pool]
+                if cmd_head == ":refresh"
+                else real_pool
+            )
+            a_matches = [t for t in arg_pool if t.startswith(arg_prefix)]
+            if not a_matches and arg_prefix:
+                a_matches = [t for t in arg_pool if t.lower().startswith(arg_prefix.lower())]
+            if not a_matches:
+                return buf, cursor, ""
+            if len(a_matches) == 1:
+                chosen = a_matches[0]
+                return buf[:arg_start] + chosen + buf[cursor:], arg_start + len(chosen), ""
+            common = os.path.commonprefix(a_matches)
+            new_buf = buf[:arg_start] + common + buf[cursor:] if len(common) > len(arg_prefix) else buf
+            new_cur = arg_start + len(common) if len(common) > len(arg_prefix) else cursor
+            preview = ", ".join(a_matches[:6]) + (", ..." if len(a_matches) > 6 else "")
+            return new_buf, new_cur, f"Matches: {preview}"
+
     # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
     #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
     wide_start = cursor
@@ -210,28 +261,110 @@ def _expand_at_vars(cmd: str, py_ns: dict[str, Any] | None) -> str:
     return re.sub(r"(?<![A-Za-z0-9_.])@([A-Za-z_][A-Za-z0-9_]*)", _repl, cmd)
 
 
+def _parse_file_load_rhs(rhs: str, tab_names: set[str]) -> tuple[str, dict[str, Any]] | None:
+    """Parse a pure file/sample load RHS like ``sales.parquet`` or ``report.xlsx -opts 'sheet=Feb'``.
+
+    Returns ``(resolved_source_path, read_opts)`` or ``None`` if *rhs* is a table reference or pipeline.
+    """
+    from pytae._cli_eval import _split_cli_tokens
+    from pytae.cli_parsing import parse_reader_opts, resolve_input_path
+    from pytae.readers import is_db_or_cloud_uri
+
+    rhs_clean = rhs.strip()
+    if not rhs_clean or rhs_clean in tab_names or rhs_clean.startswith("-"):
+        return None
+    tokens = _split_cli_tokens(rhs_clean)
+    if not tokens:
+        return None
+    raw_path = tokens[0].strip("\"'")
+    if not raw_path or raw_path in tab_names or raw_path.startswith("-") or raw_path.lower() == "clip":
+        return None
+
+    read_opts: dict[str, Any] = {}
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "-opts" and i + 1 < len(tokens):
+            g_opts, t_opts = parse_reader_opts(tokens[i + 1])
+            read_opts.update(g_opts)
+            for sub in t_opts.values():
+                read_opts.update(sub)
+            i += 2
+        else:
+            # Any other CLI flag or extra positional arg means this is a pipeline, not a pure file load
+            return None
+
+    if raw_path.startswith("sample:") or is_db_or_cloud_uri(raw_path):
+        resolved = raw_path
+    else:
+        p_str = resolve_input_path(raw_path)
+        try:
+            resolved = str(Path(p_str).resolve()) if not any(ch in p_str for ch in "*?[") else p_str
+        except OSError:
+            resolved = p_str
+    return resolved, read_opts
+
+
+def _reload_source_df(source_path: str, read_opts: dict[str, Any] | None = None) -> pl.DataFrame:
+    """Reload a file-linked or ``sample:*`` table using its saved source path and reader options."""
+    opts = dict(read_opts or {})
+    nrows = opts.pop("nrows", None)
+    if source_path.startswith("sample:"):
+        import pytae as pt
+
+        sample_name = source_path[7:].strip().removesuffix(".parquet")
+        df_s = _extract_polars(pt.sample(sample_name))
+        return df_s.head(int(nrows)) if nrows is not None else df_s
+
+    from pytae.cli_parsing import resolve_input_path
+    from pytae.readers import get_reader, is_db_or_cloud_uri
+
+    target: Any = source_path if is_db_or_cloud_uri(source_path) else resolve_input_path(source_path)
+    sep_val = opts.pop("sep", None) or opts.pop("delimiter", None)
+    enc_val = opts.pop("encoding", None)
+    chunk_val = opts.pop("chunk_size", None)
+    sheet_name_val = opts.pop("sheet_name", None) or opts.pop("sheet", None)
+    reader_kwargs: dict[str, Any] = dict(opts)
+    if sep_val is not None:
+        reader_kwargs["sep"] = sep_val
+    if enc_val is not None:
+        reader_kwargs["encoding"] = enc_val
+    if chunk_val is not None:
+        reader_kwargs["chunk_size"] = chunk_val
+    if sheet_name_val is not None:
+        reader_kwargs["sheet_name"] = sheet_name_val
+    reader = get_reader(target, **reader_kwargs)
+    return reader.to_polars(nrows=nrows)
+
+
+def _read_clipboard_df() -> pl.DataFrame:
+    """Read a tabular dataset from the OS clipboard (TSV/Excel/whitespace) into a Polars DataFrame."""
+    import pandas as pd
+
+    clip_df = pd.read_clipboard()
+    if clip_df is None or clip_df.empty:
+        raise ValueError("Clipboard does not contain tabular data")
+    return pl.from_pandas(clip_df)
+
+
 def _load_or_eval_tab_rhs(
     raw_df: pl.DataFrame,
     rhs: str,
     tables: dict[str, pl.DataFrame] | None = None,
     py_ns: dict[str, Any] | None = None,
 ) -> tuple[pl.DataFrame | None, str | None]:
-    """Evaluate the RHS of ``name = <path | sample:name | pipeline>`` inside the ``:`` prompt."""
+    """Evaluate the RHS of ``name = <path | sample:name | clip | pipeline>`` inside the ``:`` prompt."""
     rhs_clean = rhs.strip()
     if not rhs_clean:
         raise ValueError("empty assignment target")
     if tables and rhs_clean in tables:
         return tables[rhs_clean], None
-    if not rhs_clean.startswith("-") and " -" not in rhs_clean:
-        path_tok = rhs_clean.strip("\"'")
-        if path_tok.startswith("sample:"):
-            import pytae as pt
-
-            sample_name = path_tok[7:].strip().removesuffix(".parquet")
-            return _extract_polars(pt.sample(sample_name)), None
-        import pytae as pt
-
-        return _extract_polars(pt.read(path_tok)), None
+    if rhs_clean.strip("\"'").lower() == "clip":
+        return _read_clipboard_df(), None
+    parsed_file = _parse_file_load_rhs(rhs_clean, set(tables or ()))
+    if parsed_file is not None:
+        src_path, src_opts = parsed_file
+        return _reload_source_df(src_path, src_opts), None
     return _run_pipeline_cmd(raw_df, rhs_clean, tables=tables, py_ns=py_ns)
 
 
@@ -267,15 +400,34 @@ def _run_pipeline_cmd(
     first_tok = flat_cmd.split(None, 1)[0] if flat_cmd else ""
     first_clean = first_tok.strip("\"'")
     resolved_first = resolve_input_path(first_clean) if (first_clean and not first_clean.startswith("-")) else ""
+    from pytae.readers import is_db_or_cloud_uri
+
+    is_alias_input = "=" in first_clean and not first_clean.startswith("=")
     if (
         first_tok in ns
         or first_tok in ("-join", "-concat", "-sql")
         or first_clean.startswith("sample:")
+        or is_db_or_cloud_uri(first_clean)
+        or is_alias_input
         or (resolved_first and Path(resolved_first).is_file())
     ):
         full_cmd = flat_cmd
-    else:
+    elif first_tok.startswith("-"):
         full_cmd = f"{active_key} {flat_cmd}"
+    else:
+        _meta_hints = {
+            "refresh": ":refresh",
+            "refresh_all": ":refresh_all",
+            "tables": ":tables",
+            "quit": ":q",
+        }
+        hint = _meta_hints.get(first_clean.lower())
+        if hint:
+            raise ValueError(f"Unknown command '{first_clean}' (did you mean '{hint}'?)")
+        raise ValueError(
+            f"Unknown command or table '{first_clean}' "
+            "(use -flag, :cmd, %py, %sql, !shell, or name = ...)"
+        )
 
     buf_out = io.StringIO()
     buf_err = io.StringIO()

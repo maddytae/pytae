@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import polars as pl
 
@@ -17,6 +18,8 @@ from .execution import (
     _line_col_to_cursor,
     _load_or_eval_tab_rhs,
     _maybe_extract_polars,
+    _parse_file_load_rhs,
+    _reload_source_df,
     _run_py_magic,
     _run_shell_cmd,
     _run_sql_magic,
@@ -28,10 +31,14 @@ from .formatting import (
     _parse_jump_target,
 )
 from .state import _ExploreState
-from .terminal import _err_line
+from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
+from .ui import _build_help_df, _collect_variables_items
 
-_BANNER_COLOR_RE = re.compile(r"^\s*(banner_color|banner_text_color)\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_BANNER_COLOR_RE = re.compile(
+    r"^\s*:(banner_color|banner_text_color|active_table_color|output_color)(?:\s*=\s*|\s+)(.*?)\s*$",
+    re.IGNORECASE,
+)
 
 
 def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> bool:
@@ -104,17 +111,38 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
         if key in ("esc", "ctrl_c"):
             st.find_mode = False
             st.find_buf = ""
-        elif key == "\t":
-            st.find_scope = {"col": "all", "all": "header", "header": "col"}[st.find_scope]
+        elif key == "\t" or (key == "/" and st.find_buf == ""):
+            if st.find_scope != "table":
+                st.find_scope = {"col": "all", "all": "header", "header": "col"}.get(st.find_scope, "col")
         elif key == "enter":
             query = st.find_buf.strip()
             st.find_mode = False
             st.find_buf = ""
-            if query and total_cols > 0:
+            if query and (total_cols > 0 or st.find_scope == "table"):
                 f_mode, f_needle, f_regex, f_err = _parse_find_query(query)
                 if f_err:
                     st.find_matches = []
                     st.notice_msg = f_err
+                elif st.find_scope == "table":
+                    r_tabs = st.real_tabs
+                    if f_mode == "exact":
+                        t_hits = [t for t in r_tabs if t.lower() == f_needle]
+                    elif f_mode == "regex" and f_regex is not None:
+                        t_hits = [t for t in r_tabs if f_regex.search(t) is not None]
+                    else:
+                        t_hits = [t for t in r_tabs if f_needle in t.lower()]
+                    if t_hits:
+                        exact_t = (
+                            next((t for t in t_hits if t.lower() == f_needle), None)
+                            if f_mode == "sub"
+                            else None
+                        )
+                        hit_t = exact_t or t_hits[0]
+                        st.save_current_view()
+                        st.activate_tab(hit_t, restore_view=True, update_target=True, clear_selection=True)
+                        st.notice_msg = f"Table '{hit_t}'"
+                    else:
+                        st.notice_msg = f"No table matching '{query}'"
                 elif st.find_scope == "header":
                     if f_mode == "exact":
                         col_hits = [(-1, idx_c) for idx_c, cn in enumerate(col_names) if cn.lower() == f_needle]
@@ -243,9 +271,227 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
     return False
 
 
+def _sync_py_ns_table(st: _ExploreState, tab_name: str, new_df: pl.DataFrame) -> None:
+    """Keep any existing `%py` namespace binding for *tab_name* in sync after reload."""
+    if tab_name in st.py_ns:
+        import pytae as _pt
+
+        st.py_ns[tab_name] = _pt.DataFrame(new_df)
+    if "df" in st.py_ns and tab_name == st.cmd_target_tab and "df" not in st.tab_frames:
+        import pytae as _pt
+
+        st.py_ns["df"] = _pt.DataFrame(new_df)
+
+
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
-    """Execute one submitted command in the `:` Terminal (`@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
+    """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:refresh_all`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
     flat_expr = _flatten_pipeline_cmd(expr)
+
+    if flat_expr == ":tables":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        linked = [(t, st.tab_sources[t]) for t in st.real_tabs if t in st.tab_sources]
+        if linked:
+            tbl_df = pl.DataFrame(
+                {
+                    "table": [t for t, _ in linked],
+                    "file_path": [p for _, p in linked],
+                }
+            )
+        else:
+            tbl_df = _text_to_output_df("(no file-linked tables)", col_name="output")
+        st.set_tab_df(_OUTPUT_TAB, tbl_df, cmd_label=":tables")
+        return
+
+    if flat_expr == ":refresh_all":
+        linked_tabs = [t for t in st.real_tabs if t in st.tab_sources]
+        derived_tabs = [t for t in st.real_tabs if t not in st.tab_sources]
+        reloaded: dict[str, pl.DataFrame] = {}
+        for t in linked_tabs:
+            reloaded[t] = _reload_source_df(st.tab_sources[t], st.tab_source_opts.get(t))
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        prev_target = st.title if st.title in reloaded else st.cmd_target_tab
+        for d_tab in derived_tabs:
+            if d_tab in st.tab_names:
+                st.tab_names.remove(d_tab)
+            st.tab_frames.pop(d_tab, None)
+            st.py_ns.pop(d_tab, None)
+            st.clear_tab_meta(d_tab, include_formats=True, include_sources=True)
+        st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+        st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+        for t, fresh_df in reloaded.items():
+            src_p = st.tab_sources[t]
+            src_o = dict(st.tab_source_opts.get(t, {}))
+            st.set_tab_df(
+                t,
+                fresh_df,
+                source_path=src_p,
+                source_opts=src_o,
+                clear_formats=True,
+                save_current=False,
+                activate=False,
+                clear_selection=True,
+            )
+            _sync_py_ns_table(st, t, fresh_df)
+        if linked_tabs:
+            next_t = prev_target if prev_target in linked_tabs else linked_tabs[0]
+            st.activate_tab(next_t, restore_view=False, update_target=True, clear_selection=True)
+        else:
+            st.last_source_tab = _OUTPUT_TAB
+            st.cmd_target_tab = ""
+            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+            st.show_stats = False
+        st.chunk = pl.DataFrame()
+        _release_os_memory()
+        return
+
+    if flat_expr == ":refresh" or flat_expr.startswith(":refresh "):
+        arg = flat_expr[len(":refresh") :].strip()
+        if arg:
+            target_t = arg
+            if target_t == _OUTPUT_TAB or target_t not in st.tab_frames:
+                raise ValueError(f"Unknown table '{target_t}'")
+        else:
+            target_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+            if not target_t or target_t not in st.tab_frames:
+                raise ValueError("No table to refresh")
+        if target_t not in st.tab_sources:
+            raise ValueError(f"'{target_t}' is not linked to a file (use :tables to see file-linked tables)")
+        src_p = st.tab_sources[target_t]
+        src_o = dict(st.tab_source_opts.get(target_t, {}))
+        fresh_df = _reload_source_df(src_p, src_o)
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.set_tab_df(
+            target_t,
+            fresh_df,
+            source_path=src_p,
+            source_opts=src_o,
+            clear_formats=True,
+            save_current=True,
+            activate=True,
+            clear_selection=True,
+        )
+        _sync_py_ns_table(st, target_t, fresh_df)
+        return
+
+    if flat_expr == ":rename" or flat_expr.startswith(":rename "):
+        parts = flat_expr[len(":rename") :].strip().split()
+        if len(parts) == 1:
+            old_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+            new_t = parts[0]
+        elif len(parts) == 2:
+            old_t, new_t = parts
+        else:
+            raise ValueError("Usage: :rename <old> <new>  (or :rename <new> for active table)")
+        if not old_t or old_t == _OUTPUT_TAB or old_t not in st.tab_frames:
+            raise ValueError(f"Unknown table '{old_t}'")
+        if not new_t.isidentifier() or new_t == _OUTPUT_TAB:
+            raise ValueError(f"Invalid table name '{new_t}' (use letters, digits, underscores)")
+        if new_t == old_t:
+            return
+        if new_t in st.tab_frames:
+            raise ValueError(f"Table '{new_t}' already exists")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        idx_old = st.tab_names.index(old_t)
+        st.tab_names[idx_old] = new_t
+        tab_dicts: tuple[dict[str, Any], ...] = (
+            st.tab_frames,
+            st.tab_views,
+            st.tab_filters,
+            st.tab_sorts,
+            st.tab_formats,
+            st.tab_zoom,
+            st.tab_pin_col,
+            st.tab_pin_row,
+            st.tab_cmds,
+            st.tab_sources,
+            st.tab_source_opts,
+        )
+        for mapping in tab_dicts:
+            if old_t in mapping:
+                mapping[new_t] = mapping.pop(old_t)
+        if old_t in st.py_ns:
+            st.py_ns[new_t] = st.py_ns.pop(old_t)
+        if st.title == old_t:
+            st.title = new_t
+        if st.last_source_tab == old_t:
+            st.last_source_tab = new_t
+        if st.cmd_target_tab == old_t:
+            st.cmd_target_tab = new_t
+        return
+
+    if flat_expr == ":drop" or flat_expr.startswith(":drop "):
+        raw_targets = flat_expr[len(":drop") :].replace(",", " ").split()
+        if not raw_targets:
+            if not st.title or st.title not in st.tab_frames:
+                raise ValueError("No active table to drop")
+            raw_targets = [st.title]
+        seen_drop: list[str] = []
+        for t_arg in raw_targets:
+            if t_arg == _OUTPUT_TAB:
+                if _OUTPUT_TAB not in seen_drop:
+                    seen_drop.append(_OUTPUT_TAB)
+                continue
+            if t_arg not in st.tab_frames:
+                raise ValueError(f"Unknown table '{t_arg}'")
+            if t_arg not in seen_drop:
+                seen_drop.append(t_arg)
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        for t_arg in seen_drop:
+            if t_arg == _OUTPUT_TAB:
+                st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+                st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+            else:
+                if t_arg in st.tab_names:
+                    st.tab_names.remove(t_arg)
+                st.tab_frames.pop(t_arg, None)
+                st.py_ns.pop(t_arg, None)
+                st.clear_tab_meta(t_arg, include_formats=True, include_sources=True)
+        st.py_ns.pop("df", None)
+        rem_real = st.real_tabs
+        if st.title not in st.tab_names or (st.title == _OUTPUT_TAB and _OUTPUT_TAB in seen_drop and rem_real):
+            if rem_real:
+                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+            else:
+                st.last_source_tab = _OUTPUT_TAB
+                st.cmd_target_tab = ""
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+                st.show_stats = False
+        else:
+            st.active_tab_idx = st.tab_names.index(st.title)
+            if st.cmd_target_tab not in rem_real:
+                st.cmd_target_tab = rem_real[0] if rem_real else ""
+            if st.last_source_tab not in rem_real:
+                st.last_source_tab = rem_real[0] if rem_real else _OUTPUT_TAB
+        st.chunk = pl.DataFrame()
+        _release_os_memory()
+        return
+
+    if flat_expr == ":clear_vars":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        keep_keys = {"pt", "pl", "__builtins__"} | set(st.tab_frames)
+        for k_v in [k for k in list(st.py_ns) if k not in keep_keys]:
+            st.py_ns.pop(k_v, None)
+        _release_os_memory()
+        return
+
+    if flat_expr == ":help":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="terminal"), cmd_label=":help")
+        return
+
+    if flat_expr.startswith(":"):
+        raise ValueError(
+            f"Unknown command '{flat_expr}' "
+            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
+        )
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:
         v_name = at_inspect_m.group(1)
@@ -336,11 +582,12 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     src_df = st.tab_frames.get(st.cmd_target_tab, st.raw_df) if st.cmd_target_tab else st.raw_df
     assign_m = _TAB_ASSIGN_RE.match(flat_expr)
     assigned_source_path: str | None = None
+    assigned_source_opts: dict[str, Any] | None = None
     if assign_m is not None:
         t_name, t_rhs = assign_m.group(1), assign_m.group(2)
-        rhs_s = t_rhs.strip()
-        if rhs_s and rhs_s not in st.tab_frames and not rhs_s.startswith("-") and " -" not in rhs_s:
-            assigned_source_path = rhs_s.strip("\"'")
+        parsed_file = _parse_file_load_rhs(t_rhs, set(st.tab_frames))
+        if parsed_file is not None:
+            assigned_source_path, assigned_source_opts = parsed_file
         new_df, status_text = _load_or_eval_tab_rhs(
             src_df, t_rhs, tables=st.tab_frames, py_ns=st.py_ns
         )
@@ -370,6 +617,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         new_df,
         cmd_label=cmd_label_val,
         source_path=assigned_source_path,
+        source_opts=assigned_source_opts,
     )
 
 
@@ -391,6 +639,12 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         st.cmd_hist_idx = None
     elif key == "\x17":  # Ctrl-W: move focus to Table keeping split & draft open
         st.cmd_mode = False
+        st.vars_mode = False
+        st.cmd_pane_open = True
+        st.grid_cursor_visible = False
+    elif key == "\x0c":  # Ctrl-L: focus Variables explorer pane
+        st.cmd_mode = False
+        st.vars_mode = True
         st.cmd_pane_open = True
         st.grid_cursor_visible = False
     elif key in ("enter", "\x04"):  # 2xEnter or Ctrl-D
@@ -433,22 +687,42 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                 if not raw_val or raw_val.lower() in ("default", "reset", "none", "auto", "black"):
                     if setting_key == "banner_color":
                         st.banner_color = None
-                    else:
+                    elif setting_key == "banner_text_color":
                         st.banner_text_color = None
-                    _save_banner_config(st.banner_color, st.banner_text_color, st.config_path)
+                    elif setting_key == "active_table_color":
+                        st.active_table_color = None
+                    else:
+                        st.output_color = None
+                    _save_banner_config(
+                        st.banner_color,
+                        st.banner_text_color,
+                        st.active_table_color,
+                        st.config_path,
+                        st.output_color,
+                    )
                 else:
                     parsed_c = _parse_hex_color(raw_val)
                     if parsed_c is None:
-                        example = "'#54B949'" if setting_key == "banner_color" else "'#FFFFFF'"
+                        example = "'#54B949'" if setting_key != "banner_text_color" else "'#FFFFFF'"
                         st.notice_msg = (
                             f"Command error: Invalid {setting_key}; use hex like {example} or 'default'"
                         )
                         return False
                     if setting_key == "banner_color":
                         st.banner_color = parsed_c[0]
-                    else:
+                    elif setting_key == "banner_text_color":
                         st.banner_text_color = parsed_c[0]
-                    _save_banner_config(st.banner_color, st.banner_text_color, st.config_path)
+                    elif setting_key == "active_table_color":
+                        st.active_table_color = parsed_c[0]
+                    else:
+                        st.output_color = parsed_c[0]
+                    _save_banner_config(
+                        st.banner_color,
+                        st.banner_text_color,
+                        st.active_table_color,
+                        st.config_path,
+                        st.output_color,
+                    )
                 if not st.cmd_history or st.cmd_history[-1] != expr:
                     st.cmd_history.append(expr)
                 st.cmd_buf = ""
@@ -468,6 +742,10 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     return False
             st.cmd_buf = ""
             st.cmd_cursor = 0
+    elif key == "page_up":
+        st.vars_scroll = max(0, st.vars_scroll - 5)
+    elif key == "page_down":
+        st.vars_scroll += 5
     elif key == "up":
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
         if cur_li > 0:
@@ -532,7 +810,11 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         if col_c not in comp_cols:
                             comp_cols.append(col_c)
             st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_cmd_token(
-                st.cmd_buf, st.cmd_cursor, comp_cols or list(st.raw_df.columns), st.tab_names
+                st.cmd_buf,
+                st.cmd_cursor,
+                comp_cols or list(st.raw_df.columns),
+                st.tab_names,
+                file_linked_tabs=list(st.tab_sources),
             )
     elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
         if st.cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(st.cmd_buf)):
@@ -548,3 +830,70 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         st.cmd_buf = st.cmd_buf[: st.cmd_cursor] + key + st.cmd_buf[st.cmd_cursor :]
         st.cmd_cursor += 1
     return False
+
+
+def handle_vars_key(st: _ExploreState, key: str) -> None:
+    """Handle one keypress while focus is in the `Variables` pane (`Ctrl+l`)."""
+    st.notice_msg = ""
+    items = _collect_variables_items(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        file_linked=set(st.tab_sources),
+        modified_tabs={t for t in st.real_tabs if st.is_view_modified(t)},
+    )
+    total = len(items)
+    if total > 0:
+        st.vars_idx = max(0, min(st.vars_idx, total - 1))
+    else:
+        st.vars_idx = 0
+
+    if key == "esc":
+        st.vars_mode = False
+        st.cmd_pane_open = False
+        st.grid_cursor_visible = True
+    elif key in ("\x17", "ctrl_c"):  # Ctrl-W / Ctrl-C -> return focus to Table keeping split open
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+    elif key == ":":
+        st.vars_mode = False
+        st.cmd_mode = True
+        st.cmd_pane_open = True
+        st.grid_cursor_visible = False
+    elif key == "\x0c":  # Ctrl-L again -> stay in Variables
+        return
+    elif key in ("up", "k"):
+        if total > 0:
+            st.vars_idx = max(0, st.vars_idx - 1)
+    elif key in ("down", "j"):
+        if total > 0:
+            st.vars_idx = min(total - 1, st.vars_idx + 1)
+    elif key in ("page_up", "u"):
+        if total > 0:
+            st.vars_idx = max(0, st.vars_idx - 5)
+    elif key in ("page_down", "d"):
+        if total > 0:
+            st.vars_idx = min(total - 1, st.vars_idx + 5)
+    elif key in ("home", "g"):
+        st.vars_idx = 0
+    elif key in ("end", "G"):
+        st.vars_idx = max(0, total - 1)
+    elif key == "enter" and total > 0:
+        raw_name, item_kind, _, _, _, _ = items[st.vars_idx]
+        if item_kind == "table" and raw_name in st.tab_frames:
+            st.save_current_view()
+            st.activate_tab(
+                raw_name,
+                restore_view=True,
+                update_target=(raw_name != _OUTPUT_TAB),
+                clear_selection=True,
+            )
+            st.vars_mode = False
+            st.grid_cursor_visible = True
+        elif item_kind == "var":
+            try:
+                _exec_cmd_expr(st, f"@{raw_name}")
+            except Exception as exc:
+                st.notice_msg = f"Command error: {_err_line(exc)}"
+            st.vars_mode = False
+            st.grid_cursor_visible = True
