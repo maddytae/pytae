@@ -462,7 +462,7 @@ def render_frame(
         ribbon_tail = [("Esc", "Cancel")]
     else:
         if len(real_tabs) > 1:
-            ribbon_items.append(("Tab", "Switch"))
+            ribbon_items.append(("Tab/T", "Switch"))
         if real_tabs:
             ribbon_items.append(("o", "Output"))
         ribbon_items.append((":", "Terminal"))
@@ -474,6 +474,20 @@ def render_frame(
             ("i", "Stats"),
             ("c/a", "Copy"),
         ])
+        has_resettable = bool(
+            cur_filters
+            or cur_sorts
+            or cur_zoom_col
+            or st.tab_pin_col.get(st.title) is not None
+            or st.tab_pin_row.get(st.title) is not None
+            or fmt_comma_cols
+            or fmt_rate_cols
+            or fmt_scale_cols
+            or fmt_dec_cols
+            or fmt_str_cols
+        )
+        if has_resettable:
+            ribbon_items.append(("0", "Reset"))
         if st.title == _OUTPUT_TAB and total_rows > 0:
             ribbon_items.append(("X", "Clear"))
         ribbon_tail = [("?", "Help"), ("qq", "Exit")]
