@@ -690,7 +690,7 @@ def render_frame(
                     v_txt, v_kind = var_rows[idx_r]
                     abs_v_idx = st.vars_scroll + idx_r
                     if st.vars_mode and abs_v_idx == st.vars_idx and v_txt != "(empty)":
-                        v_style = theme.header_sel
+                        v_style = "\x1b[30;48;5;250m"
                     elif v_kind == "dim":
                         v_style = "\x1b[90m"
                     elif v_kind == "italic":
