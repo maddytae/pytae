@@ -3025,10 +3025,44 @@ def test_explore_multitable_tab_completion_and_sql_join():
         cmd_pane_open=False,
         cmd_history=[],
     )
-    _exec_cmd_expr(st, '-sql "SELECT l.id, l.lval, r.rval FROM left_t l JOIN right_t r ON l.id = r.id"')
+    _exec_cmd_expr(st, '-sql "SELECT l.id, l.lval, r.rval FROM left_t l JOIN right_t r ON l.id = r.id ORDER BY l.id"')
     res_df = st.tab_frames[">"]
     assert res_df.shape == (2, 3)
     assert res_df["rval"].to_list() == [100, 200]
+
+
+def test_explore_multitable_cli_parity_matrix():
+    """Parity matrix: every multi-table CLI flag (-diff, -join, -concat, -sql) works against open tabs in -i."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.state import _ExploreState
+
+    a = pl.DataFrame({"id": [1, 2], "val": [10, 20]})
+    b = pl.DataFrame({"id": [1, 2], "val": [10, 25]})
+    st = _ExploreState(
+        tab_names=["t_a", "t_b", ">"],
+        tab_frames={"t_a": a, "t_b": b, ">": pl.DataFrame()},
+        title="t_a",
+        active_tab_idx=0,
+        raw_df=a,
+        display_df=a,
+        last_source_tab="t_a",
+        cmd_target_tab="t_a",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+    )
+    # 1. -diff
+    _exec_cmd_expr(st, "-diff t_b")
+    assert "Right (target): t_b" in "\n".join(st.tab_frames[">"]["output"].to_list())
+    # 2. -join
+    _exec_cmd_expr(st, '-join "left=t_a,right=t_b,on=id,how=inner"')
+    assert st.tab_frames[">"].shape == (2, 3)
+    # 3. -concat
+    _exec_cmd_expr(st, '-concat "frames=t_a,t_b"')
+    assert st.tab_frames[">"].shape == (4, 2)
+    # 4. -sql
+    _exec_cmd_expr(st, '-sql "SELECT a.id, a.val AS av, b.val AS bv FROM t_a a JOIN t_b b ON a.id = b.id ORDER BY a.id"')
+    assert st.tab_frames[">"]["bv"].to_list() == [10, 25]
 
 
 def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
