@@ -1769,7 +1769,9 @@ def _process_path(
         elif op == "diff":
             diff_tol = getattr(args, "tol", None) or 0.0
             raw_diff_str = str(args.diff)
-            _, _, _, _, is_schema_diff = _parse_diff_spec(raw_diff_str, default_tol=diff_tol)
+            target_str, on_cols, eff_tol, eff_rtol, is_schema_diff = _parse_diff_spec(
+                raw_diff_str, default_tol=diff_tol
+            )
             is_rows_diff = _diff_spec_wants_rows(raw_diff_str)
             left_source: Any
             if is_schema_diff:
@@ -1787,11 +1789,28 @@ def _process_path(
                     left_source = pipeline.current_frame()
             else:
                 left_source = pipeline.current_frame()
+            right_target: Any = raw_diff_str
+            diff_on: Any = None
+            diff_rtol: float = 0.0
+            if frames and target_str in frames:
+                from pytae.dataframe import DataFrame as _PytaeDF
+
+                r_obj = frames[target_str]
+                if isinstance(r_obj, _PytaeDF):
+                    right_target = r_obj
+                else:
+                    right_target = _PytaeDF(r_obj)
+                    right_target._name = target_str
+                diff_on = on_cols
+                diff_tol = eff_tol
+                diff_rtol = eff_rtol
             diff_res = _compute_diff(
                 left_source,
-                raw_diff_str,
+                right_target,
                 Path(path).name if path is not None else "<pipeline>",
+                on=diff_on,
                 tol=diff_tol,
+                rtol=diff_rtol,
                 sep=args.dlim,
                 encoding=args.encoding,
                 schema=is_schema_diff,

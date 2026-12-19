@@ -288,7 +288,7 @@ def render_frame(
                 real_active_i = real_tabs.index(target_real) if target_real else -1
                 real_pill_focused = False
             tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
-            real_tab_labels = [f"{t}*" if st.is_view_modified(t) else t for t in real_tabs]
+            real_tab_labels = [f"{t}{st.tab_marker(t)}" for t in real_tabs]
             tabs_ansi, tabs_w = _format_tab_bar_ansi(
                 real_tab_labels,
                 real_active_i,
@@ -506,6 +506,7 @@ def render_frame(
     out.append(f"\x1b[2K{help_rendered}\n")
     vars_file_linked = set(st.tab_sources)
     vars_modified = {t for t in real_tabs if st.is_view_modified(t)}
+    vars_stale = {t for t in real_tabs if st.is_source_stale(t)}
     vars_pane_w = _calc_variables_pane_width(
         st.tab_names,
         st.tab_frames,
@@ -513,6 +514,7 @@ def render_frame(
         term_w,
         file_linked=vars_file_linked,
         modified_tabs=vars_modified,
+        stale_tabs=vars_stale,
     )
     active_vars_table = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
     var_rows_all: list[tuple[str, str]] = (
@@ -523,6 +525,7 @@ def render_frame(
             vars_pane_w,
             file_linked=vars_file_linked,
             modified_tabs=vars_modified,
+            stale_tabs=vars_stale,
             active_table=active_vars_table,
         )
         if vars_pane_w > 0

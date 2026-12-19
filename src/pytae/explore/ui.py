@@ -164,6 +164,7 @@ def _collect_variables_items(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
+    stale_tabs: set[str] | None = None,
 ) -> list[tuple[str, str, str, str, str, str]]:
     """Collect ``(raw_name, item_kind, label, col2_shape_or_type, col3_size_or_val, style_kind)`` entries.
 
@@ -187,7 +188,9 @@ def _collect_variables_items(
         mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
         is_linked = file_linked is None or t_name == _OUTPUT_TAB or t_name in file_linked
         is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
-        raw_lbl = f"{t_name}*" if is_mod else t_name
+        is_stale = is_linked and t_name != _OUTPUT_TAB and bool(stale_tabs and t_name in stale_tabs)
+        marker = f"{'*' if is_mod else ''}{'!' if is_stale else ''}"
+        raw_lbl = f"{t_name}{marker}"
         style_k = "" if is_linked else "italic"
         entries.append((t_name, "table", raw_lbl, shape_s, mem_s, style_k))
 
@@ -229,6 +232,7 @@ def _calc_variables_pane_width(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
+    stale_tabs: set[str] | None = None,
 ) -> int:
     """Compute elastic Variables pane width: base ``n`` auto-expanding up to ``n + m`` for long names."""
     if term_w < 100:
@@ -241,6 +245,7 @@ def _calc_variables_pane_width(
         py_ns,
         file_linked=file_linked,
         modified_tabs=modified_tabs,
+        stale_tabs=stale_tabs,
     )
     if not items:
         return base_w
@@ -260,6 +265,7 @@ def _build_variables_pane_lines(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
+    stale_tabs: set[str] | None = None,
     active_table: str | None = None,
 ) -> list[tuple[str, str]]:
     """Build 3-column aligned `(text, style_kind)` rows for the right-hand Variables explorer.
@@ -274,6 +280,7 @@ def _build_variables_pane_lines(
         py_ns,
         file_linked=file_linked,
         modified_tabs=modified_tabs,
+        stale_tabs=stale_tabs,
     )
     if not items:
         return [("(empty)", "dim")]
@@ -304,16 +311,19 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         rows: list[tuple[str, str]] = [
             ("2xEnter / Ctrl+d", "Run command (Tab completes :cmds, flags, cols, tables; Ctrl+r searches history)"),
             (":tables", "List file-linked tables (table | file_path)"),
-            (":refresh [tab]", "Reload active (or named) file-linked table with fresh view"),
-            (":refresh_all", "Reload all file-linked tables; clear > and derived tables; keep %py vars"),
+            (":reload [tab|*] [-keep]", "Reload active, named, or all (*) file-linked tables; -keep retains view/formats"),
+            (":refresh [tab|*] / 0", "Reset active (or named/*) table view state without reloading (0 in table mode)"),
+            (":watch [tab|*|off]", "Toggle auto-reload (-keep) on one table, watch all (*), or stop all (off)"),
             (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
             (":drop [tab ...]", "Close active (or named) tab(s) / > and release OS RAM"),
+            (":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
             (":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
             (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
             (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             (":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
             (":output_color = '#HEX'", "Set > output tab pill background color ('default' to match active table)"),
-            (":help / :q", "Show this terminal help (:help) / exit pytae -i (:q)"),
+            (":help", "Show this terminal help"),
+            (":q", "Exit pytae -i"),
             ("name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),
             ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
             ("-filter / -agg / ...", "Run Pytae CLI pipeline against active target table (-> >)"),

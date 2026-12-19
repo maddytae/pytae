@@ -256,18 +256,19 @@ Track and reload file-linked tables with `-i` session commands:
 | Command | Behavior |
 |---|---|
 | `:tables` | Lists all file-linked tables (`table` and `file_path`) in `>` |
-| `:refresh` | Reloads the active file-backed table from disk (preserving saved `-opts` and surviving `!cd`) with a fresh view |
-| `:refresh <tab>` | Reloads a specific file-backed table (e.g. `:refresh sales`) with a fresh view |
-| `:refresh_all` | Reloads all file-backed tables with fresh views, clears `>` and derived tables (releasing RAM), and keeps `%py` variables untouched |
+| `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
+| `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
+| `:watch [tab\|*\|off]` | Toggles opt-in auto-reload (`-keep`) on a file-linked table, watches all (`*`), or stops all (`off`) |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
 | `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:drop_derived` | Closes all derived tables and clears `>` to release OS RAM without reloading file-linked tables |
 | `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
 | `:help` | Displays all `:` terminal commands and syntax in `>` |
 | `:q` | Exits `pytae -i` (not saved to command history) |
 
 Visual cues for file-linked vs. derived tables:
-- **File-linked tables** appear upright in `Variables` and show **`sales*`** (in both the top bar and `Variables`) whenever quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` reset or `:refresh`.
-- **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:refresh_all`.
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active, **`sales!`** when the backing file changed on disk, or **`sales*!`** for both; `*` clears on `0` / `:refresh` / `:reload`, and `!` clears on `:reload`.
+- **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:drop_derived`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
 
@@ -298,7 +299,7 @@ pytae> :output_color = default
 
 ## Memory Management (`:drop`) & Safe Exit (`qq` / `:q`)
 
-- **Releasing RAM mid-session (`:drop` / `:refresh_all`):** Closing large table tabs with `:drop` (or clearing derived tables with `:refresh_all`) drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
+- **Releasing RAM mid-session (`:drop` / `:drop_derived`):** Closing large table tabs with `:drop` (or clearing derived tables with `:drop_derived`) drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
 - **Accident-proof exit (`qq` or `:q`):**
   - In **Table mode**, press **`q`** twice (`qq`) to exit — the first `q` prompts `Press q again to exit (any other key to cancel)` and any other key cancels cleanly without running a table action.
   - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).

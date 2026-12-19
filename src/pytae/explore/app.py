@@ -10,7 +10,7 @@ from typing import Any
 
 import polars as pl
 
-from .cmd_handlers import handle_cmd_key, handle_submode_key, handle_vars_key
+from .cmd_handlers import _poll_watched_tabs, handle_cmd_key, handle_submode_key, handle_vars_key
 from .execution import _extract_polars
 from .formatting import _default_clipboard_copy
 from .render import render_frame
@@ -174,6 +174,8 @@ def explore_dataframe(
     )
     # Drop local refs so tab_frames owns the sole reference to initial DataFrames
     del raw_df, tab_frames, tab_names
+    for _src_tab in list(st.tab_sources):
+        st.record_source_stat(_src_tab)
 
     copy_fn = clipboard_fn or _default_clipboard_copy
     restore_tty: Callable[[], None] = lambda: None
@@ -191,6 +193,7 @@ def explore_dataframe(
         sys.stdout.flush()
 
         while True:
+            _poll_watched_tabs(st)
             term_size = shutil.get_terminal_size((80, 24))
             term_w = max(40, term_size.columns)
             term_h = max(10, term_size.lines)

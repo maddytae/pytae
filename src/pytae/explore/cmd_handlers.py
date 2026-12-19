@@ -26,6 +26,7 @@ from .execution import (
     _text_to_output_df,
 )
 from .formatting import (
+    _apply_quick_filters_and_sort,
     _match_series_find,
     _parse_find_query,
     _parse_jump_target,
@@ -283,8 +284,141 @@ def _sync_py_ns_table(st: _ExploreState, tab_name: str, new_df: pl.DataFrame) ->
         st.py_ns["df"] = _pt.DataFrame(new_df)
 
 
+def _reload_one_tab(
+    st: _ExploreState,
+    target_t: str,
+    *,
+    keep_view: bool = False,
+    save_current: bool = True,
+    activate: bool = True,
+    prefix: str = "Reloaded",
+) -> str:
+    """Reload one file-linked tab from disk and return a concise notice string."""
+    src_p = st.tab_sources[target_t]
+    src_o = dict(st.tab_source_opts.get(target_t, {}))
+    old_r, old_c = st.tab_frames[target_t].shape
+    fresh_df = _reload_source_df(src_p, src_o)
+
+    saved_filters: dict[str, tuple[str, Any]] = {}
+    saved_sorts: list[tuple[str, bool]] = []
+    saved_fmt: dict[str, Any] | None = None
+    saved_zoom: str | None = None
+    saved_pin_col: int | None = None
+    saved_pin_row: int | None = None
+    saved_view: dict[str, Any] | None = None
+    if keep_view:
+        st.save_current_view()
+        saved_filters = dict(st.tab_filters.get(target_t, {}))
+        saved_sorts = list(st.tab_sorts.get(target_t, []))
+        raw_fmt = st.tab_formats.get(target_t)
+        if raw_fmt is not None:
+            saved_fmt = {
+                "comma": set(raw_fmt.get("comma", ())),
+                "rate": dict(raw_fmt.get("rate", {})),
+                "scale": dict(raw_fmt.get("scale", {})),
+                "dec": dict(raw_fmt.get("dec", {})),
+                "str": dict(raw_fmt.get("str", {})),
+            }
+        saved_zoom = st.tab_zoom.get(target_t)
+        saved_pin_col = st.tab_pin_col.get(target_t)
+        saved_pin_row = st.tab_pin_row.get(target_t)
+        saved_view = dict(st.tab_views.get(target_t, {}))
+
+    was_watched = target_t in st.tab_watched
+    st.set_tab_df(
+        target_t,
+        fresh_df,
+        source_path=src_p,
+        source_opts=src_o,
+        clear_formats=not keep_view,
+        save_current=save_current,
+        activate=activate,
+        clear_selection=True,
+    )
+    if was_watched:
+        st.tab_watched.add(target_t)
+    _sync_py_ns_table(st, target_t, fresh_df)
+
+    dropped_filters = 0
+    if keep_view:
+        cols_set = set(fresh_df.columns)
+        kept_filters: dict[str, tuple[str, Any]] = {}
+        for col_k, spec in saved_filters.items():
+            if col_k not in cols_set:
+                dropped_filters += 1
+                continue
+            try:
+                _apply_quick_filters_and_sort(fresh_df, {col_k: spec}, [])
+                kept_filters[col_k] = spec
+            except Exception:
+                dropped_filters += 1
+        kept_sorts = [(c, desc) for c, desc in saved_sorts if c in cols_set]
+        if kept_filters:
+            st.tab_filters[target_t] = kept_filters
+        if kept_sorts:
+            st.tab_sorts[target_t] = kept_sorts
+        if saved_fmt is not None:
+            st.tab_formats[target_t] = {
+                "comma": {c for c in saved_fmt["comma"] if c in cols_set},
+                "rate": {c: v for c, v in saved_fmt["rate"].items() if c in cols_set},
+                "scale": {c: v for c, v in saved_fmt["scale"].items() if c in cols_set},
+                "dec": {c: v for c, v in saved_fmt["dec"].items() if c in cols_set},
+                "str": {c: v for c, v in saved_fmt["str"].items() if c in cols_set},
+            }
+        if saved_zoom and saved_zoom in cols_set:
+            st.tab_zoom[target_t] = saved_zoom
+        if saved_pin_col is not None and saved_pin_col < len(fresh_df.columns):
+            st.tab_pin_col[target_t] = saved_pin_col
+        if saved_pin_row is not None and saved_pin_row < fresh_df.shape[0]:
+            st.tab_pin_row[target_t] = saved_pin_row
+        new_display = _apply_quick_filters_and_sort(fresh_df, kept_filters, kept_sorts) if (kept_filters or kept_sorts) else fresh_df
+        max_r = max(0, new_display.shape[0] - 1)
+        max_c = max(0, new_display.shape[1] - 1)
+        clamped_view = {
+            "display_df": new_display,
+            "selected_row_idx": min(int(saved_view.get("selected_row_idx", 0)), max_r) if saved_view else 0,
+            "row_offset": min(int(saved_view.get("row_offset", 0)), max_r) if saved_view else 0,
+            "selected_col_idx": min(int(saved_view.get("selected_col_idx", 0)), max_c) if saved_view else 0,
+            "col_offset": min(int(saved_view.get("col_offset", 0)), max_c) if saved_view else 0,
+        }
+        st.tab_views[target_t] = clamped_view
+        if st.title == target_t:
+            st.display_df = new_display
+            st.selected_row_idx = clamped_view["selected_row_idx"]
+            st.row_offset = clamped_view["row_offset"]
+            st.selected_col_idx = clamped_view["selected_col_idx"]
+            st.col_offset = clamped_view["col_offset"]
+
+    new_r, new_c = fresh_df.shape
+    dr = new_r - old_r
+    dc = new_c - old_c
+    keep_note = f", dropped {dropped_filters} filter(s)" if dropped_filters else ""
+    return f"{prefix} '{target_t}' ({new_r:,}x{new_c}, {dr:+,}r/{dc:+,}c){keep_note}"
+
+
+def _poll_watched_tabs(st: _ExploreState, *, throttle_sec: float = 1.0) -> None:
+    """Auto-reload any watched file-linked tabs whose backing file changed on disk."""
+    for wt in list(st.tab_watched):
+        if wt not in st.tab_sources or wt not in st.tab_frames:
+            st.tab_watched.discard(wt)
+            continue
+        if not st.is_source_stale(wt, throttle_sec=throttle_sec):
+            continue
+        try:
+            st.notice_msg = _reload_one_tab(
+                st,
+                wt,
+                keep_view=True,
+                save_current=(st.title == wt),
+                activate=(st.title == wt),
+                prefix="Auto-reloaded",
+            )
+        except Exception as exc:
+            st.notice_msg = f"Reload error: '{wt}' ({_err_line(exc)})"
+
+
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
-    """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:refresh_all`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
+    """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:reload`, `:watch`, `:drop_derived`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
     flat_expr = _flatten_pipeline_cmd(expr)
 
     if flat_expr == ":tables":
@@ -303,15 +437,50 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         st.set_tab_df(_OUTPUT_TAB, tbl_df, cmd_label=":tables")
         return
 
-    if flat_expr == ":refresh_all":
-        linked_tabs = [t for t in st.real_tabs if t in st.tab_sources]
-        derived_tabs = [t for t in st.real_tabs if t not in st.tab_sources]
-        reloaded: dict[str, pl.DataFrame] = {}
-        for t in linked_tabs:
-            reloaded[t] = _reload_source_df(st.tab_sources[t], st.tab_source_opts.get(t))
+    if flat_expr == ":refresh" or flat_expr.startswith(":refresh "):
+        arg = flat_expr[len(":refresh") :].strip()
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
-        prev_target = st.title if st.title in reloaded else st.cmd_target_tab
+        if arg == "*":
+            targets = [t for t in st.tab_names if t in st.tab_frames]
+            for t in targets:
+                st.clear_tab_meta(t, include_formats=False, include_sources=False)
+                fmt = st.tab_formats.get(t)
+                if fmt is not None:
+                    fmt["comma"].clear()
+                    fmt["rate"].clear()
+                    fmt["scale"].clear()
+                    fmt["dec"].clear()
+                    fmt["str"].clear()
+            if st.title in st.tab_frames:
+                st.activate_tab(st.title, restore_view=False, update_target=False, clear_selection=True)
+            st.notice_msg = f"Reset all {len(st.real_tabs)} table(s) to original state"
+            return
+        if arg:
+            target_t = arg
+            if target_t not in st.tab_frames:
+                raise ValueError(f"Unknown table '{target_t}'")
+        else:
+            target_t = st.title if st.title in st.tab_frames else st.cmd_target_tab
+            if not target_t or target_t not in st.tab_frames:
+                raise ValueError("No table to refresh")
+        st.clear_tab_meta(target_t, include_formats=False, include_sources=False)
+        fmt = st.tab_formats.get(target_t)
+        if fmt is not None:
+            fmt["comma"].clear()
+            fmt["rate"].clear()
+            fmt["scale"].clear()
+            fmt["dec"].clear()
+            fmt["str"].clear()
+        if st.title == target_t:
+            st.activate_tab(target_t, restore_view=False, update_target=False, clear_selection=True)
+        st.notice_msg = f"Reset '{target_t}' to original state ({st.tab_frames[target_t].shape[0]:,} r)"
+        return
+
+    if flat_expr == ":drop_derived":
+        derived_tabs = [t for t in st.real_tabs if t not in st.tab_sources]
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
         for d_tab in derived_tabs:
             if d_tab in st.tab_names:
                 st.tab_names.remove(d_tab)
@@ -320,34 +489,44 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             st.clear_tab_meta(d_tab, include_formats=True, include_sources=True)
         st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
         st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
-        for t, fresh_df in reloaded.items():
-            src_p = st.tab_sources[t]
-            src_o = dict(st.tab_source_opts.get(t, {}))
-            st.set_tab_df(
-                t,
-                fresh_df,
-                source_path=src_p,
-                source_opts=src_o,
-                clear_formats=True,
-                save_current=False,
-                activate=False,
-                clear_selection=True,
-            )
-            _sync_py_ns_table(st, t, fresh_df)
-        if linked_tabs:
-            next_t = prev_target if prev_target in linked_tabs else linked_tabs[0]
-            st.activate_tab(next_t, restore_view=False, update_target=True, clear_selection=True)
-        else:
-            st.last_source_tab = _OUTPUT_TAB
-            st.cmd_target_tab = ""
-            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
-            st.show_stats = False
+        remaining = st.real_tabs
+        if st.title not in st.tab_frames or st.title == _OUTPUT_TAB:
+            if remaining:
+                st.activate_tab(remaining[0], restore_view=True, update_target=True, clear_selection=True)
+            else:
+                st.last_source_tab = _OUTPUT_TAB
+                st.cmd_target_tab = ""
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+                st.show_stats = False
+        elif st.cmd_target_tab not in st.tab_frames:
+            st.cmd_target_tab = st.title
         st.chunk = pl.DataFrame()
         _release_os_memory()
+        if derived_tabs:
+            st.notice_msg = f"Dropped {len(derived_tabs)} derived, cleared '>'"
+        else:
+            st.notice_msg = "No derived tables; cleared '>'"
         return
 
-    if flat_expr == ":refresh" or flat_expr.startswith(":refresh "):
-        arg = flat_expr[len(":refresh") :].strip()
+    if flat_expr == ":watch" or flat_expr.startswith(":watch "):
+        arg = flat_expr[len(":watch") :].strip()
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        if arg == "off":
+            n_off = len(st.tab_watched)
+            st.tab_watched.clear()
+            st.notice_msg = f"Stopped watching {n_off} table(s)" if n_off else "No tables watched"
+            return
+        if arg == "*":
+            linked_tabs = [t for t in st.real_tabs if t in st.tab_sources]
+            if not linked_tabs:
+                st.notice_msg = "No file-linked tables to watch"
+                return
+            for t in linked_tabs:
+                st.tab_watched.add(t)
+                st.record_source_stat(t)
+            st.notice_msg = f"Watching {len(linked_tabs)} table(s)"
+            return
         if arg:
             target_t = arg
             if target_t == _OUTPUT_TAB or target_t not in st.tab_frames:
@@ -355,25 +534,66 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         else:
             target_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
             if not target_t or target_t not in st.tab_frames:
-                raise ValueError("No table to refresh")
+                raise ValueError("No table to watch")
         if target_t not in st.tab_sources:
             raise ValueError(f"'{target_t}' is not linked to a file (use :tables to see file-linked tables)")
-        src_p = st.tab_sources[target_t]
-        src_o = dict(st.tab_source_opts.get(target_t, {}))
-        fresh_df = _reload_source_df(src_p, src_o)
+        if target_t in st.tab_watched:
+            st.tab_watched.discard(target_t)
+            st.notice_msg = f"Watch OFF for '{target_t}'"
+        else:
+            st.tab_watched.add(target_t)
+            st.record_source_stat(target_t)
+            st.notice_msg = f"Watch ON for '{target_t}'"
+        return
+
+    if flat_expr == ":reload" or flat_expr.startswith(":reload "):
+        tokens = flat_expr[len(":reload") :].strip().split()
+        keep_view = False
+        name_tokens: list[str] = []
+        for tok in tokens:
+            if tok == "-keep":
+                keep_view = True
+            else:
+                name_tokens.append(tok)
+        if len(name_tokens) > 1:
+            raise ValueError("Usage: :reload [tab|*] [-keep]")
+        if name_tokens == ["*"]:
+            linked_tabs = [t for t in st.real_tabs if t in st.tab_sources]
+            if not st.cmd_history or st.cmd_history[-1] != expr:
+                st.cmd_history.append(expr)
+            if not linked_tabs:
+                st.notice_msg = "No file-linked tables to reload"
+                return
+            dr_tot = 0
+            dc_tot = 0
+            for t in linked_tabs:
+                old_r, old_c = st.tab_frames[t].shape
+                _reload_one_tab(
+                    st,
+                    t,
+                    keep_view=keep_view,
+                    save_current=(st.title == t),
+                    activate=(st.title == t),
+                )
+                new_r, new_c = st.tab_frames[t].shape
+                dr_tot += new_r - old_r
+                dc_tot += new_c - old_c
+            st.notice_msg = f"Reloaded {len(linked_tabs)} ({dr_tot:+,}r/{dc_tot:+,}c)"
+            return
+        if name_tokens:
+            target_t = name_tokens[0]
+            if target_t == _OUTPUT_TAB or target_t not in st.tab_frames:
+                raise ValueError(f"Unknown table '{target_t}'")
+        else:
+            target_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+            if not target_t or target_t not in st.tab_frames:
+                raise ValueError("No table to reload")
+        if target_t not in st.tab_sources:
+            raise ValueError(f"'{target_t}' is not linked to a file (use :tables to see file-linked tables)")
+        msg = _reload_one_tab(st, target_t, keep_view=keep_view, save_current=True, activate=True)
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
-        st.set_tab_df(
-            target_t,
-            fresh_df,
-            source_path=src_p,
-            source_opts=src_o,
-            clear_formats=True,
-            save_current=True,
-            activate=True,
-            clear_selection=True,
-        )
-        _sync_py_ns_table(st, target_t, fresh_df)
+        st.notice_msg = msg
         return
 
     if flat_expr == ":rename" or flat_expr.startswith(":rename "):
@@ -409,12 +629,18 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             st.tab_cmds,
             st.tab_sources,
             st.tab_source_opts,
+            st.tab_source_stats,
+            st.tab_source_stat_checked,
+            st.tab_source_stale,
         )
         for mapping in tab_dicts:
             if old_t in mapping:
                 mapping[new_t] = mapping.pop(old_t)
         if old_t in st.py_ns:
             st.py_ns[new_t] = st.py_ns.pop(old_t)
+        if old_t in st.tab_watched:
+            st.tab_watched.discard(old_t)
+            st.tab_watched.add(new_t)
         if st.title == old_t:
             st.title = new_t
         if st.last_source_tab == old_t:
@@ -490,7 +716,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr.startswith(":"):
         raise ValueError(
             f"Unknown command '{flat_expr}' "
-            "(available: :tables, :refresh [tab], :refresh_all, :rename, :drop, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
+            "(available: :tables, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
         )
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:

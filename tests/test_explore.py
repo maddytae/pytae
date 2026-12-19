@@ -2273,7 +2273,7 @@ def test_output_tab_clears_stale_formats_on_new_command(capsys):
 
 
 def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeypatch):
-    """Verify :tables, :refresh [tab], :refresh_all, sales* marker, italic derived tables, and -opts/!cd survival."""
+    """Verify :tables, :reload [tab|*], :refresh [tab|*], sales* marker, italic derived tables, and -opts/!cd survival."""
     import os
 
     monkeypatch.setattr(
@@ -2288,9 +2288,10 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
     # Load sales with custom sep=";" and check:
     # 1. Sorting/formatting marks `sales*`, derived `df = sales -head 1` is italic without `*`
     # 2. `:tables` lists only `sales` (not `df`)
-    # 3. Overwriting CSV on disk + `!cd sub` + `:refresh` reloads updated row (999) with sep=";" and clears `*`
-    # 4. `:refresh_all` reloads `sales`, closes derived `df`, clears `>`, and keeps `%py cutoff = 50`
-    # 5. Overwriting `sales = sales -filter "amt > 0"` detaches its file link so `:refresh sales` errors
+    # 3. Overwriting CSV on disk + `:refresh *` resets view state WITHOUT reloading `999` and keeps `df` & `>`
+    # 4. `!cd sub` + `:reload sales` reloads updated row (999) with sep=";" and clears `*`
+    # 5. `:reload *` reloads `sales`, keeps derived `df`, and keeps `%py cutoff = 50`
+    # 6. Overwriting `sales = sales -filter "amt > 0"` detaches its file link so `:reload sales` errors
     events = [
         ":",
         *f'sales = "{sales_csv}" -opts "sep=;"', "enter", "enter",
@@ -2304,14 +2305,15 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *f"!cd {other_dir}", "enter", "enter",
     ]
 
-    # Mid-stream hook to mutate sales.csv right before `:refresh`
+    # Mid-stream hook to mutate sales.csv right before `:refresh *` and `:reload`
     phase = {"step": 0}
     tail_events = [
-        *":refresh sales", "enter", "enter",
-        *":refresh_all", "enter", "enter",
+        *":refresh *", "enter", "enter",
+        *":reload sales", "enter", "enter",
+        *":reload *", "enter", "enter",
         *"@cutoff", "enter", "enter",
         *'sales = sales -filter "amt > 0"', "enter", "enter",
-        *":refresh sales", "enter", "enter",
+        *":reload sales", "enter", "enter",
         "esc", "q", "q",
     ]
     it_head = iter(events)
@@ -2322,7 +2324,7 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
             try:
                 return next(it_head)
             except StopIteration:
-                # Update sales.csv on disk with new row before :refresh
+                # Update sales.csv on disk with new row before :refresh * / :reload
                 sales_csv.write_text("id;amt\n1;10\n2;20\n3;999\n", encoding="utf-8")
                 phase["step"] = 1
         return next(it_tail)
@@ -2340,17 +2342,61 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
     assert "\x1b[3m df " in raw_out             # derived table `df` rendered in italics in Variables
     assert "file_path" in plain
     assert str(sales_csv.resolve())[:25] in plain  # `:tables` showed resolved path
-    assert "999" in plain                       # `:refresh sales` reloaded updated file after `!cd` with sep=";"
-    assert "50" in plain                        # `%py cutoff = 50` survived `:refresh_all`
+    assert "Reset all 3 table(s) to original state" in plain
+    assert "999" in plain                       # `:reload sales` reloaded updated file after `!cd` with sep=";"
+    assert "50" in plain                        # `%py cutoff = 50` survived `:reload *`
     assert "'sales' is not linked to a file" in plain  # detached after `sales = sales -filter ...`
 
 
+def test_explore_refresh_all_keeps_derived_and_output_without_reloading(capsys, tmp_path):
+    """Verify `:refresh *` resets filters/sorts/formats across all tabs without reloading disk or dropping derived/>."""
+    sales_csv = tmp_path / "sales.csv"
+    sales_csv.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
+    phase = {"step": 0}
+    head = [
+        ":",
+        *f'sales = "{sales_csv}"', "enter", "enter",
+        *"derived = sales -head 1", "enter", "enter",
+        "\x17",       # focus Table (`derived`)
+        "s",          # sort `derived`
+        "shift_tab",  # switch to `sales`
+        "s",          # sort `sales` -> marks `sales*`
+        ":",
+        *":tables", "enter", "enter",
+    ]
+    tail = [
+        *":refresh *", "enter", "enter",
+        "esc", "q", "q",
+    ]
+    it_head = iter(head)
+    it_tail = iter(tail)
+
+    def _next_key() -> str:
+        if phase["step"] == 0:
+            try:
+                return next(it_head)
+            except StopIteration:
+                sales_csv.write_text("id,amt\n1,10\n2,20\n3,777\n", encoding="utf-8")
+                phase["step"] = 1
+        return next(it_tail)
+
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=_next_key)
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Reset all 3 table(s) to original state" in plain
+    assert "777" not in plain
+    assert "derived" in plain
+
+
 def test_explore_unknown_bare_and_colon_commands_error(capsys):
-    """Verify bare unknown words (`refresh`, `bogus`) and unknown `:foo` raise clear errors."""
+    """Verify bare unknown words (`reload`, `refresh`), removed `:reload_all`/`:refresh_all` (no hint), and unknown `:foo`."""
     df = pl.DataFrame({"a": [1, 2]})
     keys = iter([
         ":",
-        *"refresh", "enter", "enter",
+        *"reload", "enter", "enter",
+        "\x15",
+        *":reload_all", "enter", "enter",
+        "\x15",
+        *":refresh_all", "enter", "enter",
         "\x15",
         *":bogus", "enter", "enter",
         "\x15",
@@ -2358,7 +2404,9 @@ def test_explore_unknown_bare_and_colon_commands_error(capsys):
     ])
     explore_dataframe(df, title="err_test", input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "did you mean ':refresh'?" in plain
+    assert "did you mean ':reload'?" in plain
+    assert "Unknown command ':reload_all'" in plain
+    assert "Unknown command ':refresh_all'" in plain
     assert "Unknown command ':bogus'" in plain
 
 
@@ -2381,7 +2429,9 @@ def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
     plain = _strip_ansi(capsys.readouterr().out)
     assert "sales" in plain
     assert "file_path" in plain
-    assert ":refresh_all" in plain
+    assert ":reload [tab|*] [-keep]" in plain
+    assert ":refresh [tab|*] / 0" in plain
+    assert ":watch [tab|*|off]" in plain
     assert ":rename [old] <new>" in plain
     assert ":drop [tab ...]" in plain
 
@@ -2445,17 +2495,20 @@ def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
 
     from pytae.explore.execution import _complete_cmd_token
 
-    # 1. `:` Tab completion (commands + file-linked arg filtering for :refresh vs :drop)
+    # 1. `:` Tab completion (commands + file-linked arg filtering for :reload vs :drop)
     buf, cur, _ = _complete_cmd_token(":tab", 4, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
     assert (buf, cur) == (":tables", 7)
-    buf2, cur2, _ = _complete_cmd_token(":refresh s", 10, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
-    assert (buf2, cur2) == (":refresh sales", 14)
-    # :refresh must NOT complete derived table
-    buf3, cur3, _ = _complete_cmd_token(":refresh d", 10, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
-    assert (buf3, cur3) == (":refresh d", 10)
+    buf2, cur2, _ = _complete_cmd_token(":reload s", 9, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf2, cur2) == (":reload sales", 13)
+    # :reload must NOT complete derived table
+    buf3, cur3, _ = _complete_cmd_token(":reload d", 9, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf3, cur3) == (":reload d", 9)
     # :drop DOES complete derived table
     buf4, cur4, _ = _complete_cmd_token(":drop d", 7, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
     assert (buf4, cur4) == (":drop derived", 13)
+    # :ref completes straight to :refresh
+    buf5, cur5, _ = _complete_cmd_token(":ref", 4, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    assert (buf5, cur5) == (":refresh", 8)
 
     # 2. `df = clip` loads from clipboard as derived (not in :tables)
     monkeypatch.setattr(
@@ -2725,3 +2778,218 @@ def test_explore_all_null_column_zero_row_filter_hint_and_undo(capsys):
     assert "0 rows match active filter(s)." in plain
     assert "Press 'f' to undo on the filtered column" in plain
     assert len(copied[0].splitlines()) - 1 == 3
+
+
+def test_explore_reload_delta_keep_view_and_drop_derived(capsys, tmp_path):
+    """Verify :reload delta notice, :reload -keep, :drop_derived (no disk reload), and :reload * delta notice."""
+    sales_csv = tmp_path / "sales.csv"
+    sales_csv.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
+    phase = {"step": 0}
+    head = [
+        ":",
+        *f'sales = "{sales_csv}"', "enter", "enter",
+        *"derived = sales -head 1", "enter", "enter",
+        *"%py cutoff = 99", "enter", "enter",
+        "\x17",       # focus table (`derived`)
+        "shift_tab",  # switch to `sales`
+        "s",          # sort `sales` (marks `sales*`)
+        ":",
+    ]
+    mid = [
+        *":drop_derived", "enter", "enter",
+        *":reload sales -keep", "enter", "enter",
+    ]
+    tail = [
+        *":reload *", "enter", "enter",
+        "esc", "q", "q",
+    ]
+    it_head = iter(head)
+    it_mid = iter(mid)
+    it_tail = iter(tail)
+
+    def _next_key() -> str:
+        if phase["step"] == 0:
+            try:
+                return next(it_head)
+            except StopIteration:
+                sales_csv.write_text("id,amt\n1,10\n2,20\n3,30\n", encoding="utf-8")
+                phase["step"] = 1
+        if phase["step"] == 1:
+            try:
+                return next(it_mid)
+            except StopIteration:
+                sales_csv.write_text("id,amt\n1,10\n2,20\n3,30\n4,40\n", encoding="utf-8")
+                phase["step"] = 2
+        return next(it_tail)
+
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=_next_key)
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Dropped 2 derived, cleared '>'" in plain
+    assert "Reloaded 'sales' (3x2, +1r/+0c)" in plain
+    assert "Reloaded 1 (+1r/+0c)" in plain
+
+
+def test_explore_stale_file_indicator(tmp_path):
+    """Verify is_source_stale() flags changed backing files and tab_marker() returns '!', '*', or '*!'."""
+    from pytae.explore.state import _ExploreState
+
+    csv_f = tmp_path / "sales.csv"
+    csv_f.write_text("a,b\n1,2\n", encoding="utf-8")
+    df = pl.read_csv(csv_f)
+    st = _ExploreState(
+        tab_names=["sales", ">"],
+        tab_frames={"sales": df, ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_sources={"sales": str(csv_f)},
+    )
+    st.record_source_stat("sales")
+    assert st.is_source_stale("sales", throttle_sec=0.0) is False
+    assert st.tab_marker("sales") == ""
+
+    # Mutate file size/mtime on disk
+    csv_f.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    assert st.is_source_stale("sales", throttle_sec=0.0) is True
+    assert st.tab_marker("sales") == "!"
+
+    # Add a view modification -> `*!`
+    st.tab_sorts["sales"] = [("a", False)]
+    assert st.tab_marker("sales") == "*!"
+
+    # Re-record after reload -> clears `!`, keeps `*`
+    st.record_source_stat("sales")
+    assert st.is_source_stale("sales", throttle_sec=0.0) is False
+    assert st.tab_marker("sales") == "*"
+
+
+def test_explore_reload_keep_drops_removed_col_filter(capsys, tmp_path):
+    """Verify :reload -keep drops filters on removed columns while keeping surviving sorts/formats."""
+    csv_f = tmp_path / "t.csv"
+    csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
+    phase = {"step": 0}
+    head = [
+        ":",
+        *f't = "{csv_f}"', "enter", "enter",
+        "\x17",  # focus table (`t`)
+        "s",     # sort `id`
+        "l",     # move to `amt`
+        "f",     # filter `amt`
+        ":",
+    ]
+    tail = [
+        *":reload t -keep", "enter", "enter",
+        "esc", "q", "q",
+    ]
+    it_head = iter(head)
+    it_tail = iter(tail)
+
+    def _next_key() -> str:
+        if phase["step"] == 0:
+            try:
+                return next(it_head)
+            except StopIteration:
+                csv_f.write_text("id,other\n1,100\n2,200\n", encoding="utf-8")
+                phase["step"] = 1
+        return next(it_tail)
+
+    explore_dataframe(pl.DataFrame(), allow_empty=True, input_fn=_next_key)
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert "Reloaded 't' (2x2, +0r/+0c), dropped 1 filter(s)" in plain
+
+
+def test_explore_watch_toggle_and_auto_reload(tmp_path):
+    """Verify :watch enables/disables auto-reload, preserves view/sorts on change, and rejects derived tables."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr, _poll_watched_tabs
+    from pytae.explore.state import _ExploreState
+
+    csv_f = tmp_path / "sales.csv"
+    csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
+    df = pl.read_csv(csv_f)
+    derived_df = df.head(1)
+    st = _ExploreState(
+        tab_names=["sales", "d", ">"],
+        tab_frames={"sales": df, "d": derived_df, ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_sources={"sales": str(csv_f)},
+    )
+    st.record_source_stat("sales")
+    st.tab_sorts["sales"] = [("amt", True)]
+
+    _exec_cmd_expr(st, ":watch sales")
+    assert "sales" in st.tab_watched
+    assert st.notice_msg == "Watch ON for 'sales'"
+
+    # Modify file on disk -> poll auto-reloads with -keep
+    csv_f.write_text("id,amt\n1,10\n2,20\n3,30\n", encoding="utf-8")
+    _poll_watched_tabs(st, throttle_sec=0.0)
+    assert st.tab_frames["sales"].shape == (3, 2)
+    assert st.tab_sorts["sales"] == [("amt", True)]
+    assert "Auto-reloaded 'sales' (3x2, +1r/+0c)" in st.notice_msg
+    assert "sales" in st.tab_watched
+
+    # Derived table rejected
+    try:
+        _exec_cmd_expr(st, ":watch d")
+        assert False, "Expected ValueError for derived table"
+    except ValueError as exc:
+        assert "not linked to a file" in str(exc)
+
+    # :watch off clears all watches
+    _exec_cmd_expr(st, ":watch off")
+    assert not st.tab_watched
+    assert st.notice_msg == "Stopped watching 1 table(s)"
+
+    # :watch * watches all file-linked tables (not derived)
+    _exec_cmd_expr(st, ":watch *")
+    assert st.tab_watched == {"sales"}
+    assert st.notice_msg == "Watching 1 table(s)"
+
+    # :refresh resets active table view state without reloading
+    st.tab_sorts["sales"] = [("amt", True)]
+    _exec_cmd_expr(st, ":refresh")
+    assert not st.tab_sorts.get("sales")
+    assert "Reset 'sales' to original state" in st.notice_msg
+
+
+def test_explore_diff_against_open_tab_alias():
+    """Verify `-diff <tab>` resolves in-memory open tabs in the TUI instead of looking for a file path."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.state import _ExploreState
+
+    p = pl.DataFrame({"species": ["Adelie", "Chinstrap"], "bill_length_mm": [39.1, 46.5]})
+    m = pl.DataFrame({"mpg": [21.0, 22.8], "cyl": [6, 4]})
+    st = _ExploreState(
+        tab_names=["penguins", "mpg", ">"],
+        tab_frames={"penguins": p, "mpg": m, ">": pl.DataFrame()},
+        title="penguins",
+        active_tab_idx=0,
+        raw_df=p,
+        display_df=p,
+        last_source_tab="penguins",
+        cmd_target_tab="penguins",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+    )
+    _exec_cmd_expr(st, "-diff mpg")
+    out_text = "\n".join(st.tab_frames[">"]["output"].to_list())
+    assert "Right (target): mpg" in out_text
+    assert "Rows: 2 vs 2 (+0)" in out_text
+
+
+
