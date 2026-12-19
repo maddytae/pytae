@@ -182,6 +182,28 @@ def _complete_cmd_token(
             preview = ", ".join(a_matches[:6]) + (", ..." if len(a_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
 
+    # 0. Multi-table flags (-diff, -join, -concat): complete open tab aliases (excluding `>`),
+    #    including when the argument prefix is empty (e.g. `-diff <Tab>`).
+    prev_flag_m = re.search(r"(?:^|\s)(-diff|-join|-concat)\s+([^-\n]*)$", before)
+    if prev_flag_m is not None:
+        arg_start = cursor
+        while arg_start > 0 and buf[arg_start - 1] not in " \t\n,\"'`()=:":
+            arg_start -= 1
+        arg_prefix = buf[arg_start:cursor]
+        tab_pool = [t for t in tab_names if t != _OUTPUT_TAB]
+        t_matches = [t for t in tab_pool if t.startswith(arg_prefix)]
+        if not t_matches and arg_prefix:
+            t_matches = [t for t in tab_pool if t.lower().startswith(arg_prefix.lower())]
+        if t_matches:
+            if len(t_matches) == 1:
+                chosen = t_matches[0]
+                return buf[:arg_start] + chosen + buf[cursor:], arg_start + len(chosen), ""
+            common = os.path.commonprefix(t_matches)
+            new_buf = buf[:arg_start] + common + buf[cursor:] if len(common) > len(arg_prefix) else buf
+            new_cur = arg_start + len(common) if len(common) > len(arg_prefix) else cursor
+            preview = ", ".join(t_matches[:6]) + (", ..." if len(t_matches) > 6 else "")
+            return new_buf, new_cur, f"Matches: {preview}"
+
     # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
     #    (e.g. `-pivot "r=col f<Tab>` or `-select "a, col <Tab>`).
     wide_start = cursor

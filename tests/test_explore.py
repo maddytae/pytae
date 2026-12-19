@@ -2992,4 +2992,81 @@ def test_explore_diff_against_open_tab_alias():
     assert "Rows: 2 vs 2 (+0)" in out_text
 
 
+def test_explore_multitable_tab_completion_and_sql_join():
+    """Verify Tab completes open tab names after -diff/-join/-concat and -sql sees other open tabs."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.execution import _complete_cmd_token
+    from pytae.explore.state import _ExploreState
+
+    # Tab completion after -diff, -join, -concat (excluding `>`)
+    buf1, cur1, _ = _complete_cmd_token("-diff m", 7, ["species"], ["penguins", "mpg", ">"])
+    assert (buf1, cur1) == ("-diff mpg", 9)
+    buf2, cur2, msg2 = _complete_cmd_token("-diff ", 6, ["species"], ["penguins", "mpg", ">"])
+    assert (buf2, cur2) == ("-diff ", 6)
+    assert "penguins" in msg2 and "mpg" in msg2 and ">" not in msg2
+    buf3, cur3, _ = _complete_cmd_token("-join p", 7, ["id"], ["penguins", "mpg", ">"])
+    assert (buf3, cur3) == ("-join penguins", 14)
+    buf4, cur4, _ = _complete_cmd_token('-concat "penguins,m', 19, ["id"], ["penguins", "mpg", ">"])
+    assert (buf4, cur4) == ('-concat "penguins,mpg', 21)
+
+    # -sql against active table can join another open tab
+    left = pl.DataFrame({"id": [1, 2], "lval": [10, 20]})
+    right = pl.DataFrame({"id": [1, 2], "rval": [100, 200]})
+    st = _ExploreState(
+        tab_names=["left_t", "right_t", ">"],
+        tab_frames={"left_t": left, "right_t": right, ">": pl.DataFrame()},
+        title="left_t",
+        active_tab_idx=0,
+        raw_df=left,
+        display_df=left,
+        last_source_tab="left_t",
+        cmd_target_tab="left_t",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+    )
+    _exec_cmd_expr(st, '-sql "SELECT l.id, l.lval, r.rval FROM left_t l JOIN right_t r ON l.id = r.id"')
+    res_df = st.tab_frames[">"]
+    assert res_df.shape == (2, 3)
+    assert res_df["rval"].to_list() == [100, 200]
+
+
+def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
+    """Verify file paths with spaces work cleanly across :tables, :reload, and stale detection."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.state import _ExploreState
+
+    spaced_dir = tmp_path / "my data folder"
+    spaced_dir.mkdir()
+    csv_f = spaced_dir / "quarterly sales.csv"
+    csv_f.write_text("id,amt\n1,10\n", encoding="utf-8")
+    df = pl.read_csv(csv_f)
+    st = _ExploreState(
+        tab_names=["sales", ">"],
+        tab_frames={"sales": df, ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_sources={"sales": str(csv_f)},
+    )
+    st.record_source_stat("sales")
+    assert st.is_source_stale("sales", throttle_sec=0.0) is False
+
+    _exec_cmd_expr(st, ":tables")
+    assert str(csv_f) in st.tab_frames[">"]["file_path"].to_list()
+
+    csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
+    assert st.is_source_stale("sales", throttle_sec=0.0) is True
+    _exec_cmd_expr(st, ":reload sales")
+    assert st.tab_frames["sales"].shape == (2, 2)
+    assert st.is_source_stale("sales", throttle_sec=0.0) is False
+
+
+
 
