@@ -111,8 +111,8 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
-    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":help",
-    ":output_color", ":q", ":refresh", ":refresh_all", ":rename", ":tables",
+    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived", ":help",
+    ":output_color", ":q", ":refresh", ":reload", ":rename", ":tables", ":watch",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
@@ -157,7 +157,7 @@ def _complete_cmd_token(
             preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
         cmd_head = stripped_before.split(None, 1)[0].lower()
-        if cmd_head in (":refresh", ":drop", ":rename"):
+        if cmd_head in (":reload", ":refresh", ":watch", ":drop", ":rename"):
             arg_start = cursor
             while arg_start > 0 and buf[arg_start - 1] not in " \t\n,":
                 arg_start -= 1
@@ -165,7 +165,7 @@ def _complete_cmd_token(
             real_pool = [t for t in tab_names if t != _OUTPUT_TAB]
             arg_pool = (
                 [t for t in (file_linked_tabs or []) if t in real_pool]
-                if cmd_head == ":refresh"
+                if cmd_head in (":reload", ":watch")
                 else real_pool
             )
             a_matches = [t for t in arg_pool if t.startswith(arg_prefix)]
@@ -180,6 +180,28 @@ def _complete_cmd_token(
             new_buf = buf[:arg_start] + common + buf[cursor:] if len(common) > len(arg_prefix) else buf
             new_cur = arg_start + len(common) if len(common) > len(arg_prefix) else cursor
             preview = ", ".join(a_matches[:6]) + (", ..." if len(a_matches) > 6 else "")
+            return new_buf, new_cur, f"Matches: {preview}"
+
+    # 0. Multi-table flags (-diff, -join, -concat): complete open tab aliases (excluding `>`),
+    #    including when the argument prefix is empty (e.g. `-diff <Tab>`).
+    prev_flag_m = re.search(r"(?:^|\s)(-diff|-join|-concat)\s+([^-\n]*)$", before)
+    if prev_flag_m is not None:
+        arg_start = cursor
+        while arg_start > 0 and buf[arg_start - 1] not in " \t\n,\"'`()=:":
+            arg_start -= 1
+        arg_prefix = buf[arg_start:cursor]
+        tab_pool = [t for t in tab_names if t != _OUTPUT_TAB]
+        t_matches = [t for t in tab_pool if t.startswith(arg_prefix)]
+        if not t_matches and arg_prefix:
+            t_matches = [t for t in tab_pool if t.lower().startswith(arg_prefix.lower())]
+        if t_matches:
+            if len(t_matches) == 1:
+                chosen = t_matches[0]
+                return buf[:arg_start] + chosen + buf[cursor:], arg_start + len(chosen), ""
+            common = os.path.commonprefix(t_matches)
+            new_buf = buf[:arg_start] + common + buf[cursor:] if len(common) > len(arg_prefix) else buf
+            new_cur = arg_start + len(common) if len(common) > len(arg_prefix) else cursor
+            preview = ", ".join(t_matches[:6]) + (", ..." if len(t_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
 
     # 1. Check space-inclusive prefix back to nearest structural delimiter for column names with spaces
@@ -416,8 +438,10 @@ def _run_pipeline_cmd(
         full_cmd = f"{active_key} {flat_cmd}"
     else:
         _meta_hints = {
+            "reload": ":reload",
             "refresh": ":refresh",
-            "refresh_all": ":refresh_all",
+            "watch": ":watch",
+            "drop_derived": ":drop_derived",
             "tables": ":tables",
             "quit": ":q",
         }

@@ -233,7 +233,7 @@ def eval_cli(
 
     raw_paths = args.path if isinstance(args.path, list) else ([args.path] if args.path else [])
     frames_map: dict[str, Any] | None = None
-    if extra_named_memory or join_specs or concat_specs or (sql_specs and source_df is None):
+    if extra_named_memory or join_specs or concat_specs or args.diff is not None or sql_specs:
         frames_map = {}
         if source_df is not None:
             frames_map[source_name] = source_df.collect() if isinstance(source_df, pl.LazyFrame) else source_df

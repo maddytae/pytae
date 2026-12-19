@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
+import time
 from typing import Any
 
 import polars as pl
@@ -33,6 +35,10 @@ class _ExploreState:
     tab_cmds: dict[str, str] = field(default_factory=dict)
     tab_sources: dict[str, str] = field(default_factory=dict)
     tab_source_opts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    tab_source_stats: dict[str, tuple[int, int]] = field(default_factory=dict)
+    tab_source_stat_checked: dict[str, float] = field(default_factory=dict)
+    tab_source_stale: dict[str, bool] = field(default_factory=dict)
+    tab_watched: set[str] = field(default_factory=set)
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
     tab_sorts: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
@@ -89,6 +95,49 @@ class _ExploreState:
     def is_file_linked(self, name: str) -> bool:
         return name != _OUTPUT_TAB and name in self.tab_sources
 
+    def record_source_stat(self, name: str) -> None:
+        """Snapshot ``(st_mtime_ns, st_size)`` for a local file-linked tab."""
+        src = self.tab_sources.get(name)
+        if not src or src.startswith("sample:") or "://" in src:
+            self.tab_source_stats.pop(name, None)
+            self.tab_source_stale[name] = False
+            self.tab_source_stat_checked.pop(name, None)
+            return
+        try:
+            st_res = os.stat(src)
+            self.tab_source_stats[name] = (st_res.st_mtime_ns, st_res.st_size)
+        except OSError:
+            self.tab_source_stats.pop(name, None)
+        self.tab_source_stale[name] = False
+        self.tab_source_stat_checked[name] = time.monotonic()
+
+    def is_source_stale(self, name: str, *, throttle_sec: float = 1.0) -> bool:
+        """Return True if a file-linked tab's backing file changed on disk (1s stat throttle)."""
+        if name == _OUTPUT_TAB or name not in self.tab_sources:
+            return False
+        baseline = self.tab_source_stats.get(name)
+        if baseline is None:
+            return False
+        now = time.monotonic()
+        last = self.tab_source_stat_checked.get(name, 0.0)
+        if now - last < throttle_sec:
+            return self.tab_source_stale.get(name, False)
+        self.tab_source_stat_checked[name] = now
+        src = self.tab_sources[name]
+        try:
+            st_res = os.stat(src)
+            stale = (st_res.st_mtime_ns, st_res.st_size) != baseline
+        except OSError:
+            stale = True
+        self.tab_source_stale[name] = stale
+        return stale
+
+    def tab_marker(self, name: str) -> str:
+        """Return status suffix for a table tab: ``*`` (modified view), ``!`` (stale file), or ``*!``."""
+        mod = "*" if self.is_view_modified(name) else ""
+        stale = "!" if self.is_source_stale(name) else ""
+        return f"{mod}{stale}"
+
     def is_view_modified(self, name: str) -> bool:
         if not self.is_file_linked(name):
             return False
@@ -142,6 +191,10 @@ class _ExploreState:
         if include_sources:
             self.tab_sources.pop(name, None)
             self.tab_source_opts.pop(name, None)
+            self.tab_source_stats.pop(name, None)
+            self.tab_source_stat_checked.pop(name, None)
+            self.tab_source_stale.pop(name, None)
+            self.tab_watched.discard(name)
         if include_formats:
             self.tab_cmds.pop(name, None)
             self.tab_formats.pop(name, None)
@@ -206,6 +259,7 @@ class _ExploreState:
         if source_path is not None:
             self.tab_sources[target_name] = source_path
             self.tab_source_opts[target_name] = dict(source_opts or {})
+            self.record_source_stat(target_name)
         if cmd_label:
             self.tab_cmds[target_name] = cmd_label
         else:
