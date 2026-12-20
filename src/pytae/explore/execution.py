@@ -112,7 +112,7 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
     ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived", ":help",
-    ":output_color", ":q", ":refresh", ":reload", ":rename", ":tables", ":watch",
+    ":load", ":output_color", ":q", ":refresh", ":reload", ":rename", ":sh", ":tables", ":watch",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
@@ -123,6 +123,66 @@ _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-sample", "-scatter", "-schema", "-select", "-set", "-shape", "-sql",
     "-tail", "-unmask", "-wide",
 )
+
+
+def _complete_shell_path(buf: str, cursor: int) -> tuple[str, int, str]:
+    """Tab-complete local file and directory paths for `sh>` mode and `:load`."""
+    before = buf[:cursor]
+    # Walk back to the nearest unquoted separator (handles `cd my dir` when quoted)
+    start = cursor
+    in_quote = ""
+    for ch in before:
+        if ch in ("\"", "'"):
+            in_quote = "" if in_quote == ch else (ch if not in_quote else in_quote)
+    if in_quote:
+        q_pos = before.rfind(in_quote)
+        start = q_pos + 1
+    else:
+        while start > 0 and before[start - 1] not in " \t\n":
+            start -= 1
+    raw_tok = before[start:cursor]
+    sep = "\\" if ("\\" in raw_tok and "/" not in raw_tok) else os.sep
+    expanded = os.path.expanduser(raw_tok)
+    if expanded.endswith(("/", "\\")):
+        dir_part = expanded
+        base_prefix = ""
+        tok_dir_prefix = raw_tok
+    else:
+        head, base_prefix = os.path.split(expanded)
+        dir_part = head or "."
+        tok_head = raw_tok[: len(raw_tok) - len(base_prefix)] if base_prefix else raw_tok
+        tok_dir_prefix = tok_head
+    try:
+        entries = sorted(os.listdir(dir_part))
+    except OSError:
+        return buf, cursor, ""
+    show_hidden = base_prefix.startswith(".")
+    candidates: list[str] = []
+    for name in entries:
+        if not show_hidden and name.startswith("."):
+            continue
+        if name.startswith(base_prefix):
+            full = os.path.join(dir_part, name)
+            candidates.append(name + (sep if os.path.isdir(full) else ""))
+    if not candidates and base_prefix:
+        low = base_prefix.lower()
+        for name in entries:
+            if not show_hidden and name.startswith("."):
+                continue
+            if name.lower().startswith(low):
+                full = os.path.join(dir_part, name)
+                candidates.append(name + (sep if os.path.isdir(full) else ""))
+    if not candidates:
+        return buf, cursor, ""
+    if len(candidates) == 1:
+        chosen = tok_dir_prefix + candidates[0]
+        return buf[:start] + chosen + buf[cursor:], start + len(chosen), ""
+    common = os.path.commonprefix(candidates)
+    chosen = tok_dir_prefix + common
+    new_buf = buf[:start] + chosen + buf[cursor:] if len(common) > len(base_prefix) else buf
+    new_cur = start + len(chosen) if len(common) > len(base_prefix) else cursor
+    preview = ", ".join(candidates[:6]) + (", ..." if len(candidates) > 6 else "")
+    return new_buf, new_cur, f"Matches: {preview}"
 
 
 def _complete_cmd_token(
@@ -157,6 +217,8 @@ def _complete_cmd_token(
             preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
         cmd_head = stripped_before.split(None, 1)[0].lower()
+        if cmd_head == ":load":
+            return _complete_shell_path(buf, cursor)
         if cmd_head in (":reload", ":refresh", ":watch", ":drop", ":rename"):
             arg_start = cursor
             while arg_start > 0 and buf[arg_start - 1] not in " \t\n,":
@@ -438,6 +500,8 @@ def _run_pipeline_cmd(
         full_cmd = f"{active_key} {flat_cmd}"
     else:
         _meta_hints = {
+            "load": ":load",
+            "sh": ":sh",
             "reload": ":reload",
             "refresh": ":refresh",
             "watch": ":watch",

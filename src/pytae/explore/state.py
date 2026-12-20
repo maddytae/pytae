@@ -39,6 +39,7 @@ class _ExploreState:
     tab_source_stat_checked: dict[str, float] = field(default_factory=dict)
     tab_source_stale: dict[str, bool] = field(default_factory=dict)
     tab_watched: set[str] = field(default_factory=set)
+    shell_mode: bool = False
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
     tab_sorts: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)

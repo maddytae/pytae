@@ -437,13 +437,17 @@ def render_frame(
             ribbon_tail = [("Esc", "Cancel")]
         else:
             ribbon_items.extend([
-                ("2xEnter/Ctrl+d", "Run"),
+                ("Enter", "Run") if st.shell_mode else ("2xEnter/Ctrl+d", "Run"),
                 ("Tab", "Complete"),
                 ("Ctrl+w", "Table"),
                 ("Ctrl+l", "Vars"),
                 ("Ctrl+r", "History"),
             ])
-            ribbon_tail = [("Esc", "100% Table")]
+            ribbon_tail = (
+                [("Esc", "100% Table"), ("exit", "Exit sh")]
+                if st.shell_mode
+                else [("Esc", "100% Table")]
+            )
     elif st.vars_mode:
         ribbon_items.extend([
             ("↑/↓", "Navigate"),
@@ -620,7 +624,7 @@ def render_frame(
     elif (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
         st.cmd_cursor = max(0, min(st.cmd_cursor, len(st.cmd_buf)))
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
-        first_prefix = " pytae> "
+        first_prefix = " sh> " if st.shell_mode else " pytae> "
         cont_prefix = " " * len(first_prefix)
         show_vars_pane = vars_pane_w > 0
         right_w = vars_pane_w

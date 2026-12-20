@@ -13,6 +13,7 @@ from .execution import (
     _TAB_ASSIGN_RE,
     _apply_view,
     _complete_cmd_token,
+    _complete_shell_path,
     _cursor_line_col,
     _flatten_pipeline_cmd,
     _line_col_to_cursor,
@@ -274,6 +275,23 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:reload`, `:watch`, `:drop_derived`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
     flat_expr = _flatten_pipeline_cmd(expr)
+    if st.shell_mode:
+        if flat_expr in ("exit", ":pytae"):
+            st.shell_mode = False
+            return
+        if flat_expr.startswith(":"):
+            if _exec_session_cmd(st, expr, flat_expr):
+                return
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        sh_cmd = flat_expr if flat_expr.startswith("!") else f"!{flat_expr}"
+        sh_lines, sh_notice = _run_shell_cmd(sh_cmd)
+        if not sh_lines and not sh_notice:
+            return
+        sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
+        sh_df = _text_to_output_df(sh_body, col_name="output")
+        st.set_tab_df(_OUTPUT_TAB, sh_df, cmd_label=flat_expr)
+        return
     if _exec_session_cmd(st, expr, flat_expr):
         return
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
@@ -436,6 +454,7 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         should_exec = (
             key == "\x04"
             or st.cmd_buf.strip() == ""
+            or (st.shell_mode and not c_lines[cur_li].rstrip().endswith("\\"))
             or (cur_li == len(c_lines) - 1 and c_lines[cur_li].strip() == "")
         )
         if not should_exec:
@@ -593,13 +612,16 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     for col_c in t_df.columns:
                         if col_c not in comp_cols:
                             comp_cols.append(col_c)
-            st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_cmd_token(
-                st.cmd_buf,
-                st.cmd_cursor,
-                comp_cols or list(st.raw_df.columns),
-                st.tab_names,
-                file_linked_tabs=list(st.tab_sources),
-            )
+            if st.shell_mode and not st.cmd_buf[: st.cmd_cursor].lstrip().startswith(":"):
+                st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_shell_path(st.cmd_buf, st.cmd_cursor)
+            else:
+                st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_cmd_token(
+                    st.cmd_buf,
+                    st.cmd_cursor,
+                    comp_cols or list(st.raw_df.columns),
+                    st.tab_names,
+                    file_linked_tabs=list(st.tab_sources),
+                )
     elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
         if st.cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(st.cmd_buf)):
             st.notice_msg = "Copied command to clipboard"

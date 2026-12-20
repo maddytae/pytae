@@ -3102,5 +3102,124 @@ def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
     assert st.is_source_stale("sales", throttle_sec=0.0) is False
 
 
+def test_explore_load_dir_glob_opts_and_sh(tmp_path):
+    """Verify :load <dir|glob> loads supported files as linked tabs, skips non-tabular files, and :sh sets pending_shell."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.state import _ExploreState
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "alpha.csv").write_text("id;v\n1;10\n", encoding="utf-8")
+    (data_dir / "beta-2.csv").write_text("id;v\n2;20\n", encoding="utf-8")
+    (data_dir / "notes.txt").write_text("ignore me", encoding="utf-8")
+
+    st = _ExploreState(
+        tab_names=[">"],
+        tab_frames={">": pl.DataFrame()},
+        title=">",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=">",
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+    )
+
+    _exec_cmd_expr(st, f':load "{data_dir}" -opts "sep=;"')
+    assert "alpha" in st.tab_frames
+    assert "beta_2" in st.tab_frames
+    assert "notes" not in st.tab_frames
+    assert st.tab_frames["alpha"].shape == (1, 2)
+    assert st.tab_frames["beta_2"]["v"].to_list() == [20]
+    assert "alpha" in st.tab_sources
+    assert st.notice_msg == "Loaded 2 file(s)"
+
+    # Re-loading via glob deduplicates colliding tab names
+    _exec_cmd_expr(st, f':load "{data_dir}/*.csv" -opts "sep=;"')
+    assert "alpha_2" in st.tab_frames
+    assert "beta_2_2" in st.tab_frames
+    assert st.notice_msg == "Loaded 2 file(s)"
+
+    # :sh switches bottom pane silently into in-place `sh>` mode (no `!` needed; `exit` returns to `pytae>`)
+    assert st.shell_mode is False
+    st.notice_msg = ""
+    _exec_cmd_expr(st, ":sh")
+    assert st.shell_mode is True
+    assert st.notice_msg == ""
+
+    _exec_cmd_expr(st, "echo HELLO_FROM_SH_MODE")
+    assert "HELLO_FROM_SH_MODE" in "\n".join(st.tab_frames[">"]["output"].to_list())
+    assert st.shell_mode is True
+
+    _exec_cmd_expr(st, "exit")
+    assert st.shell_mode is False
+
+
+def test_explore_shell_path_tab_completion(tmp_path, monkeypatch):
+    """Verify Tab completes filesystem files/dirs in `sh>` mode and after `:load`."""
+    from pytae.explore.execution import _complete_cmd_token, _complete_shell_path
+
+    sub = tmp_path / "reports"
+    sub.mkdir()
+    (sub / "annual.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "sales.csv").write_text("a\n1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    buf1, cur1, _ = _complete_shell_path("cat sal", 7)
+    assert buf1 == "cat sales.csv" and cur1 == len(buf1)
+
+    buf2, cur2, _ = _complete_shell_path("cd rep", 6)
+    assert buf2.startswith("cd reports") and buf2[-1] in ("/", "\\") and cur2 == len(buf2)
+
+    buf3, cur3, _ = _complete_cmd_token(":load rep", 9, ["a"], ["t", ">"])
+    assert buf3.startswith(":load reports") and buf3[-1] in ("/", "\\") and cur3 == len(buf3)
+
+
+def test_explore_sh_mode_single_enter_and_backslash_continuation():
+    """Verify `sh>` runs commands on 1x Enter, continues on trailing `\\`, and exits on 1x Enter `exit`."""
+    from pytae.explore.cmd_handlers import handle_cmd_key
+    from pytae.explore.state import _ExploreState
+
+    st = _ExploreState(
+        tab_names=[">"],
+        tab_frames={">": pl.DataFrame()},
+        title=">",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=">",
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        shell_mode=True,
+    )
+    noop_copy = lambda _s: True
+
+    # Trailing backslash inserts newline instead of executing
+    st.cmd_buf = "echo a \\"
+    st.cmd_cursor = len(st.cmd_buf)
+    handle_cmd_key(st, "enter", noop_copy)
+    assert "\n" in st.cmd_buf
+    assert st.shell_mode is True
+
+    # Single Enter executes immediately
+    st.cmd_buf = "echo SINGLE_ENTER_OK"
+    st.cmd_cursor = len(st.cmd_buf)
+    handle_cmd_key(st, "enter", noop_copy)
+    assert st.cmd_buf == ""
+    assert "SINGLE_ENTER_OK" in "\n".join(st.tab_frames[">"]["output"].to_list())
+
+    # Single Enter on `exit` leaves sh> mode immediately
+    st.cmd_buf = "exit"
+    st.cmd_cursor = len(st.cmd_buf)
+    handle_cmd_key(st, "enter", noop_copy)
+    assert st.shell_mode is False
+    assert st.cmd_buf == ""
+
+
+
 
 

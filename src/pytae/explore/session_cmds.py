@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import glob
+import os
+import re
+from pathlib import Path
 from typing import Any
 
 import polars as pl
@@ -176,6 +180,45 @@ def _clear_tab_view_state(st: _ExploreState, name: str) -> None:
         fmt["scale"].clear()
         fmt["dec"].clear()
         fmt["str"].clear()
+
+
+_LOADABLE_EXTS = frozenset(
+    {".csv", ".tsv", ".parquet", ".pq", ".ipc", ".feather", ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls", ".sas7bdat"}
+)
+
+
+def _unique_tab_name(stem: str, existing: set[str]) -> str:
+    base = re.sub(r"[^A-Za-z0-9_]+", "_", stem).strip("_")
+    if not base:
+        base = "tbl"
+    elif base[0].isdigit():
+        base = f"t_{base}"
+    if base not in existing and base != _OUTPUT_TAB:
+        return base
+    idx = 2
+    while f"{base}_{idx}" in existing:
+        idx += 1
+    return f"{base}_{idx}"
+
+
+def _resolve_load_targets(raw_spec: str) -> list[Path]:
+    expanded = os.path.expandvars(os.path.expanduser(raw_spec))
+    p = Path(expanded)
+    if p.is_dir():
+        return sorted(
+            f.resolve()
+            for f in p.iterdir()
+            if f.is_file() and f.suffix.lower() in _LOADABLE_EXTS
+        )
+    if any(ch in expanded for ch in "*?["):
+        return sorted(
+            Path(m).resolve()
+            for m in glob.glob(expanded)
+            if Path(m).is_file() and Path(m).suffix.lower() in _LOADABLE_EXTS
+        )
+    if p.is_file():
+        return [p.resolve()]
+    raise ValueError(f"No matching files or directory: '{raw_spec}'")
 
 
 def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
@@ -454,6 +497,70 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         _release_os_memory()
         return True
 
+    if flat_expr == ":load" or flat_expr.startswith(":load "):
+        from pytae._cli_eval import _split_cli_tokens
+        from pytae.cli_parsing import parse_reader_opts
+
+        raw_arg = flat_expr[len(":load") :].strip()
+        if not raw_arg:
+            raise ValueError('Usage: :load <dir|glob|file> [-opts "..."]')
+        tokens = _split_cli_tokens(raw_arg)
+        if not tokens:
+            raise ValueError('Usage: :load <dir|glob|file> [-opts "..."]')
+        raw_spec = tokens[0].strip("\"'")
+        read_opts: dict[str, Any] = {}
+        i = 1
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok == "-opts" and i + 1 < len(tokens):
+                g_opts, t_opts = parse_reader_opts(tokens[i + 1])
+                read_opts.update(g_opts)
+                for sub in t_opts.values():
+                    read_opts.update(sub)
+                i += 2
+            else:
+                raise ValueError(f"Unexpected argument '{tok}' (usage: :load <dir|glob|file> [-opts \"...\"])")
+        targets = _resolve_load_targets(raw_spec)
+        if not targets:
+            raise ValueError(f"No supported tabular files found in '{raw_spec}'")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        existing_names = set(st.tab_frames)
+        loaded_tabs: list[str] = []
+        failed = 0
+        for fp in targets:
+            try:
+                loaded_df = _reload_source_df(str(fp), read_opts)
+            except Exception:
+                failed += 1
+                continue
+            tab_n = _unique_tab_name(fp.stem, existing_names)
+            existing_names.add(tab_n)
+            st.set_tab_df(
+                tab_n,
+                loaded_df,
+                source_path=str(fp),
+                source_opts=dict(read_opts),
+                clear_formats=True,
+                save_current=False,
+                activate=False,
+                clear_selection=True,
+            )
+            loaded_tabs.append(tab_n)
+        if loaded_tabs:
+            st.activate_tab(loaded_tabs[0], restore_view=False, update_target=True, clear_selection=True)
+            fail_note = f", failed {failed}" if failed else ""
+            st.notice_msg = f"Loaded {len(loaded_tabs)} file(s){fail_note}"
+        else:
+            st.notice_msg = f"Failed to load {failed} file(s)"
+        return True
+
+    if flat_expr == ":sh":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.shell_mode = True
+        return True
+
     if flat_expr == ":help":
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
@@ -462,5 +569,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
+        "(available: :tables, :load, :sh, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
     )

@@ -256,6 +256,8 @@ Track and reload file-linked tables with `-i` session commands:
 | Command | Behavior |
 |---|---|
 | `:tables` | Lists all file-linked tables (`table` and `file_path`) in `>` |
+| `:load <dir\|glob\|file> [-opts "..."]` | Loads all supported tabular files from a directory or glob (e.g. `:load .`, `:load data/*.csv`) as file-linked tabs |
+| `:sh` | Switches the bottom prompt from `pytae>` to `sh>` mode (run shell commands without `!`; output streams into `>`; `exit` returns to `pytae>`) |
 | `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
 | `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
 | `:watch [tab\|*\|off]` | Toggles opt-in auto-reload (`-keep`) on a file-linked table, watches all (`*`), or stops all (`off`) |
