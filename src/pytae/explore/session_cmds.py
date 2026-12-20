@@ -120,20 +120,24 @@ def _reload_one_tab(
         )
         max_r = max(0, new_display.shape[0] - 1)
         max_c = max(0, new_display.shape[1] - 1)
-        clamped_view = {
+        sel_r = min(int(saved_view.get("selected_row_idx", 0)), max_r) if saved_view else 0
+        row_off = min(int(saved_view.get("row_offset", 0)), max_r) if saved_view else 0
+        sel_c = min(int(saved_view.get("selected_col_idx", 0)), max_c) if saved_view else 0
+        col_off = min(int(saved_view.get("col_offset", 0)), max_c) if saved_view else 0
+        clamped_view: dict[str, Any] = {
             "display_df": new_display,
-            "selected_row_idx": min(int(saved_view.get("selected_row_idx", 0)), max_r) if saved_view else 0,
-            "row_offset": min(int(saved_view.get("row_offset", 0)), max_r) if saved_view else 0,
-            "selected_col_idx": min(int(saved_view.get("selected_col_idx", 0)), max_c) if saved_view else 0,
-            "col_offset": min(int(saved_view.get("col_offset", 0)), max_c) if saved_view else 0,
+            "selected_row_idx": sel_r,
+            "row_offset": row_off,
+            "selected_col_idx": sel_c,
+            "col_offset": col_off,
         }
         st.tab_views[target_t] = clamped_view
         if st.title == target_t:
             st.display_df = new_display
-            st.selected_row_idx = clamped_view["selected_row_idx"]
-            st.row_offset = clamped_view["row_offset"]
-            st.selected_col_idx = clamped_view["selected_col_idx"]
-            st.col_offset = clamped_view["col_offset"]
+            st.selected_row_idx = sel_r
+            st.row_offset = row_off
+            st.selected_col_idx = sel_c
+            st.col_offset = col_off
 
     new_r, new_c = fresh_df.shape
     dr = new_r - old_r

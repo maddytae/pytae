@@ -2906,7 +2906,8 @@ def test_explore_reload_keep_drops_removed_col_filter(capsys, tmp_path):
 
 def test_explore_watch_toggle_and_auto_reload(tmp_path):
     """Verify :watch enables/disables auto-reload, preserves view/sorts on change, and rejects derived tables."""
-    from pytae.explore.cmd_handlers import _exec_cmd_expr, _poll_watched_tabs
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.session_cmds import _poll_watched_tabs
     from pytae.explore.state import _ExploreState
 
     csv_f = tmp_path / "sales.csv"
@@ -2943,11 +2944,10 @@ def test_explore_watch_toggle_and_auto_reload(tmp_path):
     assert "sales" in st.tab_watched
 
     # Derived table rejected
-    try:
+    import pytest
+
+    with pytest.raises(ValueError, match="not linked to a file"):
         _exec_cmd_expr(st, ":watch d")
-        assert False, "Expected ValueError for derived table"
-    except ValueError as exc:
-        assert "not linked to a file" in str(exc)
 
     # :watch off clears all watches
     _exec_cmd_expr(st, ":watch off")

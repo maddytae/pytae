@@ -10,6 +10,14 @@ from pytae._pandas_compat import is_pandas_df
 from pytae.cli_parsing import normalize_git_bash_path
 from pytae.readers import get_reader
 
+_COMMON_ENCODINGS = ("utf-8", "utf-8-sig", "latin-1", "cp1252")
+
+
+def _encoding_error_message(path: Path | str, encoding: str | None, exc: UnicodeError) -> str:
+    used = encoding or "utf-8"
+    suggestions = ", ".join(enc for enc in _COMMON_ENCODINGS if enc != used)
+    return f"can't decode '{path}' with encoding '{used}'; try -encoding {suggestions}"
+
 
 def _parse_diff_spec(
     raw_diff: str, default_tol: float = 0.0

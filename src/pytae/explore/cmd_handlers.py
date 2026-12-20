@@ -29,11 +29,11 @@ from .formatting import (
     _parse_find_query,
     _parse_jump_target,
 )
-from .session_cmds import _exec_session_cmd, _poll_watched_tabs, _reload_one_tab, _sync_py_ns_table
+from .session_cmds import _exec_session_cmd
 from .state import _ExploreState
 from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
-from .ui import _build_help_df, _collect_variables_items
+from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
     r"^\s*:(banner_color|banner_text_color|active_table_color|output_color)(?:\s*=\s*|\s+)(.*?)\s*$",

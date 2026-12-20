@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Any
-
-from pytae._pandas_compat import lazy_pd as pd
 
 
 def _normalize_source(source: Any, *, _force_nt: bool = False) -> Any:

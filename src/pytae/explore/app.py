@@ -10,10 +10,11 @@ from typing import Any
 
 import polars as pl
 
-from .cmd_handlers import _poll_watched_tabs, handle_cmd_key, handle_submode_key, handle_vars_key
+from .cmd_handlers import handle_cmd_key, handle_submode_key, handle_vars_key
 from .execution import _extract_polars
 from .formatting import _default_clipboard_copy
 from .render import render_frame
+from .session_cmds import _poll_watched_tabs
 from .state import _ExploreState
 from .table_handlers import handle_table_key
 from .terminal import _decode_escape_seq, _open_terminal_reader, _release_os_memory
