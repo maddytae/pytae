@@ -330,7 +330,7 @@ def render_frame(
         disp_name = (c_name + sort_mark).ljust(cw)[:cw]
         disp_dtype = f"({c_dtype})".ljust(cw)[:cw]
         if is_selected:
-            header_parts.append(f"{theme.header_sel}{disp_name}\x1b[0m")
+            header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
             dtype_parts.append(f"{theme.dtype_sel}{disp_dtype}\x1b[0m")
         else:
             header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
@@ -350,7 +350,7 @@ def render_frame(
         abs_row_idx = abs_row_zero + 1
         is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
         if is_selected_row:
-            idx_txt = f"▸{abs_row_idx}".rjust(idx_w)
+            idx_txt = str(abs_row_idx).rjust(idx_w)
             row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
         else:
             row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
