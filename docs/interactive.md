@@ -93,7 +93,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 | Key | Action |
 |---|---|
 | `Arrows` or `h` `j` `k` `l` | Move one cell left / down / up / right |
-| `PgUp` / `PgDn` or `u` / `d` | Page up / down by one screen |
+| `PgUp` / `PgDn` or `U` / `D` | Page up / down by one screen |
 | `[` / `]` | Page left / right across wide column sets |
 | `Home` / `End` | Jump to first / last row |
 | `g` | Cycle through the 4 corners of the table (top-left → top-right → bottom-right → bottom-left) |
@@ -314,7 +314,7 @@ pytae> :output_color = default
 | Category | Key | Action |
 |---|---|---|
 | **Navigation** | `Arrows` / `h,j,k,l` | Move cursor |
-| | `PgUp` / `PgDn` (`u` / `d`) | Page rows |
+| | `PgUp` / `PgDn` (`U` / `D`) | Page rows |
 | | `[` / `]` | Page columns |
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
@@ -340,6 +340,7 @@ pytae> :output_color = default
 | | `.` | Cycle `0dp`–`6dp` / auto |
 | | `t` | Cycle `UPPER` / `lower` / `Proper` / raw |
 | | `0` | Reset focused column format → reset all formats, filters, sorts & zoom |
+| | `u` | Undo last view change (filter, sort, format, zoom, pin, `0`, `:refresh`) |
 | **Select & Copy** | `v` | Cycle Block → Row → Column → Off (live `Count`/`Sum`/`Avg`) |
 | | `c` | Copy cell or selection (with headers, WYSIWYG TSV) |
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |

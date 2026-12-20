@@ -342,7 +342,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
 
     table_rows: list[tuple[str, str]] = [
         ("Arrows / h,j,k,l", "Move cell cursor"),
-        ("PgUp/PgDn (u/d)", "Page rows up / down"),
+        ("PgUp/PgDn (U/D)", "Page rows up / down"),
         ("[ / ]", "Page columns left / right"),
         ("Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
         ("Tab / Shift+Tab", "Switch real table tabs"),
@@ -358,6 +358,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("i  (2x i)", "Column stats drawer; 2nd tap promotes full freq / 10-bin hist to >"),
         (", / p / m / . / t", "Per-tab format: commas, %/bps, K/M/B, 0-6dp, UPPER/lower/Proper"),
         ("0", "Reset focused column format -> reset all formats, filters, sorts, zoom & freeze"),
+        ("u", "Undo last view change (filter, sort, format, zoom, pin, 0, :refresh)"),
         ("v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
         ("c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
         (": / Ctrl+w / Ctrl+l", "Focus Terminal (:), Table (Ctrl+w), or Variables explorer (Ctrl+l); Esc -> 100% Table"),

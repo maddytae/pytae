@@ -248,7 +248,10 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.cmd_history.append(expr)
         if arg == "*":
             for t in [t for t in st.tab_names if t in st.tab_frames]:
+                snap = st.snapshot_view_state(t)
                 _clear_tab_view_state(st, t)
+                if st.snapshot_view_state(t) != snap:
+                    st.push_undo(snap, t)
             if st.title in st.tab_frames:
                 st.activate_tab(st.title, restore_view=False, update_target=False, clear_selection=True)
             st.notice_msg = f"Reset all {len(st.real_tabs)} table(s) to original state"
@@ -261,7 +264,10 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             target_t = st.title if st.title in st.tab_frames else st.cmd_target_tab
             if not target_t or target_t not in st.tab_frames:
                 raise ValueError("No table to refresh")
+        snap = st.snapshot_view_state(target_t)
         _clear_tab_view_state(st, target_t)
+        if st.snapshot_view_state(target_t) != snap:
+            st.push_undo(snap, target_t)
         if st.title == target_t:
             st.activate_tab(target_t, restore_view=False, update_target=False, clear_selection=True)
         st.notice_msg = f"Reset '{target_t}' to original state ({st.tab_frames[target_t].shape[0]:,} r)"
@@ -422,6 +428,7 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.tab_source_stats,
             st.tab_source_stat_checked,
             st.tab_source_stale,
+            st.tab_undo,
         )
         for mapping in tab_dicts:
             if old_t in mapping:

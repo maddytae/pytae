@@ -3220,6 +3220,64 @@ def test_explore_sh_mode_single_enter_and_backslash_continuation():
     assert st.cmd_buf == ""
 
 
+def test_explore_table_undo_u_and_UD_paging():
+    """Verify `u` undoes sort/filter/format/0/:refresh cleanly, and `U`/`D` page up/down."""
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.table_handlers import handle_table_key
+
+    df = pl.DataFrame({"grp": ["b", "a", "a", "c"], "val": [20, 10, 30, 40]})
+    st = _ExploreState(
+        tab_names=["sales", ">"],
+        tab_frames={"sales": df, ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+    )
+    kw = dict(visible_data_rows=2, visible_cols=2, max_row_offset=2, max_notice_lines=1, term_w=100, term_h=24, copy_fn=lambda _: True, max_copy_rows=100)
+
+    # U/D paging
+    handle_table_key(st, "D", **kw)
+    assert st.selected_row_idx == 2
+    handle_table_key(st, "U", **kw)
+    assert st.selected_row_idx == 0
+
+    # Nothing to undo initially
+    handle_table_key(st, "u", **kw)
+    assert st.notice_msg == "Nothing to undo"
+
+    # Sort -> filter -> 0 reset -> undo restores filter+sort -> undo restores sort -> undo restores original
+    handle_table_key(st, "s", **kw)
+    assert st.tab_sorts["sales"] == [("grp", False)]
+    handle_table_key(st, "f", **kw)
+    assert "grp" in st.tab_filters["sales"]
+    handle_table_key(st, "0", **kw)
+    assert not st.tab_filters.get("sales") and not st.tab_sorts.get("sales")
+
+    handle_table_key(st, "u", **kw)
+    assert st.notice_msg == "Undone"
+    assert "grp" in st.tab_filters["sales"] and st.tab_sorts["sales"] == [("grp", False)]
+
+    handle_table_key(st, "u", **kw)
+    assert not st.tab_filters.get("sales") and st.tab_sorts["sales"] == [("grp", False)]
+
+    handle_table_key(st, "u", **kw)
+    assert not st.tab_sorts.get("sales")
+
+    # :refresh is also undoable with `u`
+    handle_table_key(st, "s", **kw)
+    _exec_session_cmd(st, ":refresh", ":refresh")
+    assert not st.tab_sorts.get("sales")
+    handle_table_key(st, "u", **kw)
+    assert st.tab_sorts["sales"] == [("grp", False)]
+
+
 
 
 

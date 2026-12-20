@@ -53,6 +53,9 @@ def handle_table_key(
     # Clear transient notice on next navigation/action key
     st.notice_msg = ""
 
+    _undo_keys = ("P", "s", "S", "f", "F", "z", ",", "p", "m", "t", "0", ".")
+    _undo_before = st.snapshot_view_state(st.title) if key in _undo_keys else None
+
     if st.quit_confirm:
         st.quit_confirm = False
         if key in ("q", "Q"):
@@ -124,11 +127,35 @@ def handle_table_key(
             st.selected_row_idx = min(total_rows - 1, st.selected_row_idx + 1)
     elif key in ("up", "k"):
         st.selected_row_idx = max(0, st.selected_row_idx - 1)
-    elif key in ("page_down", "d"):
+    elif key in ("page_down", "D"):
         if total_rows > 0:
             st.selected_row_idx = min(total_rows - 1, st.selected_row_idx + visible_data_rows)
-    elif key in ("page_up", "u"):
+    elif key in ("page_up", "U"):
         st.selected_row_idx = max(0, st.selected_row_idx - visible_data_rows)
+    elif key == "u":
+        undo_stack = st.tab_undo.get(st.title)
+        if not undo_stack:
+            st.notice_msg = "Nothing to undo"
+        else:
+            prev_snap = undo_stack.pop()
+            st.restore_view_state(prev_snap, st.title)
+            restored_filters = st.tab_filters.get(st.title, {})
+            restored_sorts = st.tab_sorts.get(st.title, [])
+            st.display_df = (
+                _apply_quick_filters_and_sort(st.raw_df, restored_filters, restored_sorts)
+                if (restored_filters or restored_sorts)
+                else st.raw_df
+            )
+            max_r = max(0, st.display_df.shape[0] - 1)
+            max_c = max(0, st.display_df.shape[1] - 1)
+            st.selected_row_idx = min(st.selected_row_idx, max_r)
+            st.row_offset = min(st.row_offset, max_r)
+            st.selected_col_idx = min(st.selected_col_idx, max_c)
+            st.col_offset = min(st.col_offset, max_c)
+            st.sel_anchor = None
+            st.find_matches = []
+            st.find_match_pos = 0
+            st.notice_msg = "Undone"
     elif key == "home":
         st.selected_row_idx = 0
         st.row_offset = 0
@@ -614,4 +641,6 @@ def handle_table_key(
             st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
         st.chunk = pl.DataFrame()
         _release_os_memory()
+    if _undo_before is not None and st.snapshot_view_state(st.title) != _undo_before:
+        st.push_undo(_undo_before, st.title)
     return False

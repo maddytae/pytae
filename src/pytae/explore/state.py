@@ -39,6 +39,7 @@ class _ExploreState:
     tab_source_stat_checked: dict[str, float] = field(default_factory=dict)
     tab_source_stale: dict[str, bool] = field(default_factory=dict)
     tab_watched: set[str] = field(default_factory=set)
+    tab_undo: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     shell_mode: bool = False
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
@@ -176,6 +177,68 @@ class _ExploreState:
                 "col_offset": self.col_offset,
             }
 
+    def snapshot_view_state(self, name: str | None = None) -> dict[str, Any]:
+        """Capture a lightweight metadata snapshot (no DataFrame copy) for undo."""
+        t = self.title if name is None else name
+        raw_fmt = self.tab_formats.get(t)
+        fmt_copy = (
+            {
+                "comma": set(raw_fmt.get("comma", ())),
+                "rate": dict(raw_fmt.get("rate", {})),
+                "scale": dict(raw_fmt.get("scale", {})),
+                "dec": dict(raw_fmt.get("dec", {})),
+                "str": dict(raw_fmt.get("str", {})),
+            }
+            if raw_fmt is not None
+            else {"comma": set(), "rate": {}, "scale": {}, "dec": {}, "str": {}}
+        )
+        return {
+            "filters": dict(self.tab_filters.get(t, {})),
+            "sorts": list(self.tab_sorts.get(t, [])),
+            "formats": fmt_copy,
+            "zoom": self.tab_zoom.get(t),
+            "pin_col": self.tab_pin_col.get(t),
+            "pin_row": self.tab_pin_row.get(t),
+        }
+
+    def push_undo(self, snap: dict[str, Any], name: str | None = None, *, max_depth: int = 50) -> None:
+        t = self.title if name is None else name
+        stack = self.tab_undo.setdefault(t, [])
+        stack.append(snap)
+        if len(stack) > max_depth:
+            del stack[: len(stack) - max_depth]
+
+    def restore_view_state(self, snap: dict[str, Any], name: str | None = None) -> None:
+        t = self.title if name is None else name
+        if snap["filters"]:
+            self.tab_filters[t] = dict(snap["filters"])
+        else:
+            self.tab_filters.pop(t, None)
+        if snap["sorts"]:
+            self.tab_sorts[t] = list(snap["sorts"])
+        else:
+            self.tab_sorts.pop(t, None)
+        rf = snap["formats"]
+        self.tab_formats[t] = {
+            "comma": set(rf["comma"]),
+            "rate": dict(rf["rate"]),
+            "scale": dict(rf["scale"]),
+            "dec": dict(rf["dec"]),
+            "str": dict(rf["str"]),
+        }
+        if snap["zoom"] is not None:
+            self.tab_zoom[t] = snap["zoom"]
+        else:
+            self.tab_zoom.pop(t, None)
+        if snap["pin_col"] is not None:
+            self.tab_pin_col[t] = snap["pin_col"]
+        else:
+            self.tab_pin_col.pop(t, None)
+        if snap["pin_row"] is not None:
+            self.tab_pin_row[t] = snap["pin_row"]
+        else:
+            self.tab_pin_row.pop(t, None)
+
     def clear_tab_meta(
         self,
         name: str,
@@ -196,6 +259,7 @@ class _ExploreState:
             self.tab_source_stat_checked.pop(name, None)
             self.tab_source_stale.pop(name, None)
             self.tab_watched.discard(name)
+            self.tab_undo.pop(name, None)
         if include_formats:
             self.tab_cmds.pop(name, None)
             self.tab_formats.pop(name, None)
