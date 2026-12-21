@@ -290,6 +290,10 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
             return
         st.notice_msg = ""
         st.cmd_running = True
+        if st.title != _OUTPUT_TAB:
+            st.save_current_view()
+            st.last_source_tab = st.title
+            st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
         st.bg_job = _start_bg_shell_job(sh_cmd, label, tmp_path=tmp_path)
         return
     on_update = None

@@ -423,11 +423,14 @@ class _BgShellJob:
             return
         out_df = _text_to_output_df(body, col_name="output")
         was_on_output = st.title == _OUTPUT_TAB
-        st.set_tab_df(_OUTPUT_TAB, out_df, cmd_label=self.label, activate=False)
-        if was_on_output and out_df.height > 0:
-            last_r = out_df.height - 1
-            st.selected_row_idx = last_r
-            st.row_offset = last_r
+        st.set_tab_df(_OUTPUT_TAB, out_df, cmd_label=self.label, save_current=not was_on_output, activate=False)
+        if was_on_output:
+            st.raw_df = out_df
+            st.display_df = out_df
+            if out_df.height > 0:
+                last_r = out_df.height - 1
+                st.selected_row_idx = last_r
+                st.row_offset = last_r
 
     def poll(self, st: Any) -> bool:
         """Stream new output into `>` and update elapsed timer. Returns True when finished."""
