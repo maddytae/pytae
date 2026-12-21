@@ -202,7 +202,9 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
             if cand_dir and cand_dir not in sys.path:
                 sys.path.insert(0, cand_dir)
                 added_paths.append(cand_dir)
-        run_ns: dict[str, Any] = {}
+        run_ns: dict[str, Any] = {"__name__": "__main__"}
+        if buf.path:
+            run_ns["__file__"] = str(Path(buf.path).resolve())
         try:
             assigned_tabs, py_out_df, py_text = _run_py_magic(
                 code, run_ns, st.tab_frames, st.cmd_target_tab or st.title

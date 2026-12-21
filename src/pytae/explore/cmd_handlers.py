@@ -38,7 +38,7 @@ from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
-    r"^\s*:(banner_color|banner_text_color|active_table_color|output_color|browse_color)(?:\s*=\s*|\s+)(.*?)\s*$",
+    r"^\s*:(banner_color|banner_text_color|active_color|output_color|browse_color)(?:\s*=\s*|\s+)(.*?)\s*$",
     re.IGNORECASE,
 )
 
@@ -540,8 +540,8 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_color = None
                     elif setting_key == "banner_text_color":
                         st.banner_text_color = None
-                    elif setting_key == "active_table_color":
-                        st.active_table_color = None
+                    elif setting_key == "active_color":
+                        st.active_color = None
                     elif setting_key == "output_color":
                         st.output_color = None
                     else:
@@ -549,7 +549,7 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     _save_banner_config(
                         st.banner_color,
                         st.banner_text_color,
-                        st.active_table_color,
+                        st.active_color,
                         st.config_path,
                         st.output_color,
                         st.browse_color,
@@ -566,8 +566,8 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_color = parsed_c[0]
                     elif setting_key == "banner_text_color":
                         st.banner_text_color = parsed_c[0]
-                    elif setting_key == "active_table_color":
-                        st.active_table_color = parsed_c[0]
+                    elif setting_key == "active_color":
+                        st.active_color = parsed_c[0]
                     elif setting_key == "output_color":
                         st.output_color = parsed_c[0]
                     else:
@@ -575,7 +575,7 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     _save_banner_config(
                         st.banner_color,
                         st.banner_text_color,
-                        st.active_table_color,
+                        st.active_color,
                         st.config_path,
                         st.output_color,
                         st.browse_color,

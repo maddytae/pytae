@@ -2200,7 +2200,7 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
         ":",
         *":banner_color='#54B949'", "enter", "enter",
         *":banner_text_color='#FFFFFF'", "enter", "enter",
-        *":active_table_color='#2B5B84'", "enter", "enter",
+        *":active_color='#2B5B84'", "enter", "enter",
         *":output_color='#E07A5F'", "enter", "enter",
         "esc", "q", "q",
     ])
@@ -2220,7 +2220,7 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     keys2 = iter([
         ":",
         *":output_color = default", "enter", "enter",
-        *":active_table_color = default", "enter", "enter",
+        *":active_color = default", "enter", "enter",
         *":banner_text_color = default", "enter", "enter",
         *":banner_color = '#1E3A5F'", "enter", "enter",
         *":banner_color = 'nope'", "enter", "enter",
@@ -2241,7 +2241,7 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     cfg_after = cfg.read_text(encoding="utf-8")
     assert "banner_color" not in cfg_after
     assert "banner_text_color" not in cfg_after
-    assert "active_table_color" not in cfg_after
+    assert "active_color" not in cfg_after
 
 
 def test_shell_history_command_reads_histfile(tmp_path, monkeypatch):

@@ -738,5 +738,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :browse_color, :help, :q)"
+        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :output_color, :browse_color, :help, :q)"
     )

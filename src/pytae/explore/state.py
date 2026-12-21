@@ -85,7 +85,7 @@ class _ExploreState:
     quit_confirm: bool = False
     banner_color: str | None = None
     banner_text_color: str | None = None
-    active_table_color: str | None = None
+    active_color: str | None = None
     output_color: str | None = None
     browse_color: str | None = None
     vars_mode: bool = False

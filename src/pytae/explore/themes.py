@@ -56,14 +56,14 @@ def _parse_hex_color(value: str) -> tuple[str, tuple[int, int, int]] | None:
 def _build_banner_styles(
     banner_color: str | None,
     banner_text_color: str | None = None,
-    active_table_color: str | None = None,
+    active_color: str | None = None,
     output_color: str | None = None,
     browse_color: str | None = None,
 ) -> _BannerStyles:
-    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, ``:active_table_color``, ``:output_color``, and ``:browse_color``."""
+    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, ``:active_color``, ``:output_color``, and ``:browse_color``."""
     parsed_bg = _parse_hex_color(banner_color) if banner_color else None
     parsed_fg = _parse_hex_color(banner_text_color) if banner_text_color else None
-    parsed_act = _parse_hex_color(active_table_color) if active_table_color else None
+    parsed_act = _parse_hex_color(active_color) if active_color else None
     parsed_out = _parse_hex_color(output_color) if output_color else None
     parsed_brw = _parse_hex_color(browse_color) if browse_color else None
     if parsed_bg is None and parsed_fg is None and parsed_act is None and parsed_out is None and parsed_brw is None:
@@ -239,7 +239,7 @@ def _default_config_path() -> Path:
 def _load_banner_config(
     path: Path | None,
 ) -> tuple[str | None, str | None, str | None, str | None, str | None]:
-    """Load persisted ``(banner_color, banner_text_color, active_table_color, output_color, browse_color)`` from ``config.json``."""
+    """Load persisted ``(banner_color, banner_text_color, active_color, output_color, browse_color)`` from ``config.json``."""
     if path is None or not path.is_file():
         return None, None, None, None, None
     bg_c: str | None = None
@@ -260,7 +260,7 @@ def _load_banner_config(
                 parsed = _parse_hex_color(raw_fg)
                 if parsed is not None:
                     fg_c = parsed[0]
-            raw_act = data.get("active_table_color")
+            raw_act = data.get("active_color")
             if isinstance(raw_act, str):
                 parsed = _parse_hex_color(raw_act)
                 if parsed is not None:
@@ -283,12 +283,12 @@ def _load_banner_config(
 def _save_banner_config(
     banner_color: str | None,
     banner_text_color: str | None,
-    active_table_color: str | None,
+    active_color: str | None,
     path: Path | None,
     output_color: str | None = None,
     browse_color: str | None = None,
 ) -> None:
-    """Persist ``banner_color``, ``banner_text_color``, ``active_table_color``, ``output_color``, and ``browse_color`` atomically."""
+    """Persist ``banner_color``, ``banner_text_color``, ``active_color``, ``output_color``, and ``browse_color`` atomically."""
     if path is None:
         return
     try:
@@ -303,7 +303,7 @@ def _save_banner_config(
         for k_cfg, v_cfg in (
             ("banner_color", banner_color),
             ("banner_text_color", banner_text_color),
-            ("active_table_color", active_table_color),
+            ("active_color", active_color),
             ("output_color", output_color),
             ("browse_color", browse_color),
         ):

@@ -351,7 +351,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             (":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
             (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
             (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
-            (":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
+            (":active_color = '#HEX'", "Set active tab pill background color ('default' for auto shade)"),
             (":output_color = '#HEX'", "Set > output tab pill background color ('default' is #000000)"),
             (":browse_color = '#HEX'", "Set browse/ tab pill background color ('default' is #000000)"),
             (":help", "Show this terminal help"),

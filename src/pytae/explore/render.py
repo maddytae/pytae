@@ -284,7 +284,7 @@ def render_frame(
 
     # 1. Header Banner
     banner_styles = _build_banner_styles(
-        st.banner_color, st.banner_text_color, st.active_table_color, st.output_color, st.browse_color
+        st.banner_color, st.banner_text_color, st.active_color, st.output_color, st.browse_color
     )
     table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
     table_focused = table_pane_focused and st.grid_cursor_visible

@@ -146,7 +146,7 @@ def explore_dataframe(
     (
         initial_banner_color,
         initial_banner_text_color,
-        initial_active_table_color,
+        initial_active_color,
         initial_output_color,
         initial_browse_color,
     ) = _load_banner_config(resolved_config_path)
@@ -171,7 +171,7 @@ def explore_dataframe(
         notice_msg="",
         banner_color=initial_banner_color,
         banner_text_color=initial_banner_text_color,
-        active_table_color=initial_active_table_color,
+        active_color=initial_active_color,
         output_color=initial_output_color,
         browse_color=initial_browse_color,
         config_path=resolved_config_path,
