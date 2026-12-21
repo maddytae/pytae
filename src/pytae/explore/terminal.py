@@ -183,6 +183,7 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
                 b"P": "down",
                 b"M": "right",
                 b"K": "left",
+                b"\x0f": "shift_tab",  # Shift+Tab scan code (0x00 0x0F) on Windows console / Git Bash
                 b"I": "page_up",
                 b"Q": "page_down",
                 b"G": "home",
@@ -193,6 +194,23 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
         if ch in (b"\r", b"\n"):
             return "enter"
         if ch == b"\x1b":
+            if msvcrt.kbhit():
+                first_b = msvcrt.getch().decode("latin1", "replace")
+                if first_b == "[":
+                    seq_chars = ["["]
+                    for _ in range(24):
+                        if not msvcrt.kbhit():
+                            break
+                        nxt = msvcrt.getch().decode("latin1", "replace")
+                        seq_chars.append(nxt)
+                        if "@" <= nxt <= "~":
+                            break
+                    seq = "".join(seq_chars)
+                elif first_b == "O" and msvcrt.kbhit():
+                    seq = "O" + msvcrt.getch().decode("latin1", "replace")
+                else:
+                    seq = first_b
+                return _decode_escape_seq(seq)
             return "esc"
         if ch == b"\x03":
             return "ctrl_c"
