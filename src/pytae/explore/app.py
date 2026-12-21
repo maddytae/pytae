@@ -208,7 +208,28 @@ def explore_dataframe(
         get_key = input_fn
 
     st.is_tty_input = input_fn is None
+    _cleanup_done = False
+    _prev_sig_handlers: dict[int, Any] = {}
+
+    def _cleanup_terminal() -> None:
+        nonlocal _cleanup_done
+        if _cleanup_done:
+            return
+        _cleanup_done = True
+        try:
+            sys.stdout.write("\x1b[?25h\x1b[?1049l")
+            sys.stdout.flush()
+        except OSError:
+            pass
+        try:
+            restore_tty()
+        except Exception:
+            pass
+
     if st.is_tty_input:
+        import atexit
+        import signal
+
         def _live_render() -> None:
             ts = shutil.get_terminal_size((80, 24))
             tw = max(40, ts.columns)
@@ -221,6 +242,34 @@ def explore_dataframe(
                 pass
 
         st.render_cb = _live_render
+        atexit.register(_cleanup_terminal)
+        for _sig_name in ("SIGTERM", "SIGHUP"):
+            _sig = getattr(signal, _sig_name, None)
+            if _sig is not None:
+                try:
+                    _prev_sig_handlers[_sig] = signal.getsignal(_sig)
+
+                    def _on_exit_sig(_signum: int, _frame: Any, _s: int = _sig) -> None:
+                        _cleanup_terminal()
+                        raise SystemExit(128 + _s)
+
+                    signal.signal(_sig, _on_exit_sig)
+                except (ValueError, OSError):
+                    pass
+        _sig_winch = getattr(signal, "SIGWINCH", None)
+        if _sig_winch is not None:
+            try:
+                _prev_sig_handlers[_sig_winch] = signal.getsignal(_sig_winch)
+
+                def _on_winch(_signum: int, _frame: Any) -> None:
+                    try:
+                        _live_render()
+                    except Exception:
+                        pass
+
+                signal.signal(_sig_winch, _on_winch)
+            except (ValueError, OSError):
+                pass
 
     try:
         sys.stdout.write("\x1b[?1049h\x1b[2J\x1b[?25l")
@@ -328,9 +377,14 @@ def explore_dataframe(
     finally:
         if resolved_hist_path is not None and (len(st.cmd_history) != initial_hist_len or st.cmd_history):
             _save_cmd_history(st.cmd_history, resolved_hist_path)
-        try:
-            sys.stdout.write("\x1b[?25h\x1b[?1049l")
-            sys.stdout.flush()
-        except OSError:
-            pass
-        restore_tty()
+        if st.is_tty_input:
+            import atexit
+            import signal
+
+            atexit.unregister(_cleanup_terminal)
+            for _s, _prev in _prev_sig_handlers.items():
+                try:
+                    signal.signal(_s, _prev)
+                except (ValueError, OSError):
+                    pass
+        _cleanup_terminal()

@@ -110,6 +110,33 @@ _VENV_SWITCH_RE = re.compile(
 )
 
 
+_INTERACTIVE_BARE_CMDS = frozenset(
+    {
+        "vi", "vim", "nvim", "nano", "emacs", "less", "more", "top", "htop", "ssh", "man",
+        "python", "python3", "ipython", "node", "bash", "zsh", "sh", "pwsh", "powershell", "cmd",
+    }
+)
+_INTERACTIVE_PREFIX_RE = re.compile(r"^(?:vi|vim|nvim|nano|emacs|less|more|ssh|man|sftp)\s+", re.IGNORECASE)
+
+
+def _is_interactive_shell_cmd(cmd: str) -> bool:
+    """Return True for commands that require a full interactive TTY rather than `stdin=DEVNULL`."""
+    stripped = cmd.strip()
+    if not stripped:
+        return False
+    first = stripped.split()[0].lower()
+    if stripped.lower() == first and first in _INTERACTIVE_BARE_CMDS:
+        return True
+    if _INTERACTIVE_PREFIX_RE.match(stripped):
+        return True
+    if re.match(r"^git\s+commit(?:\s|$)", stripped, re.IGNORECASE) and not re.search(
+        r"(?:^|\s)(?:-m|--message|-F|--file|--no-edit|--amend\s+--no-edit)(?:\s|=|$)",
+        stripped,
+    ):
+        return True
+    return False
+
+
 def _terminate_proc_tree(proc: subprocess.Popen[str]) -> None:
     """Terminate a spawned shell command and all of its child processes."""
     import signal
@@ -164,6 +191,8 @@ def _run_shell_cmd(
         return [], ""
     if _VENV_SWITCH_RE.match(cmd):
         return [], "Switch virtualenvs before launching pytae -i (or run <venv>/python directly)."
+    if _is_interactive_shell_cmd(cmd):
+        return [], f"Interactive command ('{cmd}') — run in your external terminal."
     m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
     if m_hist:
         limit = min(max(1, int(m_hist.group(1))), 5_000) if m_hist.group(1) else 50

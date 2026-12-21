@@ -274,11 +274,10 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
 
 
 def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
-    """Run a shell command with live line-by-line streaming into `>` and Ctrl+c cancel."""
+    """Run a shell command silently, streaming output directly into `>` with Ctrl+c cancel."""
     on_update = None
     if st.render_cb is not None:
-        st.notice_msg = f"Running: {label} (Ctrl+c to cancel)"
-        st.render_cb()
+        st.notice_msg = ""
 
         def _on_update(partial_lines: list[str]) -> None:
             body = "\n".join(partial_lines)
@@ -288,7 +287,6 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
                 last_r = out_df.height - 1
                 st.selected_row_idx = last_r
                 st.row_offset = last_r
-            st.notice_msg = f"Running: {label} (Ctrl+c to cancel)"
             st.render_cb()
 
         on_update = _on_update
@@ -297,8 +295,6 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
         on_update=on_update,
         check_cancel=_poll_ctrl_c if st.is_tty_input else None,
     )
-    if st.notice_msg.startswith("Running: "):
-        st.notice_msg = ""
     if not sh_lines and not sh_notice:
         return
     if sh_lines and sh_notice:

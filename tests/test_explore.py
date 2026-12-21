@@ -3563,6 +3563,60 @@ def test_explore_default_shell_mode_and_dynamic_prompt(capsys, tmp_path, monkeyp
     assert "pytae>" in plain
 
 
+def test_shell_streaming_ansi_strip_and_guards():
+    """Verify streaming updates, ANSI stripping, Ctrl+c cancel, venv guard, and interactive cmd guard."""
+    import sys
+
+    from pytae.explore.execution import _run_shell_cmd
+
+    # Venv switch guard notice
+    lines_v, notice_v = _run_shell_cmd("!deactivate")
+    assert lines_v == [] and "Switch virtualenvs before launching" in notice_v
+
+    # Interactive command guardrails
+    lines_i, notice_i = _run_shell_cmd("!vim test.py")
+    assert lines_i == [] and "Interactive command" in notice_i
+    lines_g, notice_g = _run_shell_cmd("!git commit")
+    assert lines_g == [] and "Interactive command" in notice_g
+    lines_p, notice_p = _run_shell_cmd("!python")
+    assert lines_p == [] and "Interactive command" in notice_p
+
+    # ANSI escape stripping + streaming callback
+    py_exe = sys.executable
+    seen_updates: list[list[str]] = []
+    cmd = f'!{py_exe} -c "import time; print(\'\\x1b[32mline1\\x1b[0m\'); time.sleep(0.15); print(\'line2\')"'
+    out_lines, notice_ok = _run_shell_cmd(cmd, on_update=lambda snap: seen_updates.append(snap))
+    assert notice_ok == ""
+    assert out_lines == ["line1", "line2"]
+    assert all("\x1b[" not in ln for ln in out_lines)
+
+    # Ctrl+c cancellation terminates running command cleanly
+    cancel_calls = 0
+
+    def _cancel_after_tick() -> bool:
+        nonlocal cancel_calls
+        cancel_calls += 1
+        return cancel_calls >= 3
+
+    _, notice_c = _run_shell_cmd(f'!{py_exe} -c "import time; time.sleep(10)"', check_cancel=_cancel_after_tick)
+    assert notice_c.startswith("Cancelled:")
+
+
+def test_browse_color_config_and_black_defaults(capsys, tmp_path):
+    """Verify browse/ and > default to #000000 and :browse_color persists in config.json."""
+    cfg = tmp_path / "config.json"
+    keys = iter([
+        ":",
+        *":browse_color='#2B5B84'", "enter", "enter",
+        "esc", "q", "q",
+    ])
+    explore_dataframe(pl.DataFrame({"a": [1]}), title="t1", input_fn=lambda: next(keys), config_path=cfg)
+    out = capsys.readouterr().out
+    assert "\x1b[1;97;48;2;43;91;132m browse/ \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert "#2B5B84" in cfg.read_text(encoding="utf-8")
+
+
 
 
 
