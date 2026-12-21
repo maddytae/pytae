@@ -176,13 +176,57 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             detected_sep = _sniff_csv_sep(target)
             if detected_sep is not None:
                 source_opts["sep"] = detected_sep
-        if st.render_cb is not None:
-            st.notice_msg = f"Opening {target.name}..."
-            st.render_cb()
-        try:
-            df = _reload_source_df(str(target.resolve()), source_opts or None)
-            st.notice_msg = ""
-        except Exception as exc:
+        import threading
+        import time
+
+        from .execution import _poll_ctrl_c
+
+        load_res: dict[str, Any] = {}
+
+        def _worker() -> None:
+            try:
+                load_res["df"] = _reload_source_df(str(target.resolve()), source_opts or None)
+            except Exception as exc_w:
+                load_res["exc"] = exc_w
+
+        wt = threading.Thread(target=_worker, daemon=True)
+        wt.start()
+        start_t = time.monotonic()
+        last_sec = -1
+        cancelled = False
+        while wt.is_alive():
+            try:
+                if st.is_tty_input and _poll_ctrl_c():
+                    cancelled = True
+                    break
+                elapsed = time.monotonic() - start_t
+                if st.render_cb is not None and elapsed >= 0.2:
+                    cur_sec = int(elapsed)
+                    if cur_sec != last_sec:
+                        last_sec = cur_sec
+                        st.notice_msg = (
+                            f"Opening {target.name}... {cur_sec}s (Ctrl+c to preview)"
+                            if cur_sec >= 1
+                            else f"Opening {target.name}..."
+                        )
+                        st.render_cb()
+                wt.join(timeout=0.05)
+            except KeyboardInterrupt:
+                cancelled = True
+                break
+        if cancelled:
+            if _is_binary_file(target):
+                from .execution import _text_to_output_df
+
+                sz = _format_mem_size(file_size) if file_size else "?"
+                msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
+                st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
+                st.notice_msg = msg
+                return
+            preview_only = True
+            fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} (cancelled table load)"
+        elif "exc" in load_res:
+            exc = load_res["exc"]
             if _is_binary_file(target):
                 from .execution import _text_to_output_df
 
@@ -196,6 +240,9 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
                 fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} ({_err_line(exc)})"
             else:
                 fallback_notice = f"Opened as text ({_err_line(exc)})"
+        else:
+            df = load_res.get("df")
+            st.notice_msg = ""
         if df is not None:
             base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
             if base[0].isdigit():
