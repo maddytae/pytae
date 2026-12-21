@@ -336,7 +336,7 @@ class CsvReader:
                         separator=self.sep,
                         columns=columns,
                         n_rows=nrows,
-                        encoding=self.encoding or "utf8-lossy",
+                        encoding=self.encoding or "utf8",
                         null_values=null_vals,
                         truncate_ragged_lines=True,
                         infer_schema=False,

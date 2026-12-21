@@ -177,12 +177,66 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
             st.notice_msg = f"Ran '{buf.name}' -> '>' ({res_df.shape[0]:,}x{res_df.shape[1]})"
             return
         if buf.lang == "sh":
+            import os
+            import shutil
+            import sys
+            import tempfile
+
+            tmp_sh: Path | None = None
+            if buf.path:
+                run_sh = Path(buf.path).resolve()
+                if buf.dirty:
+                    buf.save()
+            else:
+                fd, raw_tmp = tempfile.mkstemp(prefix="pytae_run_", suffix=".sh")
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(buf.text)
+                tmp_sh = Path(raw_tmp)
+                run_sh = tmp_sh
+            shell_exe = shutil.which("bash") or (shutil.which("sh") if sys.platform != "win32" else None)
+            if not shell_exe:
+                if tmp_sh is not None:
+                    tmp_sh.unlink(missing_ok=True)
+                st.notice_msg = "bash not found on PATH — run .sh from Git Bash"
+                return
             st.last_source_tab = buf.name
             st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
-            _run_shell_streaming(st, f"!{code}", f":run {buf.name}")
+            try:
+                _run_shell_streaming(st, f'!"{shell_exe}" "{run_sh}"', f":run {buf.name}", tmp_path=tmp_sh)
+            finally:
+                if tmp_sh is not None and st.bg_job is None:
+                    tmp_sh.unlink(missing_ok=True)
+            return
+        ext_low = Path(buf.name).suffix.lower()
+        if ext_low in (".bat", ".cmd"):
+            import os
+            import sys
+            import tempfile
+
+            if sys.platform != "win32":
+                st.notice_msg = f"{ext_low} scripts run on Windows only"
+                return
+            tmp_bat: Path | None = None
+            if buf.path:
+                run_bat = Path(buf.path).resolve()
+                if buf.dirty:
+                    buf.save()
+            else:
+                fd, raw_tmp = tempfile.mkstemp(prefix="pytae_run_", suffix=ext_low)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(buf.text)
+                tmp_bat = Path(raw_tmp)
+                run_bat = tmp_bat
+            st.last_source_tab = buf.name
+            st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
+            try:
+                _run_shell_streaming(st, f'!cmd /c "{run_bat}"', f":run {buf.name}", tmp_path=tmp_bat)
+            finally:
+                if tmp_bat is not None and st.bg_job is None:
+                    tmp_bat.unlink(missing_ok=True)
             return
         if buf.lang != "py":
-            st.notice_msg = "Run supports .py, .sql, and .sh files"
+            st.notice_msg = "Run supports .py, .sql, .sh, .bat, and .cmd files"
             return
         import sys
         import tempfile
@@ -370,18 +424,9 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
         else:
             st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
-    elif key == "\x02":  # Ctrl-B: toggle `browse/` folder browser tab
-        from .browser import toggle_browse_tab
-
-        toggle_browse_tab(st)
-    elif key == "\x0f":  # Ctrl-O: switch to `>` output tab
+    elif key == "\x0f":  # Ctrl-O: switch to `>` output tab (kept for direct unit tests)
         st.last_source_tab = buf.name
         st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
-    elif key == "\x0c":  # Ctrl-L: Variables HUD
-        st.cmd_pane_open = True
-        st.cmd_mode = False
-        st.vars_mode = True
-        st.grid_cursor_visible = False
     elif key == "esc":  # Esc: focus `:` Terminal (keeps `:` free for Python syntax)
         st.cmd_mode = True
         st.cmd_pane_open = True

@@ -159,6 +159,32 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             b.expanded.add(resolved)
         b.refresh()
         return
+    resolved_path = target.resolve()
+    resolved_str = str(resolved_path)
+    # Reuse already-open editor tab instead of creating a duplicate or clobbering unsaved edits.
+    for ed_k, ed_v in st.tab_editors.items():
+        if ed_v.path == resolved_str:
+            st.activate_tab(ed_k, restore_view=True, update_target=False, clear_selection=True)
+            st.cmd_mode = False
+            st.vars_mode = False
+            st.grid_cursor_visible = True
+            return
+    # Check if this file is already open as a table tab.
+    existing_tbl: str | None = None
+    for t_k, src_p in st.tab_sources.items():
+        if src_p and not src_p.startswith("sample:") and "://" not in src_p:
+            try:
+                if Path(src_p).resolve() == resolved_path:
+                    existing_tbl = t_k
+                    break
+            except OSError:
+                continue
+    if existing_tbl is not None and not st.is_source_stale(existing_tbl, throttle_sec=0.0):
+        st.activate_tab(existing_tbl, restore_view=True, update_target=True, clear_selection=True)
+        st.cmd_mode = False
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+        return
     ext = target.suffix.lower()
     fallback_notice = ""
     preview_only = False
@@ -260,18 +286,21 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             df = load_res.get("df")
             st.notice_msg = ""
         if df is not None:
-            base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
-            if base[0].isdigit():
-                base = f"t_{base}"
-            tab_n = base
-            idx = 2
-            while tab_n in st.tab_frames or tab_n == _OUTPUT_TAB:
-                tab_n = f"{base}_{idx}"
-                idx += 1
+            if existing_tbl is not None:
+                tab_n = existing_tbl
+            else:
+                base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
+                if base[0].isdigit():
+                    base = f"t_{base}"
+                tab_n = base
+                idx = 2
+                while tab_n in st.tab_frames or tab_n == _OUTPUT_TAB:
+                    tab_n = f"{base}_{idx}"
+                    idx += 1
             st.set_tab_df(
                 tab_n,
                 df,
-                source_path=str(target.resolve()),
+                source_path=resolved_str,
                 source_opts=source_opts,
                 clear_formats=True,
                 save_current=True,
@@ -401,20 +430,10 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
         b.refresh()
     elif key in ("enter", "right", "l"):
         _open_selected_entry(st, b)
-    elif key == "\x02":  # Ctrl-B: toggle `browse/` <-> previous tab
-        toggle_browse_tab(st)
-    elif key == "\x0f":  # Ctrl-O: toggle `>` output tab
-        st.last_source_tab = b.name
-        st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
     elif key in (":", "esc"):
         st.cmd_mode = True
         st.cmd_pane_open = True
         st.vars_mode = False
-        st.grid_cursor_visible = False
-    elif key == "\x0c":  # Ctrl-L: Variables HUD
-        st.cmd_pane_open = True
-        st.cmd_mode = False
-        st.vars_mode = True
         st.grid_cursor_visible = False
     elif key in ("q", "Q"):
         st.quit_confirm = True

@@ -317,11 +317,20 @@ pytae> :active_color = default
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
-| **Tabs** | `Shift+Tab` | Cycle real tabs (left → right) |
-| | `T` | Jump directly to an open table by name |
-| | `Ctrl+o` | Toggle `>` output tab |
-| | `Ctrl+x` | Close active table/editor/browse tab (or clear `>` output tab) & release RAM |
-| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
+| **Tabs & Panes** | `Shift+Tab` | Cycle all upper-pane tabs left → right (`browse/` → tables/editors → `>` → `browse/`) |
+| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed) |
+| | `Ctrl+o` | Focus **`>`** output tab |
+| | `Ctrl+t` | Open & focus **Terminal** (`:` also works outside editor) |
+| | `Ctrl+l` | Focus **Items** HUD — instant switcher for open tabs & `%py` vars (`↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete; never reloads from disk) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Items → Terminal |
+| | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Item |
+| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or open file (reuses already-open tab: tables auto-reload in place only if changed on disk; editors keep unsaved edits; auto-sniffs `\|` / `;` / `\t` on `.csv`; `Ctrl+c` opens 500-line preview) |
+| | `Bksp` / `h` / `←` | Collapse folder / jump to parent |
+| | `0` / `.` | Collapse all folders / toggle dotfiles |
+| **Editor** | `Ctrl+s` / `Ctrl+d` | Save file / run `.py`, `.sql`, `.sh`, `.bat`, `.cmd` (`.py`/`.sh`/`.bat`/`.cmd` stream live to `>`) |
+| | `Ctrl+a` / `:y [a-b\|*]` | Copy all code / yank line range (no line numbers) |
+| | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
@@ -344,9 +353,9 @@ pytae> :active_color = default
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `:` | Open / focus `pytae>` Terminal + `Variables` HUD |
-| | `2xEnter` / `Ctrl+d` | Execute command |
-| | `Ctrl+w` | Focus Table (keep split & draft open) |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default shell mode with OS prompt; `:pytae` ↔ `:sh`) + **Items** HUD |
+| | `Enter` (`sh`) / `2xEnter` (`pytae>`) | Execute command (background streaming into `>`, `Running... Ns` timer) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Items → Terminal |
 | | `Ctrl+r` | Reverse history search |
-| | `Ctrl+c` | Clear draft / cancel submode (never exits) |
+| | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |
 | **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |

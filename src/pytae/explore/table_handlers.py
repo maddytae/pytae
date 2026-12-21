@@ -6,7 +6,6 @@ from collections.abc import Callable
 
 import polars as pl
 
-from .browser import toggle_browse_tab
 from .formatting import (
     _apply_display_format_for_copy,
     _apply_quick_filters_and_sort,
@@ -197,9 +196,7 @@ def handle_table_key(
             update_target=False,
             clear_selection=True,
         )
-    elif key == "\x02":  # Ctrl-B: toggle `browse/` folder browser tab
-        toggle_browse_tab(st)
-    elif key == "\x0f":  # Ctrl-O: toggle `>` output tab
+    elif key == "\x0f":  # Ctrl-O: switch to `>` output tab (kept for direct unit tests)
         if st.title == _OUTPUT_TAB:
             if real_tabs:
                 st.save_current_view()

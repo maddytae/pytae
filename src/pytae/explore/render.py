@@ -566,7 +566,7 @@ def render_frame(
             ("Tab", "Indent"),
             ("Ctrl+s", "Save"),
         ])
-        if ed_lang in ("py", "sql", "sh"):
+        if ed_lang in ("py", "sql", "sh") or st.title.lower().endswith((".bat", ".cmd")):
             ribbon_items.append(("Ctrl+d", "Run"))
         ribbon_items.extend([
             ("Ctrl+a", "Copy All"),
