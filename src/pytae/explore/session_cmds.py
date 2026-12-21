@@ -11,7 +11,7 @@ from typing import Any
 import polars as pl
 
 from .execution import _reload_source_df, _text_to_output_df
-from .formatting import _apply_quick_filters_and_sort
+from .formatting import _apply_quick_filters_and_sort, _default_clipboard_copy
 from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB
@@ -624,6 +624,39 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         st.notice_msg = f"Saved '{Path(saved_p).name}'"
         return True
 
+    if flat_expr == ":y" or flat_expr.startswith(":y "):
+        arg = flat_expr[len(":y") :].strip()
+        target_ed = st.title if st.title in st.tab_editors else st.last_editor_tab
+        if not target_ed or target_ed not in st.tab_editors:
+            raise ValueError("No open editor tab to copy from")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        buf = st.tab_editors[target_ed]
+        n_lines = len(buf.lines)
+        if not arg:
+            text_out = buf.lines[buf.cursor_row]
+            label = f"Copied line {buf.cursor_row + 1}"
+        elif arg == "*":
+            text_out = buf.text
+            label = f"Copied all ({n_lines} line(s))"
+        else:
+            m_rng = re.match(r"^(\d+)(?:\s*-\s*(\d+))?$", arg)
+            if m_rng is None:
+                raise ValueError("Usage: :y [line | start-end | *]")
+            a = int(m_rng.group(1))
+            b = int(m_rng.group(2)) if m_rng.group(2) is not None else a
+            if a > b:
+                a, b = b, a
+            lo = max(1, min(a, n_lines))
+            hi = max(1, min(b, n_lines))
+            text_out = "\n".join(buf.lines[lo - 1 : hi])
+            label = f"Copied line {lo}" if lo == hi else f"Copied lines {lo}-{hi}"
+        if _default_clipboard_copy(text_out):
+            st.notice_msg = label
+        else:
+            st.notice_msg = "Clipboard unavailable"
+        return True
+
     if flat_expr == ":run" or flat_expr.startswith(":run "):
         from .editor import EditorBuffer, run_editor_buffer
 
@@ -658,5 +691,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :edit, :run, :sh, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
+        "(available: :tables, :load, :edit, :run, :w, :y [line|a-b|*], :sh, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
     )

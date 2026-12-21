@@ -317,6 +317,7 @@ def render_frame(
             theme,
             base_row=2,
             focused=table_pane_focused,
+            show_line_numbers=st.editor_line_numbers,
         )
         for el in ed_lines:
             out.append(f"{el}\n")
@@ -480,8 +481,8 @@ def render_frame(
             ("Arrows", "Move"),
             ("Tab", "Indent"),
             ("Ctrl+s", "Save"),
-            ("Ctrl+Space", "Select"),
-            ("Ctrl+a/c", "Copy"),
+            ("Ctrl+a", "Copy All"),
+            ("Ctrl+n", "Toggle Line Numbers"),
             ("Ctrl+d", "Run"),
             ("Ctrl+o", "Output"),
             ("Esc", "Terminal"),

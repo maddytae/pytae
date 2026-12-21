@@ -1882,7 +1882,7 @@ def test_decode_escape_seq_csi_ss3_and_sgr_mouse():
     assert _decode_escape_seq("[9;2u") == "shift_tab"
 
     # Unknown escapes (Shift+Arrows, Ctrl+Arrows, SGR mouse, etc.) are safely ignored (never close `:`)
-    assert _decode_escape_seq("[1;2A") == "shift_up"
+    assert _decode_escape_seq("[1;2A") == ""
     assert _decode_escape_seq("[<65;10;5M") == ""
     assert _decode_escape_seq("[999~") == ""
     assert _decode_escape_seq("[1;5D") == ""
@@ -3333,41 +3333,42 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
     assert copied_ed == [buf.text]
     assert "│" not in copied_ed[0]
 
-    # Shift+Arrow selects partial code and Ctrl+c copies only the selection
-    buf.cursor_row, buf.cursor_col = 0, 0
-    for _ in range(3):
-        handle_editor_key(st, buf, "shift_right", 10)
-    copied_sel: list[str] = []
-    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_sel.append(txt), True)[1])
-    assert copied_sel == ["def"]
-    buf.sel_anchor = None
-
-    # Render shows line numbers & syntax highlighting
-    ed_lines, cur_seq = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True)
+    # Render shows line numbers & syntax highlighting (ON by default)
+    ed_lines, cur_seq = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True, show_line_numbers=True)
     plain = _strip_ansi("\n".join(ed_lines))
     assert "  1 │ def f():" in plain
     assert "  2 │     return 1" in plain
     assert "\x1b[" in cur_seq
 
-    # Multi-line Shift+Down selection highlights and copies full lines (no line numbers)
-    buf.lines = ["line1", "line2", "line3"]
-    buf.cursor_row, buf.cursor_col, buf.sel_anchor, buf.mark_active = 0, 2, None, False
-    handle_editor_key(st, buf, "shift_down", 10)
-    handle_editor_key(st, buf, "shift_down", 10)
-    copied_multi: list[str] = []
-    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_multi.append(txt), True)[1])
-    assert copied_multi == ["line1\nline2\nline3"]
+    # Ctrl+n toggles gutter off/on so OS mouse drag grabs pure code
+    handle_editor_key(st, buf, "\x0e", 10)
+    assert st.editor_line_numbers is False
+    ed_no_num, _ = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True, show_line_numbers=False)
+    plain_no_num = _strip_ansi("\n".join(ed_no_num))
+    assert "│" not in plain_no_num
+    assert plain_no_num.startswith("def f():")
+    handle_editor_key(st, buf, "\x0e", 10)
+    assert st.editor_line_numbers is True
 
-    # Terminal-independent Ctrl+Space mark + plain Arrows + Ctrl+c multi-line copy
-    buf.cursor_row, buf.cursor_col = 0, 0
-    handle_editor_key(st, buf, "\x00", 10)
-    assert buf.mark_active is True
-    handle_editor_key(st, buf, "down", 10)
-    handle_editor_key(st, buf, "end", 10)
-    copied_mark: list[str] = []
-    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_mark.append(txt), True)[1])
-    assert copied_mark == ["line1\nline2"]
-    assert buf.mark_active is False and buf.sel_anchor is None
+    # :y [line | start-end | *] copies pure code lines
+    yanked: list[str] = []
+    import pytae.explore.session_cmds as _sc
+
+    orig_copy = _sc._default_clipboard_copy
+    _sc._default_clipboard_copy = lambda txt: (yanked.append(txt), True)[1]
+    try:
+        buf.lines = ["line1", "line2", "line3"]
+        buf.cursor_row = 1
+        _exec_session_cmd(st, ":y", ":y")
+        assert yanked[-1] == "line2"
+        _exec_session_cmd(st, ":y 1-2", ":y 1-2")
+        assert yanked[-1] == "line1\nline2"
+        _exec_session_cmd(st, ":y 3", ":y 3")
+        assert yanked[-1] == "line3"
+        _exec_session_cmd(st, ":y *", ":y *")
+        assert yanked[-1] == "line1\nline2\nline3"
+    finally:
+        _sc._default_clipboard_copy = orig_copy
 
     # Execute script creating a new table tab from live `sales` (locals like `i` must NOT leak to `st.py_ns`)
     buf.lines = [
@@ -3380,6 +3381,28 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
     assert "doubled" in st.tab_frames
     assert st.tab_frames["doubled"]["amt2"].to_list() == [20, 40]
     assert "i" not in st.py_ns
+
+    # Ctrl+o from editor -> `>` -> Ctrl+o returns to the exact editor tab
+    from pytae.explore.table_handlers import handle_table_key
+
+    handle_editor_key(st, buf, "\x0f", 10)
+    assert st.title == ">"
+    handle_table_key(
+        st, "\x0f",
+        visible_data_rows=5, visible_cols=2, max_row_offset=0, max_notice_lines=1,
+        term_w=100, term_h=24, copy_fn=lambda _: True, max_copy_rows=100,
+    )
+    assert st.title == "calc.py"
+
+    # Ctrl+d in `>` also jumps right back to the editor tab it was run from
+    handle_editor_key(st, buf, "\x0f", 10)
+    assert st.title == ">"
+    handle_table_key(
+        st, "\x04",
+        visible_data_rows=5, visible_cols=2, max_row_offset=0, max_notice_lines=1,
+        term_w=100, term_h=24, copy_fn=lambda _: True, max_copy_rows=100,
+    )
+    assert st.title == "calc.py"
 
     # :run also works directly by tab name
     _exec_session_cmd(st, ":run calc.py", ":run calc.py")

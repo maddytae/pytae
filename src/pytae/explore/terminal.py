@@ -57,14 +57,6 @@ def _decode_escape_seq(seq: str) -> str:
         return "right"
     if seq in ("[D", "OD"):
         return "left"
-    if seq in ("[1;2A", "[2A", "[a", "O2A"):
-        return "shift_up"
-    if seq in ("[1;2B", "[2B", "[b", "O2B"):
-        return "shift_down"
-    if seq in ("[1;2C", "[2C", "[c", "O2C"):
-        return "shift_right"
-    if seq in ("[1;2D", "[2D", "[d", "O2D"):
-        return "shift_left"
     if seq in ("[Z", "[9;2u"):
         return "shift_tab"
     if seq in ("[5~", "[I"):
@@ -106,10 +98,18 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
         raw_attrs = termios.tcgetattr(fd)
         raw_attrs[0] &= ~getattr(termios, "IXON", 0)
         raw_attrs[3] &= ~getattr(termios, "IEXTEN", 0)
+        vdisable = b"\x00"
+        try:
+            vd_val = os.fpathconf(fd, "PC_VDISABLE")
+            if isinstance(vd_val, int) and 0 <= vd_val <= 255:
+                vdisable = bytes([vd_val])
+        except Exception:
+            if sys.platform == "darwin":
+                vdisable = b"\xff"
         for cc_name in ("VDSUSP", "VSUSP", "VQUIT", "VDISCARD"):
             cc_idx = getattr(termios, cc_name, None)
             if isinstance(cc_idx, int) and cc_idx < len(raw_attrs[6]):
-                raw_attrs[6][cc_idx] = b"\x00"
+                raw_attrs[6][cc_idx] = vdisable
         termios.tcsetattr(fd, termios.TCSADRAIN, raw_attrs)
 
         def _read_key() -> str:

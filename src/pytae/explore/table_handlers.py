@@ -204,6 +204,14 @@ def handle_table_key(
             hide_cursor=True,
             clear_selection=True,
         )
+    elif key == "\x04" and st.title == _OUTPUT_TAB and st.last_source_tab in st.tab_editors:
+        st.save_current_view()
+        st.activate_tab(
+            st.last_source_tab,
+            restore_view=True,
+            update_target=False,
+            clear_selection=True,
+        )
     elif key == "\x0f":  # Ctrl-O: toggle `>` output tab
         if st.title == _OUTPUT_TAB:
             if real_tabs:

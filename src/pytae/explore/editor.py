@@ -63,28 +63,6 @@ class EditorBuffer:
     col_offset: int = 0
     dirty: bool = False
     lang: str = "py"
-    sel_anchor: tuple[int, int] | None = None
-    mark_active: bool = False
-
-    def selection_bounds(self) -> tuple[tuple[int, int], tuple[int, int]] | None:
-        if self.sel_anchor is None:
-            return None
-        cur = (self.cursor_row, self.cursor_col)
-        if self.sel_anchor == cur:
-            return None
-        return (self.sel_anchor, cur) if self.sel_anchor <= cur else (cur, self.sel_anchor)
-
-    def selected_text(self) -> str:
-        bounds = self.selection_bounds()
-        if bounds is None:
-            return ""
-        (r0, c0), (r1, c1) = bounds
-        if r0 == r1:
-            return self.lines[r0][c0:c1]
-        parts = [self.lines[r0][c0:]]
-        parts.extend(self.lines[r0 + 1 : r1])
-        parts.append(self.lines[r1][:c1])
-        return "\n".join(parts)
 
     @property
     def text(self) -> str:
@@ -185,6 +163,7 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
     try:
         if buf.lang == "sql":
             res_df = _run_sql_magic(code, st.tab_frames, st.py_ns)
+            st.last_source_tab = buf.name
             st.set_tab_df(_OUTPUT_TAB, res_df, cmd_label=f":run {buf.name}", activate=True)
             st.notice_msg = f"Ran '{buf.name}' -> '>' ({res_df.shape[0]:,}x{res_df.shape[1]})"
             return
@@ -197,8 +176,10 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
         for tab_n, df_val in assigned_tabs:
             st.set_tab_df(tab_n, df_val, cmd_label="", activate=False)
         if py_out_df is not None:
+            st.last_source_tab = buf.name
             st.set_tab_df(_OUTPUT_TAB, py_out_df, cmd_label=f":run {buf.name}", activate=True)
         elif py_text.strip():
+            st.last_source_tab = buf.name
             st.set_tab_df(
                 _OUTPUT_TAB,
                 _text_to_output_df(py_text.rstrip(), col_name="output"),
@@ -222,12 +203,13 @@ def render_editor_viewport(
     *,
     base_row: int,
     focused: bool,
+    show_line_numbers: bool = True,
 ) -> tuple[list[str], str]:
-    """Render visible editor lines with a line-number gutter; return ``(lines, cursor_seq)``."""
+    """Render visible editor lines with optional line-number gutter; return ``(lines, cursor_seq)``."""
     buf.clamp_cursor()
     total_lines = len(buf.lines)
-    gutter_w = max(3, len(str(total_lines)))
-    prefix_w = gutter_w + 3  # e.g. "  1 │ "
+    gutter_w = max(3, len(str(total_lines))) if show_line_numbers else 0
+    prefix_w = (gutter_w + 3) if show_line_numbers else 0  # e.g. "  1 │ "
     code_w = max(10, term_w - prefix_w)
 
     if buf.cursor_row < buf.row_offset:
@@ -242,33 +224,23 @@ def render_editor_viewport(
         buf.col_offset = buf.cursor_col - code_w + 1
 
     rendered: list[str] = []
-    sel_bounds = buf.selection_bounds()
     for i in range(avail_rows):
         abs_r = buf.row_offset + i
         if abs_r >= total_lines:
-            rendered.append(f"\x1b[2K{' ' * gutter_w} {theme.rule}│\x1b[0m")
+            if show_line_numbers:
+                rendered.append(f"\x1b[2K{' ' * gutter_w} {theme.rule}│\x1b[0m")
+            else:
+                rendered.append("\x1b[2K")
             continue
         raw_line = buf.lines[abs_r]
         vis_raw = raw_line[buf.col_offset : buf.col_offset + code_w]
-        if sel_bounds is not None:
-            (sr0, sc0), (sr1, sc1) = sel_bounds
-            if sr0 <= abs_r <= sr1:
-                s_start = (sc0 if abs_r == sr0 else 0) - buf.col_offset
-                s_end = (sc1 if abs_r == sr1 else len(raw_line)) - buf.col_offset
-                s_start = max(0, min(s_start, len(vis_raw)))
-                s_end = max(s_start, min(s_end, len(vis_raw)))
-                vis_hl = (
-                    highlight_code_line(vis_raw[:s_start], buf.lang)
-                    + f"{theme.block_sel}{vis_raw[s_start:s_end]}\x1b[0m"
-                    + highlight_code_line(vis_raw[s_end:], buf.lang)
-                )
-            else:
-                vis_hl = highlight_code_line(vis_raw, buf.lang)
+        vis_hl = highlight_code_line(vis_raw, buf.lang)
+        if show_line_numbers:
+            num_str = str(abs_r + 1).rjust(gutter_w)
+            num_style = theme.idx_sel if (focused and abs_r == buf.cursor_row) else theme.idx
+            rendered.append(f"\x1b[2K{num_style}{num_str}\x1b[0m {theme.rule}│\x1b[0m {vis_hl}")
         else:
-            vis_hl = highlight_code_line(vis_raw, buf.lang)
-        num_str = str(abs_r + 1).rjust(gutter_w)
-        num_style = theme.idx_sel if (focused and abs_r == buf.cursor_row) else theme.idx
-        rendered.append(f"\x1b[2K{num_style}{num_str}\x1b[0m {theme.rule}│\x1b[0m {vis_hl}")
+            rendered.append(f"\x1b[2K{vis_hl}")
 
     cur_screen_r = base_row + (buf.cursor_row - buf.row_offset)
     cur_screen_c = 1 + prefix_w + (buf.cursor_col - buf.col_offset)
@@ -279,55 +251,7 @@ def render_editor_viewport(
 def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, copy_fn: Any = None) -> None:
     """Handle one keypress while an editor tab is focused."""
     buf.clamp_cursor()
-    if key in ("shift_up", "shift_down"):
-        if buf.sel_anchor is None:
-            buf.sel_anchor = (
-                (buf.cursor_row, 0)
-                if key == "shift_down"
-                else (buf.cursor_row, len(buf.lines[buf.cursor_row]))
-            )
-        if key == "shift_up":
-            buf.cursor_row = max(0, buf.cursor_row - 1)
-        else:
-            buf.cursor_row = min(len(buf.lines) - 1, buf.cursor_row + 1)
-        # Snap selection endpoint to full-line boundaries
-        if buf.cursor_row >= buf.sel_anchor[0]:
-            buf.sel_anchor = (buf.sel_anchor[0], 0)
-            buf.cursor_col = len(buf.lines[buf.cursor_row])
-        else:
-            buf.sel_anchor = (buf.sel_anchor[0], len(buf.lines[buf.sel_anchor[0]]))
-            buf.cursor_col = 0
-        return
-    if key in ("shift_left", "shift_right"):
-        if buf.sel_anchor is None:
-            buf.sel_anchor = (buf.cursor_row, buf.cursor_col)
-        if key == "shift_left":
-            if buf.cursor_col > 0:
-                buf.cursor_col -= 1
-            elif buf.cursor_row > 0:
-                buf.cursor_row -= 1
-                buf.cursor_col = len(buf.lines[buf.cursor_row])
-        elif key == "shift_right":
-            cur_line = buf.lines[buf.cursor_row]
-            if buf.cursor_col < len(cur_line):
-                buf.cursor_col += 1
-            elif buf.cursor_row < len(buf.lines) - 1:
-                buf.cursor_row += 1
-                buf.cursor_col = 0
-        return
-    if key == "\x00":  # Ctrl+Space: toggle universal mark/selection mode (works on every terminal)
-        if buf.mark_active or buf.sel_anchor is not None:
-            buf.mark_active = False
-            buf.sel_anchor = None
-            st.notice_msg = "Selection cleared"
-        else:
-            buf.mark_active = True
-            buf.sel_anchor = (buf.cursor_row, buf.cursor_col)
-            st.notice_msg = "Select ON (arrows to highlight, Ctrl+c to copy, Ctrl+Space to cancel)"
-        return
-    if key in ("up", "down", "left", "right", "home", "end", "page_up", "page_down"):
-        if not buf.mark_active:
-            buf.sel_anchor = None
+    st.notice_msg = ""
     if key == "up":
         buf.cursor_row = max(0, buf.cursor_row - 1)
         buf.clamp_cursor()
@@ -411,23 +335,12 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             st.notice_msg = f"Copied all ({len(buf.lines)} line(s))"
         else:
             st.notice_msg = "Clipboard unavailable"
-    elif key == "ctrl_c":  # Ctrl-C: copy selected code (no line numbers) if selection active
-        sel_txt = buf.selected_text()
-        if sel_txt and copy_fn is not None:
-            if copy_fn(sel_txt):
-                st.notice_msg = f"Copied selection ({len(sel_txt)} chars)"
-            else:
-                st.notice_msg = "Clipboard unavailable"
-            buf.mark_active = False
-            buf.sel_anchor = None
-        elif sel_txt:
-            st.notice_msg = "Clipboard unavailable"
-        else:
-            buf.mark_active = False
-            buf.sel_anchor = None
+    elif key == "\x0e":  # Ctrl-N: toggle line-number gutter ON/OFF
+        st.editor_line_numbers = not st.editor_line_numbers
     elif key in ("\x04", "\x12", "f5"):  # Ctrl-D / Ctrl-R / F5: run script
         run_editor_buffer(st, buf)
     elif key == "\x0f":  # Ctrl-O: switch to `>` output tab
+        st.last_source_tab = buf.name
         st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
     elif key == "\x0c":  # Ctrl-L: Variables HUD
         st.cmd_pane_open = True

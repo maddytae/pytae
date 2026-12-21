@@ -42,6 +42,7 @@ class _ExploreState:
     tab_undo: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     tab_editors: dict[str, Any] = field(default_factory=dict)
     last_editor_tab: str = ""
+    editor_line_numbers: bool = True
     shell_mode: bool = False
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
