@@ -191,6 +191,9 @@ def explore_dataframe(
     st.tab_names.insert(0, "browse/")
     if not real_tab_names:
         st.title = "browse/"
+        if not start_in_cmd:
+            st.cmd_mode = False
+            st.grid_cursor_visible = True
     st.active_tab_idx = st.tab_names.index(st.title)
 
     copy_fn = clipboard_fn or _default_clipboard_copy
@@ -203,6 +206,21 @@ def explore_dataframe(
             return
     else:
         get_key = input_fn
+
+    st.is_tty_input = input_fn is None
+    if st.is_tty_input:
+        def _live_render() -> None:
+            ts = shutil.get_terminal_size((80, 24))
+            tw = max(40, ts.columns)
+            th = max(10, ts.lines)
+            f_out, _, _, _, _ = render_frame(st, tw, th)
+            try:
+                sys.stdout.write(f_out)
+                sys.stdout.flush()
+            except OSError:
+                pass
+
+        st.render_cb = _live_render
 
     try:
         sys.stdout.write("\x1b[?1049h\x1b[2J\x1b[?25l")

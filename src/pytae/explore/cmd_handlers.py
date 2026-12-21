@@ -20,6 +20,7 @@ from .execution import (
     _load_or_eval_tab_rhs,
     _maybe_extract_polars,
     _parse_file_load_rhs,
+    _poll_ctrl_c,
     _run_py_magic,
     _run_shell_cmd,
     _run_sql_magic,
@@ -272,6 +273,36 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
     return False
 
 
+def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
+    """Run a shell command with live line-by-line streaming into `>` and Ctrl+c cancel."""
+    on_update = None
+    if st.render_cb is not None:
+        st.notice_msg = f"Running: {label} (Ctrl+c to cancel)"
+        st.render_cb()
+
+        def _on_update(partial_lines: list[str]) -> None:
+            body = "\n".join(partial_lines)
+            st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(body, col_name="output"), cmd_label=label)
+            st.notice_msg = f"Running: {label} (Ctrl+c to cancel)"
+            st.render_cb()
+
+        on_update = _on_update
+    sh_lines, sh_notice = _run_shell_cmd(
+        sh_cmd,
+        on_update=on_update,
+        check_cancel=_poll_ctrl_c if st.is_tty_input else None,
+    )
+    if not sh_lines and not sh_notice:
+        return
+    if sh_lines and sh_notice:
+        sh_body = "\n".join(sh_lines)
+        st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
+        st.notice_msg = sh_notice
+        return
+    sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
+    st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
+
+
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:reload`, `:watch`, `:drop_derived`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
     flat_expr = _flatten_pipeline_cmd(expr)
@@ -285,12 +316,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         sh_cmd = flat_expr if flat_expr.startswith("!") else f"!{flat_expr}"
-        sh_lines, sh_notice = _run_shell_cmd(sh_cmd)
-        if not sh_lines and not sh_notice:
-            return
-        sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
-        sh_df = _text_to_output_df(sh_body, col_name="output")
-        st.set_tab_df(_OUTPUT_TAB, sh_df, cmd_label=flat_expr)
+        _run_shell_streaming(st, sh_cmd, flat_expr)
         return
     if _exec_session_cmd(st, expr, flat_expr):
         return
@@ -325,12 +351,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if flat_expr.startswith("!"):
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
-        sh_lines, sh_notice = _run_shell_cmd(flat_expr)
-        if not sh_lines and not sh_notice:
-            return
-        sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
-        sh_df = _text_to_output_df(sh_body, col_name="output")
-        st.set_tab_df(_OUTPUT_TAB, sh_df, cmd_label=flat_expr)
+        _run_shell_streaming(st, flat_expr, flat_expr)
         return
 
     if re.match(r"^%py(?:\s|$)", expr):

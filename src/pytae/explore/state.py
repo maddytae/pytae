@@ -94,6 +94,8 @@ class _ExploreState:
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)
+    render_cb: Any = None
+    is_tty_input: bool = False
 
     @property
     def real_tabs(self) -> list[str]:

@@ -2524,7 +2524,7 @@ def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
         "pytae.explore.execution._read_clipboard_df",
         lambda: pl.DataFrame({"k": [1, 2], "v": [10, 20]}),
     )
-    keys_clip = iter([*"pasted = clip", "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
+    keys_clip = iter([":", *"pasted = clip", "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
     explore_dataframe(None, allow_empty=True, input_fn=lambda: next(keys_clip))
     plain_clip = _strip_ansi(capsys.readouterr().out)
     assert "pasted" in plain_clip

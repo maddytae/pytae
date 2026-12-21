@@ -72,8 +72,42 @@ def _read_shell_history(limit: int = 12) -> list[str]:
 _MAX_SHELL_OUTPUT_LINES = 10_000
 
 
-def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
-    """Run a `!shell` command inside `-i`; returns ``(output_lines, notice_msg)`` for the ``>`` tab."""
+def _poll_ctrl_c() -> bool:
+    """Non-blocking check for Ctrl+c (``\\x03``) so streaming commands can be cancelled."""
+    import sys
+
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            while msvcrt.kbhit():
+                if msvcrt.getch() == b"\x03":
+                    return True
+            return False
+        import select
+
+        fd = sys.stdin.fileno()
+        while select.select([fd], [], [], 0)[0]:
+            b = os.read(fd, 1)
+            if b == b"\x03":
+                return True
+            if not b:
+                break
+    except Exception:
+        pass
+    return False
+
+
+def _run_shell_cmd(
+    raw_cmd: str,
+    *,
+    on_update: Any = None,
+    check_cancel: Any = None,
+) -> tuple[list[str], str]:
+    """Run a `!shell` command inside `-i` with streaming output and Ctrl+c cancellation."""
+    import threading
+    import time
+
     cmd = raw_cmd.lstrip("!").strip()
     if not cmd:
         return [], "Empty shell command"
@@ -91,17 +125,103 @@ def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
         if not h_lines:
             return [], "No shell history found"
         return h_lines, ""
-    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
-    combined = (proc.stdout or "") + (proc.stderr or "")
-    lines = [ln.rstrip() for ln in combined.splitlines() if ln.rstrip()]
-    if not lines:
+
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    proc = subprocess.Popen(
+        cmd,
+        shell=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=env,
+    )
+    lock = threading.Lock()
+    lines: list[str] = []
+    truncated = False
+
+    def _reader() -> None:
+        nonlocal truncated
+        assert proc.stdout is not None
+        try:
+            for raw_ln in proc.stdout:
+                cleaned = raw_ln.rstrip("\r\n")
+                with lock:
+                    if len(lines) < _MAX_SHELL_OUTPUT_LINES:
+                        lines.append(cleaned)
+                    else:
+                        truncated = True
+        except Exception:
+            pass
+        finally:
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    last_emit = 0.0
+    last_len = 0
+    cancelled = False
+    timed_out = False
+    start_t = time.monotonic()
+    interactive = on_update is not None or check_cancel is not None
+
+    while t.is_alive() or proc.poll() is None:
+        if check_cancel is not None and check_cancel():
+            cancelled = True
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            break
+        if not interactive and (time.monotonic() - start_t) > 30.0:
+            timed_out = True
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            break
+        if on_update is not None:
+            now = time.monotonic()
+            with lock:
+                cur_len = len(lines)
+                if cur_len != last_len and (now - last_emit) >= 0.1:
+                    snapshot = list(lines)
+                    last_len = cur_len
+                    last_emit = now
+                else:
+                    snapshot = None
+            if snapshot is not None:
+                on_update(snapshot)
+        time.sleep(0.03)
+
+    t.join(timeout=0.5)
+    with lock:
+        final_lines = [ln for ln in lines if ln.rstrip()]
+        if truncated:
+            final_lines.append("... (output truncated)")
+    if cancelled:
+        return final_lines, f"Cancelled: {cmd}"
+    if timed_out:
+        return final_lines, f"Timed out after 30s: {cmd}"
+    if not final_lines:
         return [], f"!{cmd} (exit {proc.returncode})"
-    if len(lines) == 1:
-        return [], lines[0]
-    if len(lines) > _MAX_SHELL_OUTPUT_LINES:
-        extra = len(lines) - _MAX_SHELL_OUTPUT_LINES
-        lines = [*lines[:_MAX_SHELL_OUTPUT_LINES], f"... ({extra:,} more lines truncated)"]
-    return lines, ""
+    if len(final_lines) == 1:
+        return [], final_lines[0]
+    return final_lines, ""
 
 
 def _flatten_pipeline_cmd(cmd: str) -> str:
