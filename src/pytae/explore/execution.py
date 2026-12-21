@@ -1105,7 +1105,7 @@ _SQL_FILE_REF_RE = re.compile(
 def _register_sql_file_refs(
     sql_body: str,
     ctx: pl.SQLContext,
-    tab_frames: dict[str, pl.DataFrame],
+    tab_frames: dict[str, Any],
     *,
     csv_infer_schema: bool = True,
 ) -> str:
