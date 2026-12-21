@@ -9,7 +9,7 @@ from typing import Any
 
 import polars as pl
 
-from .execution import _run_py_magic, _run_shell_cmd, _run_sql_magic, _text_to_output_df
+from .execution import _run_sql_magic
 from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _Theme
 
@@ -162,7 +162,9 @@ def _compute_newline_indent(buf: EditorBuffer) -> str:
 
 
 def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
-    """Execute *buf* against live session tables (`py_ns` + `tab_frames`)."""
+    """Execute *buf*: `.sql` against live tables; `.py`/`.sh` via the streaming terminal runner."""
+    from .cmd_handlers import _run_shell_streaming
+
     code = buf.text.strip()
     if not code:
         st.notice_msg = f"'{buf.name}' is empty"
@@ -175,65 +177,39 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
             st.notice_msg = f"Ran '{buf.name}' -> '>' ({res_df.shape[0]:,}x{res_df.shape[1]})"
             return
         if buf.lang == "sh":
-            sh_lines, sh_notice = _run_shell_cmd(f"!{code}")
-            sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
             st.last_source_tab = buf.name
-            st.set_tab_df(
-                _OUTPUT_TAB,
-                _text_to_output_df(sh_body or "(no output)", col_name="output"),
-                cmd_label=f":run {buf.name}",
-                activate=True,
-            )
-            st.notice_msg = f"Ran '{buf.name}' -> '>'"
+            st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
+            _run_shell_streaming(st, f"!{code}", f":run {buf.name}")
             return
         if buf.lang != "py":
             st.notice_msg = "Run supports .py, .sql, and .sh files"
             return
-        # Run `.py` scripts in an isolated namespace seeded only with live tables + pt/pl
-        # so loop/temp variables and imports (e.g. `i`, `pd`) never leak into `st.py_ns`.
-        # Temporarily add script parent dir and cwd to sys.path so local sibling imports work.
         import sys
+        import tempfile
 
-        added_paths: list[str] = []
-        for cand_dir in (
-            str(Path(buf.path).resolve().parent) if buf.path else None,
-            str(Path.cwd().resolve()),
-        ):
-            if cand_dir and cand_dir not in sys.path:
-                sys.path.insert(0, cand_dir)
-                added_paths.append(cand_dir)
-        old_argv = sys.argv
-        sys.argv = [str(Path(buf.path).resolve()) if buf.path else buf.name]
-        run_ns: dict[str, Any] = {"__name__": "__main__"}
+        tmp_path: Path | None = None
         if buf.path:
-            run_ns["__file__"] = str(Path(buf.path).resolve())
-        try:
-            assigned_tabs, py_out_df, py_text = _run_py_magic(
-                code, run_ns, st.tab_frames, st.cmd_target_tab or st.title
-            )
-        finally:
-            sys.argv = old_argv
-            for ap in added_paths:
-                if ap in sys.path:
-                    sys.path.remove(ap)
-        for tab_n, df_val in assigned_tabs:
-            st.set_tab_df(tab_n, df_val, cmd_label="", activate=False)
-        if py_out_df is not None:
-            st.last_source_tab = buf.name
-            st.set_tab_df(_OUTPUT_TAB, py_out_df, cmd_label=f":run {buf.name}", activate=True)
-        elif py_text.strip():
-            st.last_source_tab = buf.name
-            st.set_tab_df(
-                _OUTPUT_TAB,
-                _text_to_output_df(py_text.rstrip(), col_name="output"),
-                cmd_label=f":run {buf.name}",
-                activate=True,
-            )
-        if assigned_tabs:
-            names = ", ".join(n for n, _ in assigned_tabs)
-            st.notice_msg = f"Ran '{buf.name}' (updated: {names})"
+            run_path = Path(buf.path).resolve()
+            if buf.dirty:
+                buf.save()
         else:
-            st.notice_msg = f"Ran '{buf.name}'"
+            fd, raw_tmp = tempfile.mkstemp(prefix="pytae_run_", suffix=".py")
+            import os
+
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(buf.text)
+            tmp_path = Path(raw_tmp)
+            run_path = tmp_path
+        st.last_source_tab = buf.name
+        st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
+        try:
+            _run_shell_streaming(st, f'!"{sys.executable}" "{run_path}"', f":run {buf.name}")
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
     except Exception as exc:
         st.notice_msg = f"Run error ({buf.name}): {_err_line(exc)}"
 

@@ -3377,16 +3377,19 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
     finally:
         _sc._default_clipboard_copy = orig_copy
 
-    # Execute script creating a new table tab from live `sales` (locals like `i` must NOT leak to `st.py_ns`)
+    # Execute `.py` via subprocess runner: handles `if __name__ == '__main__'`, `argparse`, `sys.exit(0)`, no `py_ns` leak
     buf.lines = [
-        "for i in range(3):",
-        "    pass",
-        "doubled = sales.with_columns((pl.col('amt') * 2).alias('amt2'))",
+        "import argparse, sys",
+        "if __name__ == '__main__':",
+        "    argparse.ArgumentParser().parse_args()",
+        "    for i in range(3):",
+        "        print(f'row_{i}')",
+        "    sys.exit(0)",
     ]
     buf.dirty = True
     handle_editor_key(st, buf, "f5", 10)
-    assert "doubled" in st.tab_frames
-    assert st.tab_frames["doubled"]["amt2"].to_list() == [20, 40]
+    assert st.title == ">"
+    assert st.tab_frames[">"]["output"].to_list() == ["row_0", "row_1", "row_2"]
     assert "i" not in st.py_ns
 
     # Ctrl+o from editor -> `>` -> Ctrl+o returns to the exact editor tab
@@ -3413,7 +3416,8 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
 
     # :run also works directly by tab name
     _exec_session_cmd(st, ":run calc.py", ":run calc.py")
-    assert "updated: doubled" in st.notice_msg
+    assert st.title == ">"
+    assert st.tab_frames[">"]["output"].to_list() == ["row_0", "row_1", "row_2"]
 
     # :drop removes the editor tab cleanly
     _exec_session_cmd(st, ":drop calc.py", ":drop calc.py")
