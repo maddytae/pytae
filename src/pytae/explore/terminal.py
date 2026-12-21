@@ -57,7 +57,7 @@ def _decode_escape_seq(seq: str) -> str:
         return "right"
     if seq in ("[D", "OD"):
         return "left"
-    if seq in ("[Z", "[9;2u"):
+    if seq in ("[Z", "[1;2Z", "[9;2u"):
         return "shift_tab"
     if seq in ("[5~", "[I"):
         return "page_up"
@@ -171,11 +171,20 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
         return _read_key, _restore
 
     import msvcrt
+    import time
+
+    def _win_wait_key(timeout_s: float = 0.05) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while not msvcrt.kbhit():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.002)
+        return True
 
     def _win_read_key() -> str:
         ch = msvcrt.getch()
         if ch in (b"\x00", b"\xe0"):
-            if ch == b"\x00" and not msvcrt.kbhit():
+            if ch == b"\x00" and not _win_wait_key(0.02):
                 return "\x00"
             ch2 = msvcrt.getch()
             mapping = {
@@ -191,22 +200,32 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
                 b"S": "delete",
             }
             return mapping.get(ch2, "")
+        if ch == b"\t":
+            try:
+                import ctypes
+
+                windll = getattr(ctypes, "windll", None)
+                if windll is not None and (windll.user32.GetKeyState(0x10) & 0x8000):
+                    return "shift_tab"
+            except Exception:
+                pass
+            return "\t"
         if ch in (b"\r", b"\n"):
             return "enter"
         if ch == b"\x1b":
-            if msvcrt.kbhit():
+            if _win_wait_key(0.05):
                 first_b = msvcrt.getch().decode("latin1", "replace")
                 if first_b == "[":
                     seq_chars = ["["]
                     for _ in range(24):
-                        if not msvcrt.kbhit():
+                        if not _win_wait_key(0.02):
                             break
                         nxt = msvcrt.getch().decode("latin1", "replace")
                         seq_chars.append(nxt)
                         if "@" <= nxt <= "~":
                             break
                     seq = "".join(seq_chars)
-                elif first_b == "O" and msvcrt.kbhit():
+                elif first_b == "O" and _win_wait_key(0.02):
                     seq = "O" + msvcrt.getch().decode("latin1", "replace")
                 else:
                     seq = first_b
