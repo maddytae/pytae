@@ -3559,7 +3559,7 @@ def test_explore_browse_folder_browser_tab(tmp_path, monkeypatch):
     b = st.tab_browsers["browse/"]
     b.selected_idx = [e[0] for e in b.entries].index("  blob.bin")
     handle_browser_key(st, b, "enter", 10)
-    assert st.title == "browse/" and "Binary file:" in st.notice_msg
+    assert st.title == ">" and "Binary file:" in st.notice_msg
 
 
 def test_explore_default_shell_mode_and_dynamic_prompt(capsys, tmp_path, monkeypatch):

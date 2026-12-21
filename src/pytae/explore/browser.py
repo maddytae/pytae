@@ -142,6 +142,12 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
         return
     ext = target.suffix.lower()
     fallback_notice = ""
+    preview_only = False
+    file_size = 0
+    try:
+        file_size = target.stat().st_size
+    except OSError:
+        pass
     if ext in _TABULAR_EXTS:
         import re
 
@@ -150,9 +156,18 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             df = _reload_source_df(str(target.resolve()), None)
         except Exception as exc:
             if _is_binary_file(target):
-                st.notice_msg = f"Load error: {_err_line(exc)}"
+                from .execution import _text_to_output_df
+
+                sz = _format_mem_size(file_size) if file_size else "?"
+                msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
+                st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
+                st.notice_msg = msg
                 return
-            fallback_notice = f"Opened as text ({_err_line(exc)})"
+            if file_size > 2 * 1024 * 1024:
+                preview_only = True
+                fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} ({_err_line(exc)})"
+            else:
+                fallback_notice = f"Opened as text ({_err_line(exc)})"
         if df is not None:
             base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
             if base[0].isdigit():
@@ -175,11 +190,12 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             st.grid_cursor_visible = True
             return
     if _is_binary_file(target):
-        try:
-            sz = _format_mem_size(target.stat().st_size)
-        except OSError:
-            sz = "?"
-        st.notice_msg = f"Binary file: '{target.name}' ({sz})"
+        from .execution import _text_to_output_df
+
+        sz = _format_mem_size(file_size) if file_size else "?"
+        msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
+        st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
+        st.notice_msg = msg
         return
     ed_name = target.name
     idx = 2
@@ -188,7 +204,21 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
     ):
         ed_name = f"{target.stem}_{idx}{target.suffix}"
         idx += 1
-    ed_buf = EditorBuffer.from_file(target, name=ed_name)
+    if preview_only:
+        preview_lines: list[str] = []
+        try:
+            with target.open("r", encoding="utf-8", errors="replace") as fh:
+                for _ in range(500):
+                    ln = fh.readline()
+                    if not ln:
+                        break
+                    preview_lines.append(ln.rstrip("\r\n"))
+        except OSError as exc:
+            st.notice_msg = f"Read error: {_err_line(exc)}"
+            return
+        ed_buf = EditorBuffer(name=ed_name, path=None, lines=preview_lines or [""], lang="text")
+    else:
+        ed_buf = EditorBuffer.from_file(target, name=ed_name)
     st.tab_frames[ed_buf.name] = _empty_editor_frame()
     st.tab_editors[ed_buf.name] = ed_buf
     st.add_real_tab(ed_buf.name)
