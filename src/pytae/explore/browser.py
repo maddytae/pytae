@@ -141,34 +141,39 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
         b.refresh()
         return
     ext = target.suffix.lower()
+    fallback_notice = ""
     if ext in _TABULAR_EXTS:
         import re
 
+        df = None
         try:
             df = _reload_source_df(str(target.resolve()), None)
         except Exception as exc:
-            st.notice_msg = f"Load error: {_err_line(exc)}"
+            if _is_binary_file(target):
+                st.notice_msg = f"Load error: {_err_line(exc)}"
+                return
+            fallback_notice = f"Opened as text ({_err_line(exc)})"
+        if df is not None:
+            base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
+            if base[0].isdigit():
+                base = f"t_{base}"
+            tab_n = base
+            idx = 2
+            while tab_n in st.tab_frames or tab_n == _OUTPUT_TAB:
+                tab_n = f"{base}_{idx}"
+                idx += 1
+            st.set_tab_df(
+                tab_n,
+                df,
+                source_path=str(target.resolve()),
+                source_opts={},
+                clear_formats=True,
+                save_current=True,
+                activate=True,
+                clear_selection=True,
+            )
+            st.grid_cursor_visible = True
             return
-        base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
-        if base[0].isdigit():
-            base = f"t_{base}"
-        tab_n = base
-        idx = 2
-        while tab_n in st.tab_frames or tab_n == _OUTPUT_TAB:
-            tab_n = f"{base}_{idx}"
-            idx += 1
-        st.set_tab_df(
-            tab_n,
-            df,
-            source_path=str(target.resolve()),
-            source_opts={},
-            clear_formats=True,
-            save_current=True,
-            activate=True,
-            clear_selection=True,
-        )
-        st.grid_cursor_visible = True
-        return
     if _is_binary_file(target):
         try:
             sz = _format_mem_size(target.stat().st_size)
@@ -188,6 +193,8 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
     st.tab_editors[ed_buf.name] = ed_buf
     st.add_real_tab(ed_buf.name)
     st.activate_tab(ed_buf.name, restore_view=False, update_target=False, clear_selection=True)
+    if fallback_notice:
+        st.notice_msg = fallback_notice
     st.cmd_mode = False
     st.vars_mode = False
     st.grid_cursor_visible = True

@@ -1102,7 +1102,13 @@ _SQL_FILE_REF_RE = re.compile(
 )
 
 
-def _register_sql_file_refs(sql_body: str, ctx: pl.SQLContext, tab_frames: dict[str, pl.DataFrame]) -> str:
+def _register_sql_file_refs(
+    sql_body: str,
+    ctx: pl.SQLContext,
+    tab_frames: dict[str, pl.DataFrame],
+    *,
+    csv_infer_schema: bool = True,
+) -> str:
     """Resolve quoted/unquoted file paths after `FROM`/`JOIN` and register them lazily in *ctx*."""
     registered: dict[str, str] = {}
 
@@ -1124,9 +1130,15 @@ def _register_sql_file_refs(sql_body: str, ctx: pl.SQLContext, tab_frames: dict[
         if ext in (".parquet", ".pq"):
             ctx.register(alias, pl.scan_parquet(resolved))
         elif ext == ".csv":
-            ctx.register(alias, pl.scan_csv(resolved))
+            if csv_infer_schema:
+                ctx.register(alias, pl.scan_csv(resolved, infer_schema_length=10_000))
+            else:
+                ctx.register(alias, pl.scan_csv(resolved, infer_schema=False))
         elif ext == ".tsv":
-            ctx.register(alias, pl.scan_csv(resolved, separator="\t"))
+            if csv_infer_schema:
+                ctx.register(alias, pl.scan_csv(resolved, separator="\t", infer_schema_length=10_000))
+            else:
+                ctx.register(alias, pl.scan_csv(resolved, separator="\t", infer_schema=False))
         elif ext in (".ipc", ".feather"):
             ctx.register(alias, pl.scan_ipc(resolved))
         elif ext in (".jsonl", ".ndjson"):
@@ -1147,14 +1159,26 @@ def _run_sql_magic(
     """Execute multi-line SQL (`%sql` / `.sql`) across loaded tabs and disk file paths via Polars SQLContext."""
     if not sql_body.strip():
         raise ValueError("Empty %sql query")
-    ctx = pl.SQLContext()
-    for t_k, t_df in tab_frames.items():
-        if t_k != _OUTPUT_TAB and t_k.isidentifier():
-            ctx.register(t_k, t_df)
-    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
-        ctx.register("df", tab_frames[active_tab])
-    resolved_sql = _register_sql_file_refs(sql_body, ctx, tab_frames)
-    res = ctx.execute(resolved_sql, eager=True)
+
+    def _build_ctx() -> pl.SQLContext:
+        c = pl.SQLContext()
+        for t_k, t_df in tab_frames.items():
+            if t_k != _OUTPUT_TAB and t_k.isidentifier():
+                c.register(t_k, t_df)
+        if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
+            c.register("df", tab_frames[active_tab])
+        return c
+
+    ctx = _build_ctx()
+    resolved_sql = _register_sql_file_refs(sql_body, ctx, tab_frames, csv_infer_schema=True)
+    try:
+        res = ctx.execute(resolved_sql, eager=True)
+    except pl.exceptions.ComputeError as exc:
+        if "could not parse" not in str(exc).lower():
+            raise
+        ctx = _build_ctx()
+        resolved_sql = _register_sql_file_refs(sql_body, ctx, tab_frames, csv_infer_schema=False)
+        res = ctx.execute(resolved_sql, eager=True)
     return res if isinstance(res, pl.DataFrame) else res.collect()
 
 
