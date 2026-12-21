@@ -203,9 +203,9 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
         st.last_source_tab = buf.name
         st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
         try:
-            _run_shell_streaming(st, f'!"{sys.executable}" "{run_path}"', f":run {buf.name}")
+            _run_shell_streaming(st, f'!"{sys.executable}" "{run_path}"', f":run {buf.name}", tmp_path=tmp_path)
         finally:
-            if tmp_path is not None:
+            if tmp_path is not None and st.bg_job is None:
                 try:
                     tmp_path.unlink(missing_ok=True)
                 except OSError:

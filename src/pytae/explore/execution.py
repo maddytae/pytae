@@ -330,6 +330,185 @@ def _run_shell_cmd(
     return final_lines, ""
 
 
+def _check_shell_builtin_or_guard(raw_cmd: str) -> tuple[bool, list[str], str]:
+    """Handle instant shell builtins/guards (`cd`, `history`, venv switch, interactive cmds).
+
+    Returns ``(handled, output_lines, notice_msg)``.
+    """
+    cmd = raw_cmd.lstrip("!").strip()
+    if not cmd:
+        return True, [], "Empty shell command"
+    if cmd == "cd" or cmd.startswith("cd "):
+        from pytae.cli_parsing import resolve_input_path
+
+        target = cmd[2:].strip() or "~"
+        target_path = resolve_input_path(target.strip("\"'"))
+        os.chdir(target_path)
+        return True, [], ""
+    if _VENV_SWITCH_RE.match(cmd):
+        return True, [], "Switch virtualenvs before launching pytae -i (or run <venv>/python directly)."
+    if re.search(r"(?:^|\s)(?:pytae|python3?\s+-m\s+pytae)\b", cmd, re.IGNORECASE) and re.search(
+        r"(?:^|\s)(?:-i|--interactive)(?:\s|$)", cmd
+    ):
+        return True, [], "Already inside pytae -i."
+    if _is_interactive_shell_cmd(cmd):
+        return True, [], f"Interactive command ('{cmd}') — run in your external terminal."
+    m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
+    if m_hist:
+        limit = min(max(1, int(m_hist.group(1))), 5_000) if m_hist.group(1) else 50
+        h_lines = _read_shell_history(limit=limit)
+        if not h_lines:
+            return True, [], "No shell history found"
+        return True, h_lines, ""
+    return False, [], ""
+
+
+class _BgShellJob:
+    """Non-blocking background shell process that streams into `>` while the TUI stays interactive."""
+
+    def __init__(
+        self,
+        cmd: str,
+        label: str,
+        proc: subprocess.Popen[str],
+        tmp_path: Any = None,
+    ) -> None:
+        import threading
+        import time
+
+        self.cmd = cmd
+        self.label = label
+        self.proc = proc
+        self.tmp_path = tmp_path
+        self.lock = threading.Lock()
+        self.lines: list[str] = []
+        self.truncated = False
+        self.start_t = time.monotonic()
+        self.last_emit = 0.0
+        self.last_len = 0
+        self.last_tick_sec = -1
+
+        def _reader() -> None:
+            assert proc.stdout is not None
+            try:
+                for raw_ln in proc.stdout:
+                    cleaned = _ANSI_ESCAPE_RE.sub("", raw_ln.rstrip("\r\n"))
+                    with self.lock:
+                        if len(self.lines) < _MAX_SHELL_OUTPUT_LINES:
+                            self.lines.append(cleaned)
+                        else:
+                            self.truncated = True
+            except Exception:
+                pass
+            finally:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
+
+        self.thread = threading.Thread(target=_reader, daemon=True)
+        self.thread.start()
+
+    def _cleanup_tmp(self) -> None:
+        if self.tmp_path is not None:
+            try:
+                self.tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.tmp_path = None
+
+    def _write_output(self, st: Any, out_lines: list[str], *, notice: str = "") -> None:
+        body = "\n".join(out_lines) if out_lines else notice
+        if not body:
+            return
+        out_df = _text_to_output_df(body, col_name="output")
+        was_on_output = st.title == _OUTPUT_TAB
+        st.set_tab_df(_OUTPUT_TAB, out_df, cmd_label=self.label, activate=False)
+        if was_on_output and out_df.height > 0:
+            last_r = out_df.height - 1
+            st.selected_row_idx = last_r
+            st.row_offset = last_r
+
+    def poll(self, st: Any) -> bool:
+        """Stream new output into `>` and update elapsed timer. Returns True when finished."""
+        import time
+
+        now = time.monotonic()
+        elapsed = now - self.start_t
+        done = (not self.thread.is_alive()) and (self.proc.poll() is not None)
+        if not done:
+            if elapsed >= 0.2:
+                cur_sec = int(elapsed)
+                if cur_sec != self.last_tick_sec:
+                    self.last_tick_sec = cur_sec
+                    st.notice_msg = f"Running... {cur_sec}s" if cur_sec >= 1 else "Running..."
+            with self.lock:
+                cur_len = len(self.lines)
+                if cur_len != self.last_len and (now - self.last_emit) >= 0.1:
+                    snapshot = list(self.lines)
+                    self.last_len = cur_len
+                    self.last_emit = now
+                else:
+                    snapshot = None
+            if snapshot is not None:
+                self._write_output(st, snapshot)
+            return False
+
+        self.thread.join(timeout=0.5)
+        self._cleanup_tmp()
+        with self.lock:
+            final_lines = [ln for ln in self.lines if ln.rstrip()]
+            if self.truncated:
+                final_lines.append("... (output truncated)")
+        st.cmd_running = False
+        if st.notice_msg.startswith("Running..."):
+            st.notice_msg = ""
+        if not final_lines:
+            self._write_output(st, [], notice=f"!{self.cmd} (exit {self.proc.returncode})")
+        else:
+            self._write_output(st, final_lines)
+        return True
+
+    def cancel(self, st: Any) -> None:
+        """Terminate the background process tree and preserve partial output."""
+        _terminate_proc_tree(self.proc)
+        self.thread.join(timeout=0.5)
+        self._cleanup_tmp()
+        with self.lock:
+            final_lines = [ln for ln in self.lines if ln.rstrip()]
+            if self.truncated:
+                final_lines.append("... (output truncated)")
+        st.cmd_running = False
+        if final_lines:
+            self._write_output(st, final_lines)
+        st.notice_msg = f"Cancelled: {self.cmd}"
+
+
+def _start_bg_shell_job(raw_cmd: str, label: str, *, tmp_path: Any = None) -> _BgShellJob:
+    """Spawn *raw_cmd* as a non-blocking streaming background shell job."""
+    import sys
+
+    cmd = raw_cmd.lstrip("!").strip()
+    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    popen_kwargs: dict[str, Any] = {}
+    if sys.platform != "win32":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(
+        cmd,
+        shell=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=env,
+        **popen_kwargs,
+    )
+    return _BgShellJob(cmd=cmd, label=label, proc=proc, tmp_path=tmp_path)
+
+
 def _flatten_pipeline_cmd(cmd: str) -> str:
     """Collapse a multi-line pipeline command (and optional trailing '\\') into a single CLI string."""
     return " ".join(line.rstrip("\\").strip() for line in cmd.splitlines() if line.strip())

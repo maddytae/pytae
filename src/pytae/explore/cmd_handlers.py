@@ -12,6 +12,7 @@ import polars as pl
 from .execution import (
     _TAB_ASSIGN_RE,
     _apply_view,
+    _check_shell_builtin_or_guard,
     _complete_cmd_token,
     _complete_shell_path,
     _cursor_line_col,
@@ -24,6 +25,7 @@ from .execution import (
     _run_py_magic,
     _run_shell_cmd,
     _run_sql_magic,
+    _start_bg_shell_job,
     _text_to_output_df,
 )
 from .formatting import (
@@ -273,8 +275,23 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
     return False
 
 
-def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
-    """Run a shell command silently, streaming output directly into `>` with Ctrl+c cancel."""
+def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path: Any = None) -> None:
+    """Run a shell command: non-blocking in interactive TTY so users can switch context freely."""
+    if st.is_tty_input:
+        if st.bg_job is not None:
+            st.notice_msg = "A command is already running (Ctrl+c to cancel)"
+            return
+        handled, b_lines, b_notice = _check_shell_builtin_or_guard(sh_cmd)
+        if handled:
+            if not b_lines and not b_notice:
+                return
+            sh_body = "\n".join(b_lines) if b_lines else b_notice
+            st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
+            return
+        st.notice_msg = ""
+        st.cmd_running = True
+        st.bg_job = _start_bg_shell_job(sh_cmd, label, tmp_path=tmp_path)
+        return
     on_update = None
     on_tick = None
     if st.render_cb is not None:

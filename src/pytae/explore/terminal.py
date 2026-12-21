@@ -72,6 +72,26 @@ def _decode_escape_seq(seq: str) -> str:
     return ""
 
 
+def _has_terminal_input(timeout_s: float = 0.05) -> bool:
+    """Wait up to *timeout_s* seconds for a keypress without consuming it."""
+    if sys.platform == "win32":
+        import msvcrt
+        import time
+
+        deadline = time.monotonic() + timeout_s
+        while not msvcrt.kbhit():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.005)
+        return True
+    try:
+        import select
+
+        return bool(select.select([sys.stdin.fileno()], [], [], timeout_s)[0])
+    except Exception:
+        return True
+
+
 def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
     """Configure POSIX cbreak / Windows msvcrt input and return ``(get_key, restore_fn)``."""
     fd: int | None = None

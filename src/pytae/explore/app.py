@@ -19,7 +19,7 @@ from .render import render_frame
 from .session_cmds import _poll_watched_tabs
 from .state import _ExploreState
 from .table_handlers import handle_table_key
-from .terminal import _decode_escape_seq, _open_terminal_reader, _release_os_memory
+from .terminal import _decode_escape_seq, _has_terminal_input, _open_terminal_reader, _release_os_memory
 from .themes import (
     _EXCEL_MAX_ROWS,
     _OUTPUT_TAB,
@@ -250,6 +250,12 @@ def explore_dataframe(
                     _prev_sig_handlers[_sig] = signal.getsignal(_sig)
 
                     def _on_exit_sig(_signum: int, _frame: Any, _s: int = _sig) -> None:
+                        if st.bg_job is not None:
+                            try:
+                                st.bg_job.cancel(st)
+                            except Exception:
+                                pass
+                            st.bg_job = None
                         _cleanup_terminal()
                         raise SystemExit(128 + _s)
 
@@ -276,6 +282,8 @@ def explore_dataframe(
         sys.stdout.flush()
 
         while True:
+            if st.bg_job is not None and st.bg_job.poll(st):
+                st.bg_job = None
             _poll_watched_tabs(st)
             term_size = shutil.get_terminal_size((80, 24))
             term_w = max(40, term_size.columns)
@@ -289,6 +297,9 @@ def explore_dataframe(
             except OSError:
                 break
 
+            if st.is_tty_input and st.bg_job is not None and not _has_terminal_input(0.05):
+                continue
+
             try:
                 key = get_key()
             except KeyboardInterrupt:
@@ -296,6 +307,11 @@ def explore_dataframe(
 
             if key == "eof":
                 break
+
+            if key == "ctrl_c" and st.bg_job is not None and (st.cmd_mode or st.title == _OUTPUT_TAB):
+                st.bg_job.cancel(st)
+                st.bg_job = None
+                continue
 
             if handle_submode_key(st, key, visible_data_rows):
                 continue
@@ -387,4 +403,10 @@ def explore_dataframe(
                     signal.signal(_s, _prev)
                 except (ValueError, OSError):
                     pass
+        if st.bg_job is not None:
+            try:
+                st.bg_job.cancel(st)
+            except Exception:
+                pass
+            st.bg_job = None
         _cleanup_terminal()

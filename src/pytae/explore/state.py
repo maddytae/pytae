@@ -97,6 +97,7 @@ class _ExploreState:
     render_cb: Any = None
     is_tty_input: bool = False
     cmd_running: bool = False
+    bg_job: Any = None
 
     @property
     def real_tabs(self) -> list[str]:
