@@ -160,7 +160,7 @@ _DEFAULT_THEME = _Theme(
     dtype_sel="\x1b[0m",
     idx="\x1b[90m",
     idx_sel="\x1b[1m",
-    row_sel="\x1b[1;30;48;5;254m" if sys.platform == "win32" else "\x1b[1m",
+    row_sel="\x1b[1;30;48;2;242;242;242m" if sys.platform == "win32" else "\x1b[1m",
     block_sel="\x1b[30;48;5;250m",
     rule="\x1b[90m",
     ribbon_key="\x1b[1m",
