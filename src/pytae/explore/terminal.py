@@ -57,6 +57,14 @@ def _decode_escape_seq(seq: str) -> str:
         return "right"
     if seq in ("[D", "OD"):
         return "left"
+    if seq in ("[1;2A", "[2A", "[a", "O2A"):
+        return "shift_up"
+    if seq in ("[1;2B", "[2B", "[b", "O2B"):
+        return "shift_down"
+    if seq in ("[1;2C", "[2C", "[c", "O2C"):
+        return "shift_right"
+    if seq in ("[1;2D", "[2D", "[d", "O2D"):
+        return "shift_left"
     if seq in ("[Z", "[9;2u"):
         return "shift_tab"
     if seq in ("[5~", "[I"):
@@ -93,11 +101,12 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
         fd = sys.stdin.fileno()
         old_termios = termios.tcgetattr(fd)
         tty.setcbreak(fd, when=termios.TCSADRAIN)
-        # Disable suspend (VSUSP=Ctrl+Z, VDSUSP=Ctrl+Y), quit (VQUIT=Ctrl+\), and IEXTEN
-        # so accidental Ctrl+z / Ctrl+\ never suspend or kill the TUI, and Ctrl+y reaches it.
+        # Disable suspend (VSUSP=Ctrl+Z, VDSUSP=Ctrl+Y), quit (VQUIT=Ctrl+\), IEXTEN,
+        # and XON/XOFF flow control (IXON) so Ctrl+s reaches the editor instead of freezing output.
         raw_attrs = termios.tcgetattr(fd)
+        raw_attrs[0] &= ~getattr(termios, "IXON", 0)
         raw_attrs[3] &= ~getattr(termios, "IEXTEN", 0)
-        for cc_name in ("VDSUSP", "VSUSP", "VQUIT"):
+        for cc_name in ("VDSUSP", "VSUSP", "VQUIT", "VDISCARD"):
             cc_idx = getattr(termios, cc_name, None)
             if isinstance(cc_idx, int) and cc_idx < len(raw_attrs[6]):
                 raw_attrs[6][cc_idx] = b"\x00"
@@ -166,6 +175,8 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
     def _win_read_key() -> str:
         ch = msvcrt.getch()
         if ch in (b"\x00", b"\xe0"):
+            if ch == b"\x00" and not msvcrt.kbhit():
+                return "\x00"
             ch2 = msvcrt.getch()
             mapping = {
                 b"H": "up",

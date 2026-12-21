@@ -6,6 +6,7 @@ from typing import Any
 
 import polars as pl
 
+from .editor import render_editor_viewport
 from .execution import _cursor_line_col
 from .formatting import (
     _build_pytae_view_cli,
@@ -70,7 +71,7 @@ def render_frame(
     if st.find_mode or st.jump_mode or st.save_mode:
         prompt_extra = 1
     elif st.cmd_mode or st.cmd_pane_open:
-        prompt_extra = max(4, min(int(term_h * 0.4), term_h - 10))
+        prompt_extra = max(4, min(int(term_h * 0.3), term_h - 10))
     elif st.notice_msg:
         prompt_extra = min(max_notice_lines, st.notice_msg.count("\n") + 1)
     elif cur_filters or cur_sorts:
@@ -280,12 +281,7 @@ def render_frame(
                 real_active_i = real_tabs.index(st.title)
                 real_pill_focused = table_pane_focused
             else:
-                target_real = (
-                    st.cmd_target_tab
-                    if st.cmd_target_tab in real_tabs
-                    else (st.last_source_tab if st.last_source_tab in real_tabs else "")
-                )
-                real_active_i = real_tabs.index(target_real) if target_real else -1
+                real_active_i = -1
                 real_pill_focused = False
             tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
             real_tab_labels = [f"{t}{st.tab_marker(t)}" for t in real_tabs]
@@ -310,123 +306,137 @@ def render_frame(
             f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{pad_mid}{stats_right}{right_seg_ansi}\x1b[0m\n"
         )
 
-    # 2. Sticky Header Columns
-    idx_header = "#".rjust(idx_w)
-    header_parts = [f"{theme.idx}{idx_header}\x1b[0m"]
-    dtype_parts = [f"{theme.idx}{''.rjust(idx_w)}\x1b[0m"]
-    sort_rank: dict[str, tuple[int, bool]] = {
-        c: (idx + 1, is_desc) for idx, (c, is_desc) in enumerate(cur_sorts)
-    }
-    for i, c_idx in enumerate(visible_cols):
-        c_name = col_names[c_idx]
-        c_dtype = str(display_df.schema[c_name])
-        cw = col_widths[i]
-        is_selected = table_focused and c_idx == st.selected_col_idx
-        sort_mark = ""
-        if c_name in sort_rank:
-            s_rank, s_desc = sort_rank[c_name]
-            s_arrow = "▼" if s_desc else "▲"
-            sort_mark = f"{s_arrow}{s_rank}" if len(cur_sorts) > 1 else s_arrow
-        disp_name = (c_name + sort_mark).ljust(cw)[:cw]
-        disp_dtype = f"({c_dtype})".ljust(cw)[:cw]
-        if is_selected:
-            header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
-            dtype_parts.append(f"{theme.dtype_sel}{disp_dtype}\x1b[0m")
-        else:
-            header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
-            dtype_parts.append(f"{theme.dtype}{disp_dtype}\x1b[0m")
-    def _join_grid_parts(parts: list[str]) -> str:
-        split_at = 1 + pinned_col_count
-        if pinned_col_count > 0 and len(parts) > split_at:
-            return f"{' '.join(parts[:split_at])} {theme.rule}│\x1b[0m {' '.join(parts[split_at:])}"
-        return " ".join(parts)
-
-    out.append(f"\x1b[2K{_join_grid_parts(header_parts)}\n")
-    out.append(f"\x1b[2K{_join_grid_parts(dtype_parts)}\n")
-    out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
-
-    # 3. Data Rows
-    def _render_data_row(row_src: pl.DataFrame, src_i: int, abs_row_zero: int) -> str:
-        abs_row_idx = abs_row_zero + 1
-        is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
-        if is_selected_row:
-            idx_txt = str(abs_row_idx).rjust(idx_w)
-            row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
-        else:
-            row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
+    # 2. Sticky Header Columns / Editor Tab Viewport
+    editor_cursor_seq = ""
+    if st.is_editor_tab(st.title):
+        ed_rows = visible_data_rows + 3
+        ed_lines, editor_cursor_seq = render_editor_viewport(
+            st.tab_editors[st.title],
+            term_w,
+            ed_rows,
+            theme,
+            base_row=2,
+            focused=table_pane_focused,
+        )
+        for el in ed_lines:
+            out.append(f"{el}\n")
+    else:
+        idx_header = "#".rjust(idx_w)
+        header_parts = [f"{theme.idx}{idx_header}\x1b[0m"]
+        dtype_parts = [f"{theme.idx}{''.rjust(idx_w)}\x1b[0m"]
+        sort_rank: dict[str, tuple[int, bool]] = {
+            c: (idx + 1, is_desc) for idx, (c, is_desc) in enumerate(cur_sorts)
+        }
         for i, c_idx in enumerate(visible_cols):
             c_name = col_names[c_idx]
+            c_dtype = str(display_df.schema[c_name])
             cw = col_widths[i]
-            val = row_src[c_name][src_i]
-            val_str = _format_cell_display(
-                val,
-                fmt_commas=(c_name in fmt_comma_cols),
-                rate_mode=fmt_rate_cols.get(c_name),
-                scale_mode=fmt_scale_cols.get(c_name),
-                decimals=fmt_dec_cols.get(c_name),
-                str_mode=fmt_str_cols.get(c_name),
-                single_line=True,
-            )
-            if st.title == _OUTPUT_TAB and c_name == "file_path" and len(val_str) > cw and cw >= 4:
-                disp_val = "…" + val_str[-(cw - 1) :]
+            is_selected = table_focused and c_idx == st.selected_col_idx
+            sort_mark = ""
+            if c_name in sort_rank:
+                s_rank, s_desc = sort_rank[c_name]
+                s_arrow = "▼" if s_desc else "▲"
+                sort_mark = f"{s_arrow}{s_rank}" if len(cur_sorts) > 1 else s_arrow
+            disp_name = (c_name + sort_mark).ljust(cw)[:cw]
+            disp_dtype = f"({c_dtype})".ljust(cw)[:cw]
+            if is_selected:
+                header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
+                dtype_parts.append(f"{theme.dtype_sel}{disp_dtype}\x1b[0m")
             else:
-                disp_val = val_str.ljust(cw)[:cw]
-            in_sel = (
-                sel_bounds is not None
-                and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
-                and sel_bounds[2] <= c_idx <= sel_bounds[3]
-            )
-            if is_selected_row and c_idx == st.selected_col_idx:
-                row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
-            elif in_sel:
-                row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
-            elif is_selected_row and sel_bounds is None:
-                row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
-            elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
-                row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
-            elif val is None:
-                row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
-            else:
-                row_parts.append(disp_val)
-        return f"\x1b[2K{_join_grid_parts(row_parts)}\n"
+                header_parts.append(f"{theme.header}{disp_name}\x1b[0m")
+                dtype_parts.append(f"{theme.dtype}{disp_dtype}\x1b[0m")
+        def _join_grid_parts(parts: list[str]) -> str:
+            split_at = 1 + pinned_col_count
+            if pinned_col_count > 0 and len(parts) > split_at:
+                return f"{' '.join(parts[:split_at])} {theme.rule}│\x1b[0m {' '.join(parts[split_at:])}"
+            return " ".join(parts)
 
-    empty_hints: list[str]
-    if not real_tabs:
-        empty_hints = [
-            " No tables loaded yet. Press ':' (or type below) to load data:",
-            "   p = sample:penguins",
-            "   df = path/to/file.parquet",
-            "   !ls",
-        ]
-    elif st.title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0:
-        empty_hints = [
-            " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
-            " Press 'o' (or Tab) to return to your table.",
-        ]
-    elif cur_filters and total_rows == 0:
-        empty_hints = [
-            " 0 rows match active filter(s).",
-            " Press 'f' to undo on the filtered column, 'F' to clear all filters, or '0' to reset.",
-        ]
-    else:
-        empty_hints = []
-    scroll_data_rows = visible_data_rows
-    if pin_row_count > 0:
-        pin_slice = display_df.slice(0, pin_row_count)
-        for p_r in range(pin_row_count):
-            out.append(_render_data_row(pin_slice, p_r, p_r))
+        out.append(f"\x1b[2K{_join_grid_parts(header_parts)}\n")
+        out.append(f"\x1b[2K{_join_grid_parts(dtype_parts)}\n")
         out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
-        scroll_data_rows = max(1, visible_data_rows - pin_row_count - 1)
-    scroll_row_start = max(st.row_offset, pin_row_count)
-    scroll_chunk = display_df.slice(scroll_row_start, scroll_data_rows) if total_rows > 0 else chunk
-    scroll_chunk_rows = scroll_chunk.shape[0]
-    for r_idx in range(scroll_data_rows):
-        if r_idx < scroll_chunk_rows:
-            out.append(_render_data_row(scroll_chunk, r_idx, scroll_row_start + r_idx))
-        elif r_idx < len(empty_hints):
-            out.append(f"\x1b[2K{theme.idx}{empty_hints[r_idx][:term_w]}\x1b[0m\n")
+
+        # 3. Data Rows
+        def _render_data_row(row_src: pl.DataFrame, src_i: int, abs_row_zero: int) -> str:
+            abs_row_idx = abs_row_zero + 1
+            is_selected_row = table_focused and abs_row_zero == st.selected_row_idx
+            if is_selected_row:
+                idx_txt = str(abs_row_idx).rjust(idx_w)
+                row_parts = [f"{theme.idx_sel}{idx_txt}\x1b[0m"]
+            else:
+                row_parts = [f"{theme.idx}{str(abs_row_idx).rjust(idx_w)}\x1b[0m"]
+            for i, c_idx in enumerate(visible_cols):
+                c_name = col_names[c_idx]
+                cw = col_widths[i]
+                val = row_src[c_name][src_i]
+                val_str = _format_cell_display(
+                    val,
+                    fmt_commas=(c_name in fmt_comma_cols),
+                    rate_mode=fmt_rate_cols.get(c_name),
+                    scale_mode=fmt_scale_cols.get(c_name),
+                    decimals=fmt_dec_cols.get(c_name),
+                    str_mode=fmt_str_cols.get(c_name),
+                    single_line=True,
+                )
+                if st.title == _OUTPUT_TAB and c_name == "file_path" and len(val_str) > cw and cw >= 4:
+                    disp_val = "…" + val_str[-(cw - 1) :]
+                else:
+                    disp_val = val_str.ljust(cw)[:cw]
+                in_sel = (
+                    sel_bounds is not None
+                    and sel_bounds[0] <= abs_row_zero <= sel_bounds[1]
+                    and sel_bounds[2] <= c_idx <= sel_bounds[3]
+                )
+                if is_selected_row and c_idx == st.selected_col_idx:
+                    row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
+                elif in_sel:
+                    row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
+                elif is_selected_row and sel_bounds is None:
+                    row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
+                elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
+                    row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
+                elif val is None:
+                    row_parts.append(f"{theme.idx}{disp_val}\x1b[0m")
+                else:
+                    row_parts.append(disp_val)
+            return f"\x1b[2K{_join_grid_parts(row_parts)}\n"
+
+        empty_hints: list[str]
+        if not real_tabs:
+            empty_hints = [
+                " No tables loaded yet. Press ':' (or type below) to load data:",
+                "   p = sample:penguins",
+                "   df = path/to/file.parquet",
+                "   !ls",
+            ]
+        elif st.title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0:
+            empty_hints = [
+                " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
+                " Press 'o' (or Tab) to return to your table.",
+            ]
+        elif cur_filters and total_rows == 0:
+            empty_hints = [
+                " 0 rows match active filter(s).",
+                " Press 'f' to undo on the filtered column, 'F' to clear all filters, or '0' to reset.",
+            ]
         else:
-            out.append(f"\x1b[2K{theme.idx}{'~'.rjust(idx_w)}\x1b[0m\n")
+            empty_hints = []
+        scroll_data_rows = visible_data_rows
+        if pin_row_count > 0:
+            pin_slice = display_df.slice(0, pin_row_count)
+            for p_r in range(pin_row_count):
+                out.append(_render_data_row(pin_slice, p_r, p_r))
+            out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
+            scroll_data_rows = max(1, visible_data_rows - pin_row_count - 1)
+        scroll_row_start = max(st.row_offset, pin_row_count)
+        scroll_chunk = display_df.slice(scroll_row_start, scroll_data_rows) if total_rows > 0 else chunk
+        scroll_chunk_rows = scroll_chunk.shape[0]
+        for r_idx in range(scroll_data_rows):
+            if r_idx < scroll_chunk_rows:
+                out.append(_render_data_row(scroll_chunk, r_idx, scroll_row_start + r_idx))
+            elif r_idx < len(empty_hints):
+                out.append(f"\x1b[2K{theme.idx}{empty_hints[r_idx][:term_w]}\x1b[0m\n")
+            else:
+                out.append("\x1b[2K\n")
 
     # 4. Framed Key-Help Ribbon + Bottom Drawer / Terminal
     cur_col_name = col_names[st.selected_col_idx] if total_cols > 0 else ""
@@ -465,11 +475,24 @@ def render_frame(
     elif st.save_mode:
         ribbon_items.append(("Enter", "Save View"))
         ribbon_tail = [("Esc", "Cancel")]
+    elif st.is_editor_tab(st.title):
+        ribbon_items.extend([
+            ("Arrows", "Move"),
+            ("Tab", "Indent"),
+            ("Ctrl+s", "Save"),
+            ("Ctrl+Space", "Select"),
+            ("Ctrl+a/c", "Copy"),
+            ("Ctrl+d", "Run"),
+            ("Ctrl+o", "Output"),
+            ("Esc", "Terminal"),
+            ("Ctrl+l", "Vars"),
+        ])
+        ribbon_tail = [("Shift+Tab", "Switch Tab")]
     else:
         if len(real_tabs) > 1:
-            ribbon_items.append(("Tab/T", "Switch"))
+            ribbon_items.append(("Shift+Tab/T", "Switch"))
         if real_tabs:
-            ribbon_items.append(("o", "Output"))
+            ribbon_items.append(("Ctrl+o", "Output"))
         ribbon_items.append((":", "Terminal"))
         ribbon_items.extend([
             ("/", "Find"),
@@ -519,6 +542,7 @@ def render_frame(
         file_linked=vars_file_linked,
         modified_tabs=vars_modified,
         stale_tabs=vars_stale,
+        editor_tabs=st.tab_editors,
     )
     active_vars_table = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
     var_rows_all: list[tuple[str, str]] = (
@@ -530,6 +554,7 @@ def render_frame(
             file_linked=vars_file_linked,
             modified_tabs=vars_modified,
             stale_tabs=vars_stale,
+            editor_tabs=st.tab_editors,
             active_table=active_vars_table,
         )
         if vars_pane_w > 0
@@ -782,6 +807,7 @@ def render_frame(
         )
 
     out.append("\x1b[J")
-    if cursor_seq:
-        out.append(cursor_seq)
+    final_cursor = cursor_seq or editor_cursor_seq
+    if final_cursor:
+        out.append(final_cursor)
     return "".join(out), visible_data_rows, visible_cols, max_row_offset, max_notice_lines

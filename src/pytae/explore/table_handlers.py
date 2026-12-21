@@ -87,7 +87,7 @@ def handle_table_key(
         st.sel_kind = "block"
         return False
 
-    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
+    if key not in ("shift_tab", "\x0f", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
         st.grid_cursor_visible = True
 
     if key in ("q", "Q"):
@@ -188,14 +188,13 @@ def handle_table_key(
     elif key == "[":
         if total_cols > 0:
             st.selected_col_idx = max(0, st.selected_col_idx - max(1, len(visible_cols)))
-    elif key in ("\t", "shift_tab") and real_tabs:
+    elif key == "shift_tab" and real_tabs:
         st.save_current_view()
         if st.title == _OUTPUT_TAB:
             next_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
         elif len(real_tabs) > 1:
             r_idx_t = real_tabs.index(st.title)
-            delta = -1 if key == "shift_tab" else 1
-            next_real = real_tabs[(r_idx_t + delta) % len(real_tabs)]
+            next_real = real_tabs[(r_idx_t + 1) % len(real_tabs)]
         else:
             next_real = st.title
         st.activate_tab(
@@ -205,7 +204,7 @@ def handle_table_key(
             hide_cursor=True,
             clear_selection=True,
         )
-    elif key == "o":
+    elif key == "\x0f":  # Ctrl-O: toggle `>` output tab
         if st.title == _OUTPUT_TAB:
             if real_tabs:
                 st.save_current_view()

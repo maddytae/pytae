@@ -468,11 +468,11 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "enter",
         "enter",
         "esc",
-        "o",      # return from [output] to t1
+        "\x0f",   # return from [output] to t1
         "a",      # copy t1 (full 3 rows)
         "\t",     # Tab cycles real tables only (t1 -> t2, skipping [output]!)
         "\t",     # t2 -> t1
-        "o",      # jump back to [output] (still retained: 2 filtered rows!)
+        "\x0f",   # jump back to [output] (still retained: 2 filtered rows!)
         "a",      # copy [output]
         ":", *":drop", "\x04", "esc",  # clear [output] (frees RAM, stays pinned, returns to t1)
         "a",      # copy t1 (full 3 rows)
@@ -627,7 +627,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
     keys = iter([
         ":",          # opens on 'ord' (target: ord)
         "\x17",       # Ctrl+w -> table focus
-        "\t",         # Tab -> switch to 'cust' (target automatically becomes 'cust')
+        "shift_tab",  # Shift+Tab -> switch to 'cust' (target automatically becomes 'cust')
         ":",          # : -> back to pytae> terminal
         *'-filter "name == \'Bob\'"',
         "enter",
@@ -844,11 +844,11 @@ def test_explore_per_tab_formats_isolated(tmp_path):
     keys = iter([
         "m",   # K
         "m",   # M -> 1.50M on sales
-        "c",   # copies '1.50M'
-        "\t",  # switch to 'fees' tab
-        "c",   # 'amt' in fees must stay raw '25.0'!
-        "\t",  # switch back to 'sales'
-        "c",   # 'amt' in sales still formatted '1.50M'!
+        "c",          # copies '1.50M'
+        "shift_tab",  # switch to 'fees' tab
+        "c",          # 'amt' in fees must stay raw '25.0'!
+        "shift_tab",  # switch back to 'sales'
+        "c",          # 'amt' in sales still formatted '1.50M'!
         "q", "q",
     ])
     explore_dataframe(
@@ -1049,7 +1049,7 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
         "a",      # copy '>' with headers
-        "o",      # return to main tab
+        "\x0f",   # return to main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1310,7 +1310,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
         "\x04",          # typo starting with -h gives helpful suggestion, not 'syntax error: 0'
         "\x15",
         "esc",           # collapse 50/50 split back to 100% table view
-        "o",             # toggle from [output] back to 'k'
+        "\x0f",          # toggle from [output] back to 'k'
         "a",             # copy 'k' tab (2 rows: B/20, A/30)
         "q", "q",
     ])
@@ -1352,7 +1352,8 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
-        "shift_tab",  # switch from 'sub' to 'at_res'
+        "shift_tab",  # wrap forward from 'sub' -> 'sales'
+        "shift_tab",  # switch from 'sales' -> 'at_res'
         "a",
         "q", "q",
     ])
@@ -1601,7 +1602,7 @@ def test_explore_i_two_tap_freq_and_hist_breakdown(capsys):
         "i",      # 1st tap: inline stats drawer on 'species'
         "i",      # 2nd tap: freq breakdown -> [output]
         "a",      # copy freq table
-        "o",      # toggle back to 'penguins'
+        "\x0f",   # toggle back to 'penguins'
         "right",  # move to numeric 'mass'
         "i",      # 1st tap: inline stats drawer on 'mass'
         "i",      # 2nd tap: hist breakdown -> [output]
@@ -1689,11 +1690,11 @@ def test_explore_tab_view_state_persistence_across_switches():
         "f",          # on t1: filter grp == 'A' (2 rows: 10, 30)
         "down",       # row 1 ('A', 30)
         "right",      # col 1 ('val' = 30)
-        "\t",         # switch to t2
+        "shift_tab",  # switch to t2
         "down",       # row 1 ('LA')
         "down",       # row 2 ('CHI')
-        "o",          # switch to [output]
-        "o",          # toggle back to t2 (should still be at 'CHI'!)
+        "\x0f",       # switch to [output]
+        "\x0f",       # toggle back to t2 (should still be at 'CHI'!)
         "c",          # copy focused cell on t2 -> 'CHI'
         "shift_tab",  # switch back to t1 (should still be filtered & on '30'!)
         "c",          # copy focused cell on t1 -> '30'
@@ -1881,7 +1882,7 @@ def test_decode_escape_seq_csi_ss3_and_sgr_mouse():
     assert _decode_escape_seq("[9;2u") == "shift_tab"
 
     # Unknown escapes (Shift+Arrows, Ctrl+Arrows, SGR mouse, etc.) are safely ignored (never close `:`)
-    assert _decode_escape_seq("[1;2A") == ""
+    assert _decode_escape_seq("[1;2A") == "shift_up"
     assert _decode_escape_seq("[<65;10;5M") == ""
     assert _decode_escape_seq("[999~") == ""
     assert _decode_escape_seq("[1;5D") == ""
@@ -2298,7 +2299,8 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *"df = sales -head 1", "enter", "enter",
         *"%py cutoff = 50", "enter", "enter",
         "\x17",          # focus Table (`df`)
-        "shift_tab",     # switch to `sales`
+        "shift_tab",     # wrap forward: `df` -> `pytae`
+        "shift_tab",     # `pytae` -> `sales`
         "s",             # sort `sales` -> marks `sales*`
         ":",
         *":tables", "enter", "enter",
@@ -2623,7 +2625,7 @@ def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
     explore_dataframe(many_tables, input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
     assert "Variables (1-" in plain
-    assert "/15)" in plain
+    assert "/16)" in plain
     assert "tbl_15" in plain
 
 
@@ -3276,6 +3278,130 @@ def test_explore_table_undo_u_and_UD_paging():
     assert not st.tab_sorts.get("sales")
     handle_table_key(st, "u", **kw)
     assert st.tab_sorts["sales"] == [("grp", False)]
+
+
+def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
+    """Verify :edit opens a script tab with line numbers, auto-indent, Ctrl+s save, F5/:run, and * dirty marker."""
+    from pytae.explore.editor import handle_editor_key, render_editor_viewport
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    sales = pl.DataFrame({"id": [1, 2], "amt": [10, 20]})
+    st = _ExploreState(
+        tab_names=["sales", ">"],
+        tab_frames={"sales": sales, ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=sales,
+        display_df=sales,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+    )
+
+    script_p = tmp_path / "calc.py"
+    _exec_session_cmd(st, f':edit "{script_p}"', f':edit "{script_p}"')
+    assert st.title == "calc.py"
+    assert st.is_editor_tab("calc.py")
+    assert st.cmd_mode is False
+    assert st.cmd_target_tab == "sales"  # stays pointing at data table
+
+    buf = st.tab_editors["calc.py"]
+    for ch in "def f():":
+        handle_editor_key(st, buf, ch, 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.lines == ["def f():", "    "]
+    assert buf.cursor_col == 4
+    assert st.tab_marker("calc.py") == "*"
+
+    for ch in "return 1":
+        handle_editor_key(st, buf, ch, 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.lines[2] == ""  # dedented after return
+
+    # Ctrl+s saves and clears dirty marker
+    handle_editor_key(st, buf, "\x13", 10)
+    assert script_p.exists()
+    assert st.tab_marker("calc.py") == ""
+
+    # Ctrl+a copies all pure code without line numbers or │ gutter
+    copied_ed: list[str] = []
+    handle_editor_key(st, buf, "\x01", 10, copy_fn=lambda txt: (copied_ed.append(txt), True)[1])
+    assert copied_ed == [buf.text]
+    assert "│" not in copied_ed[0]
+
+    # Shift+Arrow selects partial code and Ctrl+c copies only the selection
+    buf.cursor_row, buf.cursor_col = 0, 0
+    for _ in range(3):
+        handle_editor_key(st, buf, "shift_right", 10)
+    copied_sel: list[str] = []
+    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_sel.append(txt), True)[1])
+    assert copied_sel == ["def"]
+    buf.sel_anchor = None
+
+    # Render shows line numbers & syntax highlighting
+    ed_lines, cur_seq = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True)
+    plain = _strip_ansi("\n".join(ed_lines))
+    assert "  1 │ def f():" in plain
+    assert "  2 │     return 1" in plain
+    assert "\x1b[" in cur_seq
+
+    # Multi-line Shift+Down selection highlights and copies full lines (no line numbers)
+    buf.lines = ["line1", "line2", "line3"]
+    buf.cursor_row, buf.cursor_col, buf.sel_anchor, buf.mark_active = 0, 2, None, False
+    handle_editor_key(st, buf, "shift_down", 10)
+    handle_editor_key(st, buf, "shift_down", 10)
+    copied_multi: list[str] = []
+    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_multi.append(txt), True)[1])
+    assert copied_multi == ["line1\nline2\nline3"]
+
+    # Terminal-independent Ctrl+Space mark + plain Arrows + Ctrl+c multi-line copy
+    buf.cursor_row, buf.cursor_col = 0, 0
+    handle_editor_key(st, buf, "\x00", 10)
+    assert buf.mark_active is True
+    handle_editor_key(st, buf, "down", 10)
+    handle_editor_key(st, buf, "end", 10)
+    copied_mark: list[str] = []
+    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_mark.append(txt), True)[1])
+    assert copied_mark == ["line1\nline2"]
+    assert buf.mark_active is False and buf.sel_anchor is None
+
+    # Execute script creating a new table tab from live `sales` (locals like `i` must NOT leak to `st.py_ns`)
+    buf.lines = [
+        "for i in range(3):",
+        "    pass",
+        "doubled = sales.with_columns((pl.col('amt') * 2).alias('amt2'))",
+    ]
+    buf.dirty = True
+    handle_editor_key(st, buf, "f5", 10)
+    assert "doubled" in st.tab_frames
+    assert st.tab_frames["doubled"]["amt2"].to_list() == [20, 40]
+    assert "i" not in st.py_ns
+
+    # :run also works directly by tab name
+    _exec_session_cmd(st, ":run calc.py", ":run calc.py")
+    assert "updated: doubled" in st.notice_msg
+
+    # :drop removes the editor tab cleanly
+    _exec_session_cmd(st, ":drop calc.py", ":drop calc.py")
+    assert not st.is_editor_tab("calc.py")
+    assert "calc.py" not in st.tab_frames
+
+    # Bare :edit creates scratch.py when none open, returns to last_editor_tab when open, and :w saves it
+    _exec_session_cmd(st, ":edit", ":edit")
+    assert st.title == "scratch.py"
+    st.tab_editors["scratch.py"].lines = ["x = 42"]
+    st.tab_editors["scratch.py"].dirty = True
+    st.activate_tab("sales", restore_view=True, update_target=True)
+    _exec_session_cmd(st, ":edit", ":edit")
+    assert st.title == "scratch.py"
+    saved_out = tmp_path / "saved_scratch.py"
+    _exec_session_cmd(st, f':w "{saved_out}"', f':w "{saved_out}"')
+    assert saved_out.exists() and saved_out.read_text(encoding="utf-8").strip() == "x = 42"
+    assert st.tab_marker("scratch.py") == ""
 
 
 

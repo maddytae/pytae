@@ -429,6 +429,7 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.tab_source_stat_checked,
             st.tab_source_stale,
             st.tab_undo,
+            st.tab_editors,
         )
         for mapping in tab_dicts:
             if old_t in mapping:
@@ -438,6 +439,8 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         if old_t in st.tab_watched:
             st.tab_watched.discard(old_t)
             st.tab_watched.add(new_t)
+        if st.last_editor_tab == old_t:
+            st.last_editor_tab = new_t
         if st.title == old_t:
             st.title = new_t
         if st.last_source_tab == old_t:
@@ -562,6 +565,85 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.notice_msg = f"Failed to load {failed} file(s)"
         return True
 
+    if flat_expr == ":edit" or flat_expr.startswith(":edit "):
+        from .editor import EditorBuffer, _empty_editor_frame
+
+        raw_arg = flat_expr[len(":edit") :].strip().strip("\"'")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        if not raw_arg:
+            if st.last_editor_tab and st.last_editor_tab in st.tab_editors:
+                st.activate_tab(st.last_editor_tab, restore_view=False, update_target=False, clear_selection=True)
+                st.cmd_mode = False
+                st.vars_mode = False
+                st.grid_cursor_visible = True
+                return True
+            if st.tab_editors:
+                first_ed = next(iter(st.tab_editors))
+                st.activate_tab(first_ed, restore_view=False, update_target=False, clear_selection=True)
+                st.cmd_mode = False
+                st.vars_mode = False
+                st.grid_cursor_visible = True
+                return True
+            ed_buf = EditorBuffer.new_scratch("scratch.py")
+        elif raw_arg in st.tab_editors:
+            st.activate_tab(raw_arg, restore_view=False, update_target=False, clear_selection=True)
+            st.cmd_mode = False
+            st.vars_mode = False
+            st.grid_cursor_visible = True
+            return True
+        else:
+            p = Path(os.path.expandvars(os.path.expanduser(raw_arg)))
+            ed_name = p.name or "scratch.py"
+            idx = 2
+            orig_name = ed_name
+            while ed_name in st.tab_frames and (
+                ed_name not in st.tab_editors or st.tab_editors[ed_name].path != str(p.resolve())
+            ):
+                ed_name = f"{Path(orig_name).stem}_{idx}{Path(orig_name).suffix}"
+                idx += 1
+            ed_buf = EditorBuffer.from_file(p, name=ed_name)
+        st.save_current_view()
+        st.tab_frames[ed_buf.name] = _empty_editor_frame()
+        st.tab_editors[ed_buf.name] = ed_buf
+        st.add_real_tab(ed_buf.name)
+        st.activate_tab(ed_buf.name, restore_view=False, update_target=False, clear_selection=True)
+        st.cmd_mode = False
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+        return True
+
+    if flat_expr == ":w" or flat_expr.startswith(":w "):
+        raw_arg = flat_expr[len(":w") :].strip().strip("\"'")
+        target_ed = st.title if st.title in st.tab_editors else st.last_editor_tab
+        if not target_ed or target_ed not in st.tab_editors:
+            raise ValueError("No open editor tab to save")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        saved_p = st.tab_editors[target_ed].save(raw_arg or None)
+        st.notice_msg = f"Saved '{Path(saved_p).name}'"
+        return True
+
+    if flat_expr == ":run" or flat_expr.startswith(":run "):
+        from .editor import EditorBuffer, run_editor_buffer
+
+        arg = flat_expr[len(":run") :].strip().strip("\"'")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        if not arg:
+            if st.title in st.tab_editors:
+                run_editor_buffer(st, st.tab_editors[st.title])
+                return True
+            raise ValueError("Usage: :run <tab|file.py|file.sql>")
+        if arg in st.tab_editors:
+            run_editor_buffer(st, st.tab_editors[arg])
+            return True
+        p = Path(os.path.expandvars(os.path.expanduser(arg)))
+        if p.is_file():
+            run_editor_buffer(st, EditorBuffer.from_file(p))
+            return True
+        raise ValueError(f"Unknown editor tab or file: '{arg}'")
+
     if flat_expr == ":sh":
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
@@ -576,5 +658,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :sh, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
+        "(available: :tables, :load, :edit, :run, :sh, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
     )

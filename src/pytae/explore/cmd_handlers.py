@@ -455,6 +455,7 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
             key == "\x04"
             or st.cmd_buf.strip() == ""
             or (st.shell_mode and not c_lines[cur_li].rstrip().endswith("\\"))
+            or (len(c_lines) == 1 and st.cmd_buf.lstrip().startswith(":"))
             or (cur_li == len(c_lines) - 1 and c_lines[cur_li].strip() == "")
         )
         if not should_exec:

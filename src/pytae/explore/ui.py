@@ -165,6 +165,7 @@ def _collect_variables_items(
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
     stale_tabs: set[str] | None = None,
+    editor_tabs: dict[str, Any] | None = None,
 ) -> list[tuple[str, str, str, str, str, str]]:
     """Collect ``(raw_name, item_kind, label, col2_shape_or_type, col3_size_or_val, style_kind)`` entries.
 
@@ -180,9 +181,15 @@ def _collect_variables_items(
         t_df = tab_frames.get(t_name)
         if t_df is None:
             continue
-        if t_name == _OUTPUT_TAB and t_df.shape == (0, 0):
-            continue
         shown_names.add(t_name)
+        if editor_tabs and t_name in editor_tabs:
+            ed_buf = editor_tabs[t_name]
+            shape_s = getattr(ed_buf, "lang", "text")
+            mem_s = f"{len(getattr(ed_buf, 'lines', []))}ln"
+            is_mod = bool(getattr(ed_buf, "dirty", False))
+            raw_lbl = f"{t_name}*" if is_mod else t_name
+            entries.append((t_name, "table", raw_lbl, shape_s, mem_s, ""))
+            continue
         r_n, c_n = t_df.shape
         shape_s = f"{r_n:,}x{c_n}"
         mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
@@ -233,6 +240,7 @@ def _calc_variables_pane_width(
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
     stale_tabs: set[str] | None = None,
+    editor_tabs: dict[str, Any] | None = None,
 ) -> int:
     """Compute elastic Variables pane width: base ``n`` auto-expanding up to ``n + m`` for long names."""
     if term_w < 100:
@@ -246,6 +254,7 @@ def _calc_variables_pane_width(
         file_linked=file_linked,
         modified_tabs=modified_tabs,
         stale_tabs=stale_tabs,
+        editor_tabs=editor_tabs,
     )
     if not items:
         return base_w
@@ -266,6 +275,7 @@ def _build_variables_pane_lines(
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
     stale_tabs: set[str] | None = None,
+    editor_tabs: dict[str, Any] | None = None,
     active_table: str | None = None,
 ) -> list[tuple[str, str]]:
     """Build 3-column aligned `(text, style_kind)` rows for the right-hand Variables explorer.
@@ -281,6 +291,7 @@ def _build_variables_pane_lines(
         file_linked=file_linked,
         modified_tabs=modified_tabs,
         stale_tabs=stale_tabs,
+        editor_tabs=editor_tabs,
     )
     if not items:
         return [("(empty)", "dim")]
@@ -312,6 +323,8 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("2xEnter / Ctrl+d", "Run command (Tab completes :cmds, flags, cols, tables; Ctrl+r searches history)"),
             (":tables", "List file-linked tables (table | file_path)"),
             (":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
+            (":edit [file.py|query.sql]", "Open a file or scratch script in an editor tab (Ctrl+s save, F5/Ctrl+d run)"),
+            (":run [tab|file]", "Run an editor tab or .py/.sql script against live session tables"),
             (":sh", "Switch bottom pane to sh> mode (run shell commands without !; 'exit' returns to pytae>)"),
             (":reload [tab|*] [-keep]", "Reload active, named, or all (*) file-linked tables; -keep retains view/formats"),
             (":refresh [tab|*] / 0", "Reset active (or named/*) table view state without reloading (0 in table mode)"),
@@ -345,9 +358,9 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("PgUp/PgDn (U/D)", "Page rows up / down"),
         ("[ / ]", "Page columns left / right"),
         ("Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
-        ("Tab / Shift+Tab", "Switch real table tabs"),
+        ("Shift+Tab", "Cycle real tabs (left -> right)"),
         ("T", "Jump directly to an open table by name"),
-        ("o", "Toggle > output tab"),
+        ("Ctrl+o", "Toggle > output tab"),
         ("X", "Clear > output tab & release RAM (when viewing >)"),
         ("/  (n / N)", 'Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)'),
         ("Enter", "Peek full untruncated cell value"),

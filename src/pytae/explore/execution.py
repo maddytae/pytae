@@ -111,8 +111,9 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
-    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived", ":help",
-    ":load", ":output_color", ":q", ":refresh", ":reload", ":rename", ":sh", ":tables", ":watch",
+    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived",
+    ":edit", ":help", ":load", ":output_color", ":q", ":refresh", ":reload", ":rename", ":run", ":sh",
+    ":tables", ":w", ":watch",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
@@ -217,7 +218,7 @@ def _complete_cmd_token(
             preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
         cmd_head = stripped_before.split(None, 1)[0].lower()
-        if cmd_head == ":load":
+        if cmd_head in (":load", ":edit", ":run", ":w"):
             return _complete_shell_path(buf, cursor)
         if cmd_head in (":reload", ":refresh", ":watch", ":drop", ":rename"):
             arg_start = cursor
@@ -501,6 +502,8 @@ def _run_pipeline_cmd(
     else:
         _meta_hints = {
             "load": ":load",
+            "edit": ":edit",
+            "run": ":run",
             "sh": ":sh",
             "reload": ":reload",
             "refresh": ":refresh",

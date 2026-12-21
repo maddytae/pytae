@@ -40,6 +40,8 @@ class _ExploreState:
     tab_source_stale: dict[str, bool] = field(default_factory=dict)
     tab_watched: set[str] = field(default_factory=set)
     tab_undo: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    tab_editors: dict[str, Any] = field(default_factory=dict)
+    last_editor_tab: str = ""
     shell_mode: bool = False
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
@@ -134,8 +136,13 @@ class _ExploreState:
         self.tab_source_stale[name] = stale
         return stale
 
+    def is_editor_tab(self, name: str) -> bool:
+        return name in self.tab_editors
+
     def tab_marker(self, name: str) -> str:
-        """Return status suffix for a table tab: ``*`` (modified view), ``!`` (stale file), or ``*!``."""
+        """Return status suffix for a table/editor tab: ``*`` (modified/dirty), ``!`` (stale), or ``*!``."""
+        if name in self.tab_editors:
+            return "*" if getattr(self.tab_editors[name], "dirty", False) else ""
         mod = "*" if self.is_view_modified(name) else ""
         stale = "!" if self.is_source_stale(name) else ""
         return f"{mod}{stale}"
@@ -260,6 +267,9 @@ class _ExploreState:
             self.tab_source_stale.pop(name, None)
             self.tab_watched.discard(name)
             self.tab_undo.pop(name, None)
+            self.tab_editors.pop(name, None)
+            if self.last_editor_tab == name:
+                self.last_editor_tab = ""
         if include_formats:
             self.tab_cmds.pop(name, None)
             self.tab_formats.pop(name, None)
@@ -277,9 +287,11 @@ class _ExploreState:
         self.title = target_name
         self.find_matches = []
         self.find_match_pos = 0
-        if update_target and self.title != _OUTPUT_TAB:
+        if update_target and self.title != _OUTPUT_TAB and self.title not in self.tab_editors:
             self.last_source_tab = self.title
             self.cmd_target_tab = self.title
+        if self.title in self.tab_editors:
+            self.last_editor_tab = self.title
         self.raw_df = self.tab_frames[self.title]
         saved = self.tab_views.get(self.title) if restore_view else None
         if saved is not None:

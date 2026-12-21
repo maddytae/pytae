@@ -11,6 +11,7 @@ from typing import Any
 import polars as pl
 
 from .cmd_handlers import handle_cmd_key, handle_submode_key, handle_vars_key
+from .editor import handle_editor_key
 from .execution import _extract_polars
 from .formatting import _default_clipboard_copy
 from .render import render_frame
@@ -223,6 +224,9 @@ def explore_dataframe(
             if st.cmd_mode:
                 if handle_cmd_key(st, key, copy_fn):
                     break
+                continue
+            if st.is_editor_tab(st.title):
+                handle_editor_key(st, st.tab_editors[st.title], key, visible_data_rows + 3, copy_fn=copy_fn)
                 continue
             if handle_table_key(
                 st,
