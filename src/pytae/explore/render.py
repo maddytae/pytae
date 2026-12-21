@@ -533,7 +533,7 @@ def render_frame(
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+b", "Browse"),
             ("Ctrl+o", "Output"),
-            (":", "Terminal"),
+            ("Ctrl+t", "Terminal"),
         ])
         ribbon_tail = [("Esc", "100% Top")]
     elif st.find_mode:
@@ -557,7 +557,7 @@ def render_frame(
             ("Ctrl+o", "Output"),
             ("Ctrl+l", "Items"),
         ])
-        ribbon_tail = [(":", "Terminal")]
+        ribbon_tail = [("Ctrl+t", "Terminal")]
     elif st.is_editor_tab(st.title):
         ed_lang = getattr(st.tab_editors[st.title], "lang", "text")
         ribbon_items.extend([
@@ -574,7 +574,7 @@ def render_frame(
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+o", "Output"),
             ("Ctrl+l", "Items"),
-            ("Esc", "Terminal"),
+            ("Ctrl+t", "Terminal"),
         ])
         ribbon_tail = [("Shift+Tab", "Switch Tab")] if len(st.cycle_tabs) > 1 else [("Ctrl+b", "Browse")]
     elif st.title == _OUTPUT_TAB:
@@ -586,7 +586,7 @@ def render_frame(
             ("Ctrl+b", "Browse"),
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+l", "Items"),
-            (":", "Terminal"),
+            ("Ctrl+t", "Terminal"),
             ("c/a", "Copy"),
             ("/", "Find"),
             ("s/S", "Sort"),
@@ -601,7 +601,7 @@ def render_frame(
             ("Ctrl+o", "Output"),
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+l", "Items"),
-            (":", "Terminal"),
+            ("Ctrl+t", "Terminal"),
             ("/", "Find"),
             ("v", "Sel"),
             ("s/S", "Sort"),

@@ -383,7 +383,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("u", "Undo last view change (filter, sort, format, zoom, pin, 0, :refresh)"),
         ("v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
         ("c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
-        ("Ctrl+w / Ctrl+l", "Cycle: Terminal -> Top -> > -> Items (Ctrl+w) | Items (Ctrl+l)"),
+        ("Ctrl+w / Ctrl+l / Ctrl+t", "Cycle: Terminal -> Top -> > -> Items (Ctrl+w) | Items (Ctrl+l) | Terminal (Ctrl+t)"),
         ("? / qq", "Toggle this table help (?) / press q twice to exit (qq)"),
     ]
     return pl.DataFrame(

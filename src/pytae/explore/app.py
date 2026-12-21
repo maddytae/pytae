@@ -327,6 +327,12 @@ def explore_dataframe(
                 st.vars_mode = True
                 st.grid_cursor_visible = False
                 continue
+            if key == "\x14":  # Ctrl+t: always open & focus Terminal from any pane
+                st.cmd_pane_open = True
+                st.cmd_mode = True
+                st.vars_mode = False
+                st.grid_cursor_visible = False
+                continue
             if key == "shift_tab":  # Shift+Tab: cycle all upper-pane tabs (browse/ -> tables/editors -> > -> browse/)
                 all_tabs = [*st.real_tabs, _OUTPUT_TAB]
                 if len(all_tabs) > 1:
