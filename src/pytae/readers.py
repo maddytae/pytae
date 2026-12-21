@@ -330,21 +330,20 @@ class CsvReader:
                     skip_rows=skip_rows,
                 )
             except pl.exceptions.ComputeError:
-                if infer_schema_length is not None:
-                    try:
-                        return pl.read_csv(
-                            self.path,
-                            separator=self.sep,
-                            columns=columns,
-                            n_rows=nrows,
-                            encoding=self.encoding or "utf8",
-                            null_values=null_vals,
-                            truncate_ragged_lines=True,
-                            infer_schema_length=None,
-                            skip_rows=skip_rows,
-                        )
-                    except Exception:
-                        pass
+                try:
+                    return pl.read_csv(
+                        self.path,
+                        separator=self.sep,
+                        columns=columns,
+                        n_rows=nrows,
+                        encoding=self.encoding or "utf8-lossy",
+                        null_values=null_vals,
+                        truncate_ragged_lines=True,
+                        infer_schema=False,
+                        skip_rows=skip_rows,
+                    )
+                except Exception:
+                    pass
                 return pl.from_pandas(self.to_dataframe(columns=columns, nrows=nrows))
             except Exception:
                 return pl.from_pandas(self.to_dataframe(columns=columns, nrows=nrows))

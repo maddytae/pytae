@@ -176,8 +176,12 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             detected_sep = _sniff_csv_sep(target)
             if detected_sep is not None:
                 source_opts["sep"] = detected_sep
+        if st.render_cb is not None:
+            st.notice_msg = f"Opening {target.name}..."
+            st.render_cb()
         try:
             df = _reload_source_df(str(target.resolve()), source_opts or None)
+            st.notice_msg = ""
         except Exception as exc:
             if _is_binary_file(target):
                 from .execution import _text_to_output_df
