@@ -530,6 +530,7 @@ def render_frame(
         ribbon_items.extend([
             ("↑/↓", "Navigate"),
             ("Enter", "Open/Inspect"),
+            ("Ctrl+x", "Close/Del"),
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+b", "Browse"),
             ("Ctrl+o", "Output"),

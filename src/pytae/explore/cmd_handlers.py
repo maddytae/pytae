@@ -710,6 +710,8 @@ def handle_vars_key(st: _ExploreState, key: str) -> None:
         st.py_ns,
         file_linked=set(st.tab_sources),
         modified_tabs={t for t in st.real_tabs if st.is_view_modified(t)},
+        editor_tabs=st.tab_editors,
+        browser_tabs=st.tab_browsers,
     )
     total = len(items)
     if total > 0:
@@ -747,6 +749,30 @@ def handle_vars_key(st: _ExploreState, key: str) -> None:
         st.vars_idx = 0
     elif key in ("end", "G"):
         st.vars_idx = max(0, total - 1)
+    elif key == "\x18" and total > 0:  # Ctrl-X: close highlighted tab / clear `>` / delete %py var
+        raw_name, item_kind, _, _, _, _ = items[st.vars_idx]
+        if item_kind == "table":
+            if raw_name == _OUTPUT_TAB:
+                st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+                st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=True)
+                if st.title == _OUTPUT_TAB:
+                    st.raw_df = st.tab_frames[_OUTPUT_TAB]
+                    st.display_df = st.tab_frames[_OUTPUT_TAB]
+            else:
+                if raw_name in st.tab_names:
+                    st.tab_names.remove(raw_name)
+                st.tab_frames.pop(raw_name, None)
+                st.clear_tab_meta(raw_name, include_formats=True, include_sources=True)
+                if st.title == raw_name:
+                    rem = st.real_tabs
+                    if rem:
+                        st.activate_tab(rem[0], restore_view=True, update_target=(rem[0] in st.cycle_tabs), clear_selection=True)
+                    else:
+                        st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+            st.vars_idx = max(0, min(st.vars_idx, max(0, total - 2)))
+        elif item_kind == "var":
+            st.py_ns.pop(raw_name, None)
+            st.vars_idx = max(0, min(st.vars_idx, max(0, total - 2)))
     elif key == "enter" and total > 0:
         raw_name, item_kind, _, _, _, _ = items[st.vars_idx]
         if item_kind == "table" and raw_name in st.tab_frames:
