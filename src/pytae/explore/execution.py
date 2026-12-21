@@ -1093,12 +1093,58 @@ def _run_py_magic(
     return assigned_tabs, out_df, text_out
 
 
+_SQL_FILE_REF_RE = re.compile(
+    r"(\b(?:FROM|JOIN)\s+)"
+    r"""(?:'([^']+\.(?:parquet|pq|csv|tsv|ipc|feather|jsonl|ndjson|xlsx|xlsm|xls|sas7bdat))'"""
+    r"""|"([^"]+\.(?:parquet|pq|csv|tsv|ipc|feather|jsonl|ndjson|xlsx|xlsm|xls|sas7bdat))\""""
+    r"""|([^\s,;()]+\.(?:parquet|pq|csv|tsv|ipc|feather|jsonl|ndjson|xlsx|xlsm|xls|sas7bdat)))""",
+    re.IGNORECASE,
+)
+
+
+def _register_sql_file_refs(sql_body: str, ctx: pl.SQLContext, tab_frames: dict[str, pl.DataFrame]) -> str:
+    """Resolve quoted/unquoted file paths after `FROM`/`JOIN` and register them lazily in *ctx*."""
+    registered: dict[str, str] = {}
+
+    def _replace(m: re.Match[str]) -> str:
+        prefix = m.group(1)
+        raw_p = m.group(2) or m.group(3) or m.group(4) or ""
+        if raw_p in tab_frames:
+            return m.group(0)
+        from pytae.cli_parsing import resolve_input_path
+
+        resolved = Path(resolve_input_path(raw_p))
+        key = str(resolved)
+        if key in registered:
+            return f"{prefix}{registered[key]}"
+        if not resolved.exists():
+            return m.group(0)
+        alias = f"__pytae_file_{len(registered)}"
+        ext = resolved.suffix.lower()
+        if ext in (".parquet", ".pq"):
+            ctx.register(alias, pl.scan_parquet(resolved))
+        elif ext == ".csv":
+            ctx.register(alias, pl.scan_csv(resolved))
+        elif ext == ".tsv":
+            ctx.register(alias, pl.scan_csv(resolved, separator="\t"))
+        elif ext in (".ipc", ".feather"):
+            ctx.register(alias, pl.scan_ipc(resolved))
+        elif ext in (".jsonl", ".ndjson"):
+            ctx.register(alias, pl.scan_ndjson(resolved))
+        else:
+            ctx.register(alias, _reload_source_df(str(resolved), None))
+        registered[key] = alias
+        return f"{prefix}{alias}"
+
+    return _SQL_FILE_REF_RE.sub(_replace, sql_body)
+
+
 def _run_sql_magic(
     sql_body: str,
     tab_frames: dict[str, pl.DataFrame],
     active_tab: str,
 ) -> pl.DataFrame:
-    """Execute multi-line SQL (`%sql`) across all loaded tabs via Polars SQLContext."""
+    """Execute multi-line SQL (`%sql` / `.sql`) across loaded tabs and disk file paths via Polars SQLContext."""
     if not sql_body.strip():
         raise ValueError("Empty %sql query")
     ctx = pl.SQLContext()
@@ -1107,7 +1153,8 @@ def _run_sql_magic(
             ctx.register(t_k, t_df)
     if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
         ctx.register("df", tab_frames[active_tab])
-    res = ctx.execute(sql_body, eager=True)
+    resolved_sql = _register_sql_file_refs(sql_body, ctx, tab_frames)
+    res = ctx.execute(resolved_sql, eager=True)
     return res if isinstance(res, pl.DataFrame) else res.collect()
 
 

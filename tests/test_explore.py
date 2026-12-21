@@ -3621,6 +3621,29 @@ def test_browse_color_config_and_black_defaults(capsys, tmp_path):
     assert "#2B5B84" in cfg.read_text(encoding="utf-8")
 
 
+def test_sql_magic_supports_disk_file_paths_and_joins(tmp_path):
+    """Verify _run_sql_magic resolves unquoted/quoted disk file paths and joins them with open tabs."""
+    from pytae.explore.execution import _run_sql_magic
+
+    csv_f = tmp_path / "extra.csv"
+    csv_f.write_text("id,label\n1,alpha\n2,beta\n", encoding="utf-8")
+    pq_dir = tmp_path / "sub dir"
+    pq_dir.mkdir()
+    pq_f = pq_dir / "vals.parquet"
+    pl.DataFrame({"id": [1, 2], "val": [10, 20]}).write_parquet(pq_f)
+
+    # Unquoted CSV path joined with open tab + quoted parquet path with spaces
+    open_tabs = {"left_t": pl.DataFrame({"id": [1, 2], "score": [100, 200]})}
+    q_join = f"SELECT l.id, e.label, l.score FROM left_t l JOIN {csv_f} e ON l.id = e.id ORDER BY l.id"
+    res1 = _run_sql_magic(q_join, open_tabs, "left_t")
+    assert res1["label"].to_list() == ["alpha", "beta"]
+    assert res1["score"].to_list() == [100, 200]
+
+    q_pq = f"SELECT id, val FROM '{pq_f}' WHERE val > 10"
+    res2 = _run_sql_magic(q_pq, open_tabs, "left_t")
+    assert res2.to_dict(as_series=False) == {"id": [2], "val": [20]}
+
+
 
 
 

@@ -171,7 +171,7 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
         return
     try:
         if buf.lang == "sql":
-            res_df = _run_sql_magic(code, st.tab_frames, st.py_ns)
+            res_df = _run_sql_magic(code, st.tab_frames, st.cmd_target_tab or st.title)
             st.last_source_tab = buf.name
             st.set_tab_df(_OUTPUT_TAB, res_df, cmd_label=f":run {buf.name}", activate=True)
             st.notice_msg = f"Ran '{buf.name}' -> '>' ({res_df.shape[0]:,}x{res_df.shape[1]})"
