@@ -192,6 +192,10 @@ def _run_shell_cmd(
         return [], ""
     if _VENV_SWITCH_RE.match(cmd):
         return [], "Switch virtualenvs before launching pytae -i (or run <venv>/python directly)."
+    if re.search(r"(?:^|\s)(?:pytae|python3?\s+-m\s+pytae)\b", cmd, re.IGNORECASE) and re.search(
+        r"(?:^|\s)(?:-i|--interactive)(?:\s|$)", cmd
+    ):
+        return [], "Already inside pytae -i."
     if _is_interactive_shell_cmd(cmd):
         return [], f"Interactive command ('{cmd}') — run in your external terminal."
     m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
@@ -242,6 +246,8 @@ def _run_shell_cmd(
             except Exception:
                 pass
 
+    import signal
+
     t = threading.Thread(target=_reader, daemon=True)
     t.start()
     last_emit = 0.0
@@ -249,37 +255,64 @@ def _run_shell_cmd(
     last_tick_sec = -1
     cancelled = False
     timed_out = False
+    sigint_cancelled = False
+    prev_sigint: Any = None
+    installed_sigint = False
     start_t = time.monotonic()
     interactive = on_update is not None or check_cancel is not None
 
-    while t.is_alive() or proc.poll() is None:
-        if check_cancel is not None and check_cancel():
-            cancelled = True
-            _terminate_proc_tree(proc)
-            break
-        now = time.monotonic()
-        elapsed = now - start_t
-        if not interactive and elapsed > 30.0:
-            timed_out = True
-            _terminate_proc_tree(proc)
-            break
-        if on_tick is not None and elapsed >= 0.2:
-            cur_sec = int(elapsed)
-            if cur_sec != last_tick_sec:
-                last_tick_sec = cur_sec
-                on_tick(elapsed)
-        if on_update is not None:
-            with lock:
-                cur_len = len(lines)
-                if cur_len != last_len and (now - last_emit) >= 0.1:
-                    snapshot = list(lines)
-                    last_len = cur_len
-                    last_emit = now
-                else:
-                    snapshot = None
-            if snapshot is not None:
-                on_update(snapshot)
-        time.sleep(0.03)
+    if interactive:
+        def _on_sigint(_signum: int, _frame: Any) -> None:
+            nonlocal sigint_cancelled
+            sigint_cancelled = True
+
+        try:
+            prev_sigint = signal.getsignal(signal.SIGINT)
+            signal.signal(signal.SIGINT, _on_sigint)
+            installed_sigint = True
+        except (ValueError, OSError):
+            pass
+
+    try:
+        while t.is_alive() or proc.poll() is None:
+            try:
+                if sigint_cancelled or (check_cancel is not None and check_cancel()):
+                    cancelled = True
+                    _terminate_proc_tree(proc)
+                    break
+                now = time.monotonic()
+                elapsed = now - start_t
+                if not interactive and elapsed > 30.0:
+                    timed_out = True
+                    _terminate_proc_tree(proc)
+                    break
+                if on_tick is not None and elapsed >= 0.2:
+                    cur_sec = int(elapsed)
+                    if cur_sec != last_tick_sec:
+                        last_tick_sec = cur_sec
+                        on_tick(elapsed)
+                if on_update is not None:
+                    with lock:
+                        cur_len = len(lines)
+                        if cur_len != last_len and (now - last_emit) >= 0.1:
+                            snapshot = list(lines)
+                            last_len = cur_len
+                            last_emit = now
+                        else:
+                            snapshot = None
+                    if snapshot is not None:
+                        on_update(snapshot)
+                time.sleep(0.03)
+            except KeyboardInterrupt:
+                cancelled = True
+                _terminate_proc_tree(proc)
+                break
+    finally:
+        if installed_sigint:
+            try:
+                signal.signal(signal.SIGINT, prev_sigint)
+            except (ValueError, OSError):
+                pass
 
     t.join(timeout=0.5)
     with lock:
