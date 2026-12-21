@@ -453,11 +453,11 @@ def render_frame(
                     and sel_bounds[2] <= c_idx <= sel_bounds[3]
                 )
                 if is_selected_row and c_idx == st.selected_col_idx:
-                    row_parts.append(f"{theme.header_sel}{disp_val}\x1b[0m")
+                    row_parts.append(f"{theme.header_sel}\x1b[1m{disp_val}\x1b[0m")
                 elif in_sel:
                     row_parts.append(f"{theme.block_sel}{disp_val}\x1b[0m")
                 elif is_selected_row and sel_bounds is None:
-                    row_parts.append(f"{theme.row_sel}{disp_val}\x1b[0m")
+                    row_parts.append(f"{theme.row_sel}\x1b[1m{disp_val}\x1b[0m")
                 elif table_focused and c_idx == st.selected_col_idx and sel_bounds is None:
                     row_parts.append(f"{theme.dtype_sel}{disp_val}\x1b[0m")
                 elif val is None:
