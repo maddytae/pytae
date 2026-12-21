@@ -25,6 +25,25 @@ def _is_binary_file(path: Path) -> bool:
         return True
 
 
+def _sniff_csv_sep(path: Path) -> str | None:
+    """Fast 8 KB sniff for non-comma delimiters (`|`, `;`, `\\t`) on `.csv` files."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            sample = fh.read(8192)
+    except OSError:
+        return None
+    for line in sample.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        counts = {",": s.count(","), "|": s.count("|"), ";": s.count(";"), "\t": s.count("\t")}
+        best_sep, best_n = max(counts.items(), key=lambda kv: kv[1])
+        if best_sep != "," and best_n > counts[","]:
+            return best_sep
+        return None
+    return None
+
+
 @dataclass
 class BrowserState:
     """In-memory state for the `browse/` inline tree browser (jailed to `root_dir`)."""
@@ -152,8 +171,13 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
         import re
 
         df = None
+        source_opts: dict[str, Any] = {}
+        if ext == ".csv":
+            detected_sep = _sniff_csv_sep(target)
+            if detected_sep is not None:
+                source_opts["sep"] = detected_sep
         try:
-            df = _reload_source_df(str(target.resolve()), None)
+            df = _reload_source_df(str(target.resolve()), source_opts or None)
         except Exception as exc:
             if _is_binary_file(target):
                 from .execution import _text_to_output_df
@@ -181,7 +205,7 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
                 tab_n,
                 df,
                 source_path=str(target.resolve()),
-                source_opts={},
+                source_opts=source_opts,
                 clear_formats=True,
                 save_current=True,
                 activate=True,
