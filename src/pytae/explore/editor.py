@@ -382,11 +382,6 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
         st.cmd_mode = False
         st.vars_mode = True
         st.grid_cursor_visible = False
-    elif key == "shift_tab":
-        cycle_tabs = st.cycle_tabs
-        if len(cycle_tabs) > 1 and st.title in cycle_tabs:
-            idx = (cycle_tabs.index(st.title) + 1) % len(cycle_tabs)
-            st.activate_tab(cycle_tabs[idx], restore_view=True, update_target=True, clear_selection=True)
     elif key == "esc":  # Esc: focus `:` Terminal (keeps `:` free for Python syntax)
         st.cmd_mode = True
         st.cmd_pane_open = True

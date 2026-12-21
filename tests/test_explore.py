@@ -38,7 +38,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     captured = capsys.readouterr()
     assert " test_table " in _strip_ansi(captured.out)
     assert "│ (col 1/3) │ > " in _strip_ansi(captured.out)
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in captured.out
+    assert "\x1b[97;40m > \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
 
@@ -89,11 +89,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     plain_out = _strip_ansi(out)
     assert " cmd_test " in plain_out
     assert "│ (col 1/3) │ > " in plain_out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test " in plain_out
     assert "│ (col 1/3) │ > " in plain_out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
 
@@ -223,7 +223,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     assert '-filter "val > 20"' in out
     assert " cursor_test " in _strip_ansi(out)
     assert "│ (col 1/2) │ > " in _strip_ansi(out)
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -301,7 +301,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
     assert " ord │ cust " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -408,7 +408,7 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     out = capsys.readouterr().out
     assert "Distribution" in out
     assert "Adelie" in out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -452,7 +452,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -475,7 +475,8 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "enter",
         "esc",
         "\x0f",   # jump to [output] (already on [output], stays)
-        "shift_tab",  # return from [output] to t1
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> t1
         "a",      # copy t1 (full 3 rows)
         "\t",     # Tab cycles real tables only (t1 -> t2, skipping [output]!)
         "\t",     # t2 -> t1
@@ -551,7 +552,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -668,7 +669,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "q", "q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -776,7 +777,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -854,7 +855,9 @@ def test_explore_per_tab_formats_isolated(tmp_path):
         "c",          # copies '1.50M'
         "shift_tab",  # switch to 'fees' tab
         "c",          # 'amt' in fees must stay raw '25.0'!
-        "shift_tab",  # switch back to 'sales' (skips 'browse/')
+        "shift_tab",  # fees -> >
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> sales
         "c",          # 'amt' in sales still formatted '1.50M'!
         "q", "q",
     ])
@@ -1056,7 +1059,8 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
         "a",      # copy '>' with headers
-        "shift_tab",  # return to main tab
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1316,14 +1320,16 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
         "\x04",          # typo starting with -h gives helpful suggestion, not 'syntax error: 0'
         "\x15",
         "esc",           # collapse 50/50 split back to 100% table view
-        "shift_tab",     # return from [output] to 'k'
+        "shift_tab",     # > -> browse/
+        "shift_tab",     # browse/ -> sales
+        "shift_tab",     # sales -> k
         "a",             # copy 'k' tab (2 rows: B/20, A/30)
         "q", "q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
@@ -1358,8 +1364,10 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
-        "shift_tab",  # wrap forward from 'sub' -> 'sales' (skips 'browse/')
-        "shift_tab",  # 'sales' -> 'at_res'
+        "shift_tab",  # sub -> >
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> sales
+        "shift_tab",  # sales -> at_res
         "a",
         "q", "q",
     ])
@@ -1608,7 +1616,8 @@ def test_explore_i_two_tap_freq_and_hist_breakdown(capsys):
         "i",      # 1st tap: inline stats drawer on 'species'
         "i",      # 2nd tap: freq breakdown -> [output]
         "a",      # copy freq table
-        "shift_tab",  # return to 'penguins'
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> penguins
         "right",  # move to numeric 'mass'
         "i",      # 1st tap: inline stats drawer on 'mass'
         "i",      # 2nd tap: hist breakdown -> [output]
@@ -1700,9 +1709,13 @@ def test_explore_tab_view_state_persistence_across_switches():
         "down",       # row 1 ('LA')
         "down",       # row 2 ('CHI')
         "\x0f",       # switch to [output]
-        "shift_tab",  # return to t2 (should still be at 'CHI'!)
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> t1
+        "shift_tab",  # t1 -> t2 (should still be at 'CHI'!)
         "c",          # copy focused cell on t2 -> 'CHI'
-        "shift_tab",  # switch back to t1 (skips 'browse/', should still be filtered & on '30'!)
+        "shift_tab",  # t2 -> >
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> t1 (should still be filtered & on '30'!)
         "c",          # copy focused cell on t1 -> '30'
         "a",          # copy filtered t1 -> 2 rows only
         "q", "q",
@@ -2195,31 +2208,27 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     df = pl.DataFrame({"a": [1, 2, 3]})
     cfg = tmp_path / "config.json"
 
-    # 1. Set bright green '#54B949', override text color to '#FFFFFF', active pill '#2B5B84', output pill '#E07A5F'
+    # 1. Set bright green '#54B949', override text color to '#FFFFFF', active pill '#2B5B84'
     keys1 = iter([
         ":",
         *":banner_color='#54B949'", "enter", "enter",
         *":banner_text_color='#FFFFFF'", "enter", "enter",
         *":active_color='#2B5B84'", "enter", "enter",
-        *":output_color='#E07A5F'", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
     assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
-    assert "\x1b[1;38;2;255;255;255;48;2;224;122;95m > \x1b[0m" in out1  # output pill #E07A5F always active
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
     assert "#FFFFFF" in cfg_txt
     assert "#2B5B84" in cfg_txt
-    assert "#E07A5F" in cfg_txt
 
-    # 2. Next session reloads all four automatically, then resets them
+    # 2. Next session reloads all three automatically, then resets them
     keys2 = iter([
         ":",
-        *":output_color = default", "enter", "enter",
         *":active_color = default", "enter", "enter",
         *":banner_text_color = default", "enter", "enter",
         *":banner_color = '#1E3A5F'", "enter", "enter",
@@ -2305,8 +2314,10 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *"df = sales -head 1", "enter", "enter",
         *"%py cutoff = 50", "enter", "enter",
         "\x17",  # focus Table (`df`)
-        "shift_tab",     # wrap forward: `df` -> `pytae` (skips `browse/`)
-        "shift_tab",     # `pytae` -> `sales`
+        "shift_tab",     # df -> >
+        "shift_tab",     # > -> browse/
+        "shift_tab",     # browse/ -> pytae
+        "shift_tab",     # pytae -> sales
         "s",             # sort `sales` -> marks `sales*`
         ":",
         *":tables", "enter", "enter",
@@ -3606,18 +3617,20 @@ def test_shell_streaming_ansi_strip_and_guards():
     assert notice_c.startswith("Cancelled:")
 
 
-def test_browse_color_config_and_black_defaults(capsys, tmp_path):
-    """Verify browse/ and > default to #000000 and :browse_color persists in config.json."""
+def test_active_color_applies_to_browse_and_output(capsys, tmp_path):
+    """Verify :active_color styles active browse/ and > tabs the same as tables and editors."""
     cfg = tmp_path / "config.json"
     keys = iter([
         ":",
-        *":browse_color='#2B5B84'", "enter", "enter",
-        "esc", "q", "q",
+        *":active_color='#2B5B84'", "enter", "enter",
+        "\x02",  # focus browse/
+        "\x0f",  # focus >
+        "q", "q",
     ])
     explore_dataframe(pl.DataFrame({"a": [1]}), title="t1", input_fn=lambda: next(keys), config_path=cfg)
     out = capsys.readouterr().out
     assert "\x1b[1;97;48;2;43;91;132m browse/ \x1b[0m" in out
-    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;43;91;132m > \x1b[0m" in out
     assert "#2B5B84" in cfg.read_text(encoding="utf-8")
 
 

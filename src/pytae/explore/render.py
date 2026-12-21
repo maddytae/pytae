@@ -283,20 +283,17 @@ def render_frame(
     out: list[str] = ["\x1b[?25l\x1b[H"]
 
     # 1. Header Banner
-    banner_styles = _build_banner_styles(
-        st.banner_color, st.banner_text_color, st.active_color, st.output_color, st.browse_color
-    )
+    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color, st.active_color)
     table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
     real_tabs = st.real_tabs
     out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
         [_OUTPUT_TAB],
-        0,
+        0 if st.title == _OUTPUT_TAB else -1,
         theme,
         pane_focused=table_pane_focused,
         banner_styles=banner_styles,
-        is_output_pill=True,
     )
     right_seg_ansi = out_pill_ansi
     right_w = out_pill_w
@@ -317,14 +314,12 @@ def render_frame(
             browse_ansi = ""
             browse_w = 0
             if browse_tabs:
-                brand = ""
                 b_ansi, b_w = _format_tab_bar_ansi(
                     browse_tabs,
-                    0,
+                    0 if st.title in browse_tabs else -1,
                     theme,
                     pane_focused=table_pane_focused,
                     banner_styles=banner_styles,
-                    is_browse_pill=True,
                 )
                 browse_ansi = b_ansi
                 browse_w = b_w

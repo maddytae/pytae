@@ -13,7 +13,6 @@ _DEFAULT_HISTORY_LIMIT = 10_000
 _OUTPUT_TAB = ">"
 _TOP_BANNER_STYLE = "\x1b[97;40m"  # crisp white text on black background
 _TAB_ACTIVE_STYLE = "\x1b[1;97;100m"  # bold bright white on clean grey pill
-_DEFAULT_SIDE_PILL_STYLE = "\x1b[1;97;48;2;0;0;0m"  # bold bright white on #000000 black
 _HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
 
 
@@ -26,8 +25,6 @@ class _BannerStyles:
     tab_target: str
     tab_inactive: str
     title_bold: str
-    output_active: str = _DEFAULT_SIDE_PILL_STYLE
-    browse_active: str = _DEFAULT_SIDE_PILL_STYLE
 
 
 _DEFAULT_BANNER_STYLES = _BannerStyles(
@@ -36,8 +33,6 @@ _DEFAULT_BANNER_STYLES = _BannerStyles(
     tab_target=_TAB_ACTIVE_STYLE,
     tab_inactive=_TOP_BANNER_STYLE,
     title_bold="\x1b[1;97;40m",
-    output_active=_DEFAULT_SIDE_PILL_STYLE,
-    browse_active=_DEFAULT_SIDE_PILL_STYLE,
 )
 
 
@@ -57,16 +52,12 @@ def _build_banner_styles(
     banner_color: str | None,
     banner_text_color: str | None = None,
     active_color: str | None = None,
-    output_color: str | None = None,
-    browse_color: str | None = None,
 ) -> _BannerStyles:
-    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, ``:active_color``, ``:output_color``, and ``:browse_color``."""
+    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, and ``:active_color``."""
     parsed_bg = _parse_hex_color(banner_color) if banner_color else None
     parsed_fg = _parse_hex_color(banner_text_color) if banner_text_color else None
     parsed_act = _parse_hex_color(active_color) if active_color else None
-    parsed_out = _parse_hex_color(output_color) if output_color else None
-    parsed_brw = _parse_hex_color(browse_color) if browse_color else None
-    if parsed_bg is None and parsed_fg is None and parsed_act is None and parsed_out is None and parsed_brw is None:
+    if parsed_bg is None and parsed_fg is None and parsed_act is None:
         return _DEFAULT_BANNER_STYLES
 
     if parsed_bg is not None:
@@ -126,28 +117,12 @@ def _build_banner_styles(
     regular = f"\x1b[{fg};{bg}m"
     bold = f"\x1b[1;{fg};{bg}m"
     active_pill = f"\x1b[1;{pill_fg};{pill_bg}m"
-    if parsed_out is not None:
-        _, (or_, og, ob) = parsed_out
-        out_is_light = (0.2126 * or_ + 0.7152 * og + 0.0722 * ob) >= 140.0
-        out_fg = fg if parsed_fg is not None else ("30" if out_is_light else "97")
-        out_pill = f"\x1b[1;{out_fg};48;2;{or_};{og};{ob}m"
-    else:
-        out_pill = _DEFAULT_SIDE_PILL_STYLE
-    if parsed_brw is not None:
-        _, (br, bg_c, bb) = parsed_brw
-        brw_is_light = (0.2126 * br + 0.7152 * bg_c + 0.0722 * bb) >= 140.0
-        brw_fg = fg if parsed_fg is not None else ("30" if brw_is_light else "97")
-        brw_pill = f"\x1b[1;{brw_fg};48;2;{br};{bg_c};{bb}m"
-    else:
-        brw_pill = _DEFAULT_SIDE_PILL_STYLE
     return _BannerStyles(
         base=regular,
         tab_active=active_pill,
         tab_target=active_pill,
         tab_inactive=regular,
         title_bold=bold,
-        output_active=out_pill,
-        browse_active=brw_pill,
     )
 
 
@@ -238,15 +213,13 @@ def _default_config_path() -> Path:
 
 def _load_banner_config(
     path: Path | None,
-) -> tuple[str | None, str | None, str | None, str | None, str | None]:
-    """Load persisted ``(banner_color, banner_text_color, active_color, output_color, browse_color)`` from ``config.json``."""
+) -> tuple[str | None, str | None, str | None]:
+    """Load persisted ``(banner_color, banner_text_color, active_color)`` from ``config.json``."""
     if path is None or not path.is_file():
-        return None, None, None, None, None
+        return None, None, None
     bg_c: str | None = None
     fg_c: str | None = None
     act_c: str | None = None
-    out_c: str | None = None
-    brw_c: str | None = None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
@@ -265,19 +238,9 @@ def _load_banner_config(
                 parsed = _parse_hex_color(raw_act)
                 if parsed is not None:
                     act_c = parsed[0]
-            raw_out = data.get("output_color")
-            if isinstance(raw_out, str):
-                parsed = _parse_hex_color(raw_out)
-                if parsed is not None:
-                    out_c = parsed[0]
-            raw_brw = data.get("browse_color")
-            if isinstance(raw_brw, str):
-                parsed = _parse_hex_color(raw_brw)
-                if parsed is not None:
-                    brw_c = parsed[0]
     except Exception:
         pass
-    return bg_c, fg_c, act_c, out_c, brw_c
+    return bg_c, fg_c, act_c
 
 
 def _save_banner_config(
@@ -285,10 +248,8 @@ def _save_banner_config(
     banner_text_color: str | None,
     active_color: str | None,
     path: Path | None,
-    output_color: str | None = None,
-    browse_color: str | None = None,
 ) -> None:
-    """Persist ``banner_color``, ``banner_text_color``, ``active_color``, ``output_color``, and ``browse_color`` atomically."""
+    """Persist ``banner_color``, ``banner_text_color``, and ``active_color`` atomically."""
     if path is None:
         return
     try:
@@ -304,8 +265,6 @@ def _save_banner_config(
             ("banner_color", banner_color),
             ("banner_text_color", banner_text_color),
             ("active_color", active_color),
-            ("output_color", output_color),
-            ("browse_color", browse_color),
         ):
             if v_cfg:
                 data[k_cfg] = v_cfg

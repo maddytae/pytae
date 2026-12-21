@@ -57,8 +57,6 @@ def _format_tab_bar_ansi(
     *,
     pane_focused: bool = True,
     banner_styles: _BannerStyles | None = None,
-    is_output_pill: bool = False,
-    is_browse_pill: bool = False,
 ) -> tuple[str, int]:
     """Render a 1-row ANSI tab bar with active tab pill consistent across all tabs.
 
@@ -67,12 +65,7 @@ def _format_tab_bar_ansi(
     if not tab_names:
         return "", 0
     bs = banner_styles or _DEFAULT_BANNER_STYLES
-    if is_output_pill:
-        reg_active_style = bs.output_active
-    elif is_browse_pill:
-        reg_active_style = bs.browse_active
-    else:
-        reg_active_style = bs.tab_active if pane_focused else bs.tab_target
+    reg_active_style = bs.tab_active if pane_focused else bs.tab_target
     inactive_style = bs.tab_inactive
 
     def _style_tab(lbl: str, is_active: bool) -> str:
@@ -352,8 +345,6 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
             (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             (":active_color = '#HEX'", "Set active tab pill background color ('default' for auto shade)"),
-            (":output_color = '#HEX'", "Set > output tab pill background color ('default' is #000000)"),
-            (":browse_color = '#HEX'", "Set browse/ tab pill background color ('default' is #000000)"),
             (":help", "Show this terminal help"),
             (":q", "Exit pytae -i"),
             ("name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),

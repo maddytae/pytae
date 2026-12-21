@@ -189,25 +189,6 @@ def handle_table_key(
     elif key == "[":
         if total_cols > 0:
             st.selected_col_idx = max(0, st.selected_col_idx - max(1, len(visible_cols)))
-    elif key == "shift_tab":
-        cycle_tabs = st.cycle_tabs
-        if not cycle_tabs:
-            return False
-        st.save_current_view()
-        if st.title == _OUTPUT_TAB:
-            next_real = st.last_source_tab if st.last_source_tab in cycle_tabs else cycle_tabs[0]
-        elif st.title in cycle_tabs and len(cycle_tabs) > 1:
-            r_idx_t = cycle_tabs.index(st.title)
-            next_real = cycle_tabs[(r_idx_t + 1) % len(cycle_tabs)]
-        else:
-            next_real = st.title
-        st.activate_tab(
-            next_real,
-            restore_view=True,
-            update_target=True,
-            hide_cursor=True,
-            clear_selection=True,
-        )
     elif key == "\x04" and st.title == _OUTPUT_TAB and st.last_source_tab in st.tab_editors:
         st.save_current_view()
         st.activate_tab(
