@@ -96,6 +96,7 @@ class _ExploreState:
     shell_overlay: list[str] = field(default_factory=list)
     render_cb: Any = None
     is_tty_input: bool = False
+    cmd_running: bool = False
 
     @property
     def real_tabs(self) -> list[str]:

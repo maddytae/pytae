@@ -866,7 +866,11 @@ def render_frame(
                 row_line = f"\x1b[2K{l_ansi}"
             out.append(row_line + ("" if is_last_pane_row else "\n"))
         if st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
-            cursor_seq = f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h"
+            if st.cmd_running:
+                next_r = min(base_out_row + prompt_extra - 1, cur_term_row + 1)
+                cursor_seq = f"\x1b[{next_r};1H\x1b[?25h"
+            else:
+                cursor_seq = f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h"
         else:
             cursor_seq = ""
     elif st.find_mode:

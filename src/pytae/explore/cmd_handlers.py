@@ -278,6 +278,8 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
     on_update = None
     if st.render_cb is not None:
         st.notice_msg = ""
+        st.cmd_running = True
+        st.render_cb()
 
         def _on_update(partial_lines: list[str]) -> None:
             body = "\n".join(partial_lines)
@@ -290,11 +292,14 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
             st.render_cb()
 
         on_update = _on_update
-    sh_lines, sh_notice = _run_shell_cmd(
-        sh_cmd,
-        on_update=on_update,
-        check_cancel=_poll_ctrl_c if st.is_tty_input else None,
-    )
+    try:
+        sh_lines, sh_notice = _run_shell_cmd(
+            sh_cmd,
+            on_update=on_update,
+            check_cancel=_poll_ctrl_c if st.is_tty_input else None,
+        )
+    finally:
+        st.cmd_running = False
     if not sh_lines and not sh_notice:
         return
     if sh_lines and sh_notice:
