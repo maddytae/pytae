@@ -239,14 +239,6 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
                 except (ValueError, OSError):
                     pass
         if cancelled:
-            if _is_binary_file(target):
-                from .execution import _text_to_output_df
-
-                sz = _format_mem_size(file_size) if file_size else "?"
-                msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
-                st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
-                st.notice_msg = msg
-                return
             preview_only = True
             fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} (cancelled table load)"
         elif "exc" in load_res:
@@ -288,7 +280,7 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             )
             st.grid_cursor_visible = True
             return
-    if _is_binary_file(target):
+    if (not preview_only) and _is_binary_file(target):
         from .execution import _text_to_output_df
 
         sz = _format_mem_size(file_size) if file_size else "?"
@@ -311,7 +303,7 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
                     ln = fh.readline()
                     if not ln:
                         break
-                    preview_lines.append(ln.rstrip("\r\n"))
+                    preview_lines.append(ln.replace("\x00", "").rstrip("\r\n"))
         except OSError as exc:
             st.notice_msg = f"Read error: {_err_line(exc)}"
             return
