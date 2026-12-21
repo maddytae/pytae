@@ -112,7 +112,7 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
     ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived",
-    ":edit", ":help", ":load", ":output_color", ":q", ":refresh", ":reload", ":rename", ":run", ":sh",
+    ":browse", ":browse_color", ":edit", ":help", ":load", ":output_color", ":pytae", ":q", ":refresh", ":reload", ":rename", ":run", ":sh",
     ":tables", ":w", ":watch", ":y",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
@@ -501,6 +501,7 @@ def _run_pipeline_cmd(
         full_cmd = f"{active_key} {flat_cmd}"
     else:
         _meta_hints = {
+            "browse": ":browse",
             "load": ":load",
             "edit": ":edit",
             "run": ":run",

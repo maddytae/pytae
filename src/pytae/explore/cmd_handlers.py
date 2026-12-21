@@ -37,7 +37,7 @@ from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
-    r"^\s*:(banner_color|banner_text_color|active_table_color|output_color)(?:\s*=\s*|\s+)(.*?)\s*$",
+    r"^\s*:(banner_color|banner_text_color|active_table_color|output_color|browse_color)(?:\s*=\s*|\s+)(.*?)\s*$",
     re.IGNORECASE,
 )
 
@@ -395,7 +395,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         )
         cmd_label_val = ""
     else:
-        if not st.real_tabs:
+        if not [t for t in st.real_tabs if t not in st.tab_browsers and t not in st.tab_editors]:
             raise ValueError("No table loaded yet — load one first, e.g. p = sample:penguins")
         t_name = _OUTPUT_TAB
         real_tab_map = {k: v for k, v in st.tab_frames.items() if k != _OUTPUT_TAB}
@@ -495,14 +495,17 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_text_color = None
                     elif setting_key == "active_table_color":
                         st.active_table_color = None
-                    else:
+                    elif setting_key == "output_color":
                         st.output_color = None
+                    else:
+                        st.browse_color = None
                     _save_banner_config(
                         st.banner_color,
                         st.banner_text_color,
                         st.active_table_color,
                         st.config_path,
                         st.output_color,
+                        st.browse_color,
                     )
                 else:
                     parsed_c = _parse_hex_color(raw_val)
@@ -518,14 +521,17 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_text_color = parsed_c[0]
                     elif setting_key == "active_table_color":
                         st.active_table_color = parsed_c[0]
-                    else:
+                    elif setting_key == "output_color":
                         st.output_color = parsed_c[0]
+                    else:
+                        st.browse_color = parsed_c[0]
                     _save_banner_config(
                         st.banner_color,
                         st.banner_text_color,
                         st.active_table_color,
                         st.config_path,
                         st.output_color,
+                        st.browse_color,
                     )
                 if not st.cmd_history or st.cmd_history[-1] != expr:
                     st.cmd_history.append(expr)
@@ -574,7 +580,7 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                 st.cmd_hist_idx = None
                 st.cmd_buf = st.cmd_draft
             st.cmd_cursor = len(st.cmd_buf)
-    elif key in ("left", "\x02"):
+    elif key == "left":
         st.cmd_cursor = max(0, st.cmd_cursor - 1)
     elif key in ("right", "\x06"):
         st.cmd_cursor = min(len(st.cmd_buf), st.cmd_cursor + 1)

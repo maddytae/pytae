@@ -7,7 +7,13 @@ import re
 import polars as pl
 import pytest
 
-from pytae.explore import _TAB_ACTIVE_STYLE, explore_dataframe
+from pytae.explore import _TAB_ACTIVE_STYLE
+from pytae.explore import explore_dataframe as _raw_explore_dataframe
+
+
+def explore_dataframe(*args, shell_mode: bool = False, **kwargs):
+    """Test helper defaulting to `pytae>` mode for existing REPL tests."""
+    return _raw_explore_dataframe(*args, shell_mode=shell_mode, **kwargs)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -32,7 +38,7 @@ def test_tui_browser_smoke_with_keys(capsys):
     captured = capsys.readouterr()
     assert " test_table " in _strip_ansi(captured.out)
     assert "│ (col 1/3) │ > " in _strip_ansi(captured.out)
-    assert "\x1b[97;40m > \x1b[0m" in captured.out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
 
@@ -83,11 +89,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     plain_out = _strip_ansi(out)
     assert " cmd_test " in plain_out
     assert "│ (col 1/3) │ > " in plain_out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test " in plain_out
     assert "│ (col 1/3) │ > " in plain_out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
 
@@ -217,7 +223,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     assert '-filter "val > 20"' in out
     assert " cursor_test " in _strip_ansi(out)
     assert "│ (col 1/2) │ > " in _strip_ansi(out)
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -295,7 +301,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
     assert " ord │ cust " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -379,7 +385,7 @@ def test_explore_close_tab_with_drop(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert " t2 " in plain_out
-    assert "(no tables loaded)" in plain_out
+    assert "browse/" in plain_out
 
 
 def test_explore_hist_and_freq_render_in_grid(capsys):
@@ -402,7 +408,7 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     out = capsys.readouterr().out
     assert "Distribution" in out
     assert "Adelie" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -446,7 +452,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -468,7 +474,8 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "enter",
         "enter",
         "esc",
-        "\x0f",   # return from [output] to t1
+        "\x0f",   # jump to [output] (already on [output], stays)
+        "shift_tab",  # return from [output] to t1
         "a",      # copy t1 (full 3 rows)
         "\t",     # Tab cycles real tables only (t1 -> t2, skipping [output]!)
         "\t",     # t2 -> t1
@@ -544,7 +551,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -609,7 +616,7 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
     ])
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "(no tables loaded)" in out
+    assert "browse/" in out
     assert "Arrows / h,j,k,l" in out
     assert " p " in _strip_ansi(out)
 
@@ -626,7 +633,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
 
     keys = iter([
         ":",          # opens on 'ord' (target: ord)
-        "\x17",       # Ctrl+w -> table focus
+        "\x17",       # Ctrl+w -> Terminal -> table focus
         "shift_tab",  # Shift+Tab -> switch to 'cust' (target automatically becomes 'cust')
         ":",          # : -> back to pytae> terminal
         *'-filter "name == \'Bob\'"',
@@ -661,7 +668,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "q", "q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -769,7 +776,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -847,7 +854,7 @@ def test_explore_per_tab_formats_isolated(tmp_path):
         "c",          # copies '1.50M'
         "shift_tab",  # switch to 'fees' tab
         "c",          # 'amt' in fees must stay raw '25.0'!
-        "shift_tab",  # switch back to 'sales'
+        "shift_tab",  # switch back to 'sales' (skips 'browse/')
         "c",          # 'amt' in sales still formatted '1.50M'!
         "q", "q",
     ])
@@ -1049,7 +1056,7 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
         "a",      # copy '>' with headers
-        "\x0f",   # return to main tab
+        "shift_tab",  # return to main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1241,8 +1248,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
         "s",
         "s",      # sort val desc (30, 10)
         "a",      # copy filtered+sorted table while split is open
-        "\x17",   # Ctrl+w in table mode is a no-op (stays in table!)
-        ":",      # : -> back to pytae> with exact draft preserved!
+        ":",      # : -> back to Terminal with exact draft preserved!
         *list("B'\""),  # finish typing the command!
         "\x04",   # execute -filter "grp == 'B'" -> [out] (1 row: B, 20)
         "esc",    # close cmd pane
@@ -1310,14 +1316,14 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
         "\x04",          # typo starting with -h gives helpful suggestion, not 'syntax error: 0'
         "\x15",
         "esc",           # collapse 50/50 split back to 100% table view
-        "\x0f",          # toggle from [output] back to 'k'
+        "shift_tab",     # return from [output] to 'k'
         "a",             # copy 'k' tab (2 rows: B/20, A/30)
         "q", "q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "\x1b[1;97;48;2;0;0;0m > \x1b[0m" in out
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
@@ -1352,14 +1358,14 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
-        "shift_tab",  # wrap forward from 'sub' -> 'sales'
-        "shift_tab",  # switch from 'sales' -> 'at_res'
+        "shift_tab",  # wrap forward from 'sub' -> 'sales' (skips 'browse/')
+        "shift_tab",  # 'sales' -> 'at_res'
         "a",
         "q", "q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│  Variables" in plain
+    assert "│  Items" in plain
     assert "sales" in plain and "3x2" in plain
     assert "sub" in plain and "2x2" in plain
     assert "at_res" in plain and "1x2" in plain
@@ -1563,12 +1569,12 @@ def test_explore_py_del_variable_and_at_var_inspect_types(capsys):
         "\x04",
         *list("@x"),
         "\x04",
-        "\x17",  # Ctrl+w -> table focus on `>`
+        "\x0f",  # Ctrl+o -> focus `>` output tab
         "a",     # copy 'abc'
         ":",     # : -> back to terminal
         *list("@d"),
         "\x04",
-        "\x17",
+        "\x0f",
         "a",     # copy key/value table
         ":",     # : -> back to terminal
         *list("%py del x"),
@@ -1602,7 +1608,7 @@ def test_explore_i_two_tap_freq_and_hist_breakdown(capsys):
         "i",      # 1st tap: inline stats drawer on 'species'
         "i",      # 2nd tap: freq breakdown -> [output]
         "a",      # copy freq table
-        "\x0f",   # toggle back to 'penguins'
+        "shift_tab",  # return to 'penguins'
         "right",  # move to numeric 'mass'
         "i",      # 1st tap: inline stats drawer on 'mass'
         "i",      # 2nd tap: hist breakdown -> [output]
@@ -1672,7 +1678,7 @@ def test_explore_drop_tabs_and_clear_output_tab(capsys):
         input_fn=lambda: next(keys),
     )
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "(no tables loaded)" in plain
+    assert "browse/" in plain
     assert "No table loaded yet" in plain
 
 
@@ -1694,9 +1700,9 @@ def test_explore_tab_view_state_persistence_across_switches():
         "down",       # row 1 ('LA')
         "down",       # row 2 ('CHI')
         "\x0f",       # switch to [output]
-        "\x0f",       # toggle back to t2 (should still be at 'CHI'!)
+        "shift_tab",  # return to t2 (should still be at 'CHI'!)
         "c",          # copy focused cell on t2 -> 'CHI'
-        "shift_tab",  # switch back to t1 (should still be filtered & on '30'!)
+        "shift_tab",  # switch back to t1 (skips 'browse/', should still be filtered & on '30'!)
         "c",          # copy focused cell on t1 -> '30'
         "a",          # copy filtered t1 -> 2 rows only
         "q", "q",
@@ -1729,7 +1735,7 @@ def test_explore_narrow_terminal_hides_variables_pane_gracefully(capsys, monkeyp
     ])
     explore_dataframe(df, title="narrow", input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│  Variables" not in plain
+    assert "│  Items" not in plain
     assert "42" in plain
 
 
@@ -1791,7 +1797,7 @@ def test_explore_batch1_bug_regressions(capsys):
         "\x15",
         *list('-sql "SELECT a FROM df WHERE a = \'world\'"'),
         "\x04",   # single-tab -sql sees 'df' by name!
-        "\x17",
+        "\x0f",
         "a",
         ":",
         *list("%py df = df.head(1)"),
@@ -2260,7 +2266,7 @@ def test_output_tab_clears_stale_formats_on_new_command(capsys):
     keys = iter([
         ":",
         *"!echo hello_first", "enter", "enter",
-        "\x17",  # focus table (`>`)
+        "\x0f",  # focus output tab (`>`)
         "t",     # toggle UPPER on `output` col
         ":",
         *"!echo hello_second", "enter", "enter",
@@ -2298,8 +2304,8 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *f'sales = "{sales_csv}" -opts "sep=;"', "enter", "enter",
         *"df = sales -head 1", "enter", "enter",
         *"%py cutoff = 50", "enter", "enter",
-        "\x17",          # focus Table (`df`)
-        "shift_tab",     # wrap forward: `df` -> `pytae`
+        "\x17",  # focus Table (`df`)
+        "shift_tab",     # wrap forward: `df` -> `pytae` (skips `browse/`)
         "shift_tab",     # `pytae` -> `sales`
         "s",             # sort `sales` -> marks `sales*`
         ":",
@@ -2359,7 +2365,7 @@ def test_explore_refresh_all_keeps_derived_and_output_without_reloading(capsys, 
         ":",
         *f'sales = "{sales_csv}"', "enter", "enter",
         *"derived = sales -head 1", "enter", "enter",
-        "\x17",       # focus Table (`derived`)
+        "\x17",  # focus Table (`derived`)
         "s",          # sort `derived`
         "shift_tab",  # switch to `sales`
         "s",          # sort `sales` -> marks `sales*`
@@ -2478,17 +2484,18 @@ def test_explore_X_clears_output_only_and_elastic_variables_width(capsys, monkey
         lambda fallback=(80, 24): os.terminal_size((180, 30)),
     )
     keys = iter([
-        "X",                        # on real table -> must NOT close `long_name`!
         ":", *"-head 1", "\x04",    # populate `>`
         "esc",                      # focus `>` in table mode
-        "X",                        # on `>` -> clears `>` and returns to `long_name`
+        "\x18",                     # on `>` -> clears `>` and returns to `long_name`
         ":",                        # reopen split to render Variables pane
-        "esc", "q", "q",
+        "esc",
+        "\x18",                     # on `long_name` -> closes `long_name`
+        "q", "q",
     ])
     explore_dataframe({long_name: df_long}, input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
+    assert "browse/" in plain
     assert long_name in plain
-    assert "(no tables loaded)" not in plain
 
 
 def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
@@ -2624,8 +2631,8 @@ def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
     ])
     explore_dataframe(many_tables, input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "Variables (1-" in plain
-    assert "/16)" in plain
+    assert "Items (1-" in plain
+    assert "/17)" in plain
     assert "tbl_15" in plain
 
 
@@ -2645,8 +2652,8 @@ def test_explore_ctrl_l_variables_focus_scroll_and_enter(capsys, monkeypatch):
         "end",         # jump to last entry (`secret`)
         "enter",       # inspect `secret` in `>`
         "\x0c",        # Ctrl+l -> back to Variables
-        "home",        # jump to `tbl_01`
-        "down", "down",  # move to `tbl_03`
+        "home",        # jump to `browse/`
+        "down", "down", "down",  # move to `tbl_03`
         "enter",       # open `tbl_03` (val == 300)
         "esc", "q", "q",
     ])
@@ -2703,7 +2710,7 @@ def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypa
         "right",
         "s", "s", # sort body_mass_grams desc -> spills onto 2+ lines at 60 cols
         ":",      # open split
-        "\x17",   # Ctrl+w -> table focus with split open (should also spill cleanly!)
+        "\x17",  # Ctrl+w -> table focus with split open (should also spill cleanly!)
         "\x19",   # Ctrl+y copies FULL command, shows 1-line left-truncated notice
         "esc",    # close split
         "q", "q",
@@ -2792,7 +2799,7 @@ def test_explore_reload_delta_keep_view_and_drop_derived(capsys, tmp_path):
         *f'sales = "{sales_csv}"', "enter", "enter",
         *"derived = sales -head 1", "enter", "enter",
         *"%py cutoff = 99", "enter", "enter",
-        "\x17",       # focus table (`derived`)
+        "\x17",  # focus table (`derived`)
         "shift_tab",  # switch to `sales`
         "s",          # sort `sales` (marks `sales*`)
         ":",
@@ -3425,6 +3432,135 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
     _exec_session_cmd(st, f':w "{saved_out}"', f':w "{saved_out}"')
     assert saved_out.exists() and saved_out.read_text(encoding="utf-8").strip() == "x = 42"
     assert st.tab_marker("scratch.py") == ""
+
+
+def test_explore_browse_folder_browser_tab(tmp_path, monkeypatch):
+    """Verify :browse renders inline expandable tree jailed to cwd, supports collapse/0/dotfiles/open/Ctrl+b/Ctrl+x."""
+    from pytae.explore.browser import handle_browser_key, render_browser_viewport, toggle_browse_tab
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    sub = tmp_path / "sub"
+    deep = sub / "deep"
+    deep.mkdir(parents=True)
+    (sub / "data.csv").write_text("k,v\n1,10\n2,20\n", encoding="utf-8")
+    (tmp_path / "script.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".secret").write_text("hidden\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    st = _ExploreState(
+        tab_names=[">"],
+        tab_frames={">": pl.DataFrame()},
+        title=">",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=">",
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+    )
+    _exec_session_cmd(st, ":browse", ":browse")
+    assert st.title == "browse/"
+    assert st.is_browser_tab("browse/")
+    b = st.tab_browsers["browse/"]
+    labels = [e[0] for e in b.entries]
+    assert "▸ sub/" in labels and "  script.py" in labels
+    assert not any(".secret" in lbl for lbl in labels)
+
+    # `.` toggles hidden dotfiles
+    handle_browser_key(st, b, ".", 10)
+    assert any(".secret" in e[0] for e in b.entries)
+    handle_browser_key(st, b, ".", 10)
+    assert not any(".secret" in e[0] for e in b.entries)
+
+    # Expand sub/ inline with Enter
+    b.selected_idx = [e[0] for e in b.entries].index("▸ sub/")
+    handle_browser_key(st, b, "enter", 10)
+    labels = [e[0] for e in b.entries]
+    assert "▾ sub/" in labels
+    assert "▸ deep/" in labels
+    assert "  data.csv" in labels
+
+    # Render shows expanded tree
+    rendered = _strip_ansi("\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True)))
+    assert "▾ sub/" in rendered and "data.csv" in rendered
+
+    # Open script.py -> opens as new editor tab; browse/ stays open
+    b.selected_idx = [e[0] for e in b.entries].index("  script.py")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "script.py" and st.is_editor_tab("script.py")
+    assert "browse/" in st.tab_browsers
+
+    # Return to browse/ -> open data.csv inside expanded sub/ as file-linked table tab
+    st.activate_tab("browse/", restore_view=True, update_target=False)
+    b.selected_idx = [e[0] for e in b.entries].index("  data.csv")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "data" and "data" in st.tab_sources
+    assert st.tab_frames["data"].shape == (2, 2)
+
+    # `0` collapses all expanded folders
+    st.activate_tab("browse/", restore_view=True, update_target=False)
+    handle_browser_key(st, b, "0", 10)
+    assert not b.expanded
+    assert "▸ sub/" in [e[0] for e in b.entries]
+
+    # Expand then collapse with `left`
+    b.selected_idx = [e[0] for e in b.entries].index("▸ sub/")
+    handle_browser_key(st, b, "right", 10)
+    assert sub.resolve() in b.expanded
+    handle_browser_key(st, b, "left", 10)
+    assert sub.resolve() not in b.expanded
+
+    # Ctrl+x closes browse/ cleanly; Ctrl+b re-opens it at index 0 and toggles back
+    handle_browser_key(st, b, "\x18", 10)
+    assert not st.is_browser_tab("browse/")
+    assert "browse/" not in st.tab_names
+    toggle_browse_tab(st)
+    assert st.title == "browse/" and st.tab_names[0] == "browse/"
+    toggle_browse_tab(st)
+    assert st.title == "browse/"  # stays on browse/ (no toggling away)
+
+    # Any text file (e.g. .sh) opens in editor and runs via Ctrl+d; binary files are skipped cleanly
+    sh_f = tmp_path / "hello.sh"
+    sh_f.write_text("echo HELLO_SH_RUN\n", encoding="utf-8")
+    bin_f = tmp_path / "blob.bin"
+    bin_f.write_bytes(b"\x89PNG\x00\x00\x00")
+    toggle_browse_tab(st)
+    b = st.tab_browsers["browse/"]
+    b.refresh()
+    b.selected_idx = [e[0] for e in b.entries].index("  hello.sh")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "hello.sh" and st.tab_editors["hello.sh"].lang == "sh"
+    from pytae.explore.editor import run_editor_buffer
+
+    run_editor_buffer(st, st.tab_editors["hello.sh"])
+    assert st.title == ">"
+    assert "HELLO_SH_RUN" in "\n".join(st.tab_frames[">"]["output"].to_list())
+
+    toggle_browse_tab(st)
+    b = st.tab_browsers["browse/"]
+    b.selected_idx = [e[0] for e in b.entries].index("  blob.bin")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "browse/" and "Binary file:" in st.notice_msg
+
+
+def test_explore_default_shell_mode_and_dynamic_prompt(capsys, tmp_path, monkeypatch):
+    """Verify default launch enters shell mode with dynamic prompt, 1x Enter runs shell, and :pytae switches."""
+    monkeypatch.chdir(tmp_path)
+    keys = iter([
+        ":",
+        *"echo SHELL_DEFAULT_OK", "enter",
+        *":pytae", "enter",
+        "esc", "q", "q",
+    ])
+    _raw_explore_dataframe(pl.DataFrame({"a": [1]}), title="t", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert tmp_path.name in plain
+    assert "SHELL_DEFAULT_OK" in plain
+    assert "pytae>" in plain
 
 
 

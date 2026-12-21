@@ -10,6 +10,7 @@ from typing import Any
 
 import polars as pl
 
+from .browser import BrowserState, handle_browser_key, toggle_browse_tab
 from .cmd_handlers import handle_cmd_key, handle_submode_key, handle_vars_key
 from .editor import handle_editor_key
 from .execution import _extract_polars
@@ -47,6 +48,7 @@ def explore_dataframe(
     table_sources: dict[str, str] | None = None,
     table_source_opts: dict[str, dict[str, Any]] | None = None,
     start_in_cmd: bool = False,
+    shell_mode: bool = True,
     consume_input: bool = False,
 ) -> None:
     """Launch full-screen alternate-screen interactive terminal data explorer (`pytae -i`)."""
@@ -141,9 +143,13 @@ def explore_dataframe(
         config_path if config_path is not None else (_default_config_path() if input_fn is None else None)
     )
     cmd_history = _load_cmd_history(resolved_hist_path)
-    initial_banner_color, initial_banner_text_color, initial_active_table_color, initial_output_color = (
-        _load_banner_config(resolved_config_path)
-    )
+    (
+        initial_banner_color,
+        initial_banner_text_color,
+        initial_active_table_color,
+        initial_output_color,
+        initial_browse_color,
+    ) = _load_banner_config(resolved_config_path)
     initial_hist_len = len(cmd_history)
     cmd_mode = start_in_cmd or (not real_tab_names)
     last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
@@ -162,22 +168,30 @@ def explore_dataframe(
         cmd_history=cmd_history,
         tab_sources=dict(table_sources) if table_sources else {},
         tab_source_opts={k: dict(v) for k, v in table_source_opts.items()} if table_source_opts else {},
-        notice_msg=(
-            "Load a table: e.g. p = sample:penguins, df = data.parquet, or !ls"
-            if not real_tab_names
-            else ""
-        ),
+        notice_msg="",
         banner_color=initial_banner_color,
         banner_text_color=initial_banner_text_color,
         active_table_color=initial_active_table_color,
         output_color=initial_output_color,
+        browse_color=initial_browse_color,
         config_path=resolved_config_path,
         grid_cursor_visible=not cmd_mode,
+        shell_mode=shell_mode,
     )
     # Drop local refs so tab_frames owns the sole reference to initial DataFrames
     del raw_df, tab_frames, tab_names
     for _src_tab in list(st.tab_sources):
         st.record_source_stat(_src_tab)
+    # Keep `browse/` open by default at the leftmost position (without stealing initial focus)
+    _root_cwd = Path.cwd().resolve()
+    _b_state = BrowserState(name="browse/", cwd=_root_cwd, root_dir=_root_cwd)
+    _b_state.refresh()
+    st.tab_frames["browse/"] = pl.DataFrame()
+    st.tab_browsers["browse/"] = _b_state
+    st.tab_names.insert(0, "browse/")
+    if not real_tab_names:
+        st.title = "browse/"
+    st.active_tab_idx = st.tab_names.index(st.title)
 
     copy_fn = clipboard_fn or _default_clipboard_copy
     restore_tty: Callable[[], None] = lambda: None
@@ -218,11 +232,61 @@ def explore_dataframe(
 
             if handle_submode_key(st, key, visible_data_rows):
                 continue
+            # Global navigation chords: work identically from any pane (browse/, table, >, editor, terminal, Items)
+            if key == "\x02":  # Ctrl+b: always focus browse/ (re-open at index 0 if closed)
+                toggle_browse_tab(st)
+                continue
+            if key == "\x0f":  # Ctrl+o: always focus > output tab
+                if st.title != _OUTPUT_TAB:
+                    st.save_current_view()
+                    st.last_source_tab = st.title
+                    st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
+                st.cmd_mode = False
+                st.vars_mode = False
+                st.grid_cursor_visible = True
+                continue
+            if key == "\x0c":  # Ctrl+l: focus Items HUD
+                st.cmd_pane_open = True
+                st.cmd_mode = False
+                st.vars_mode = True
+                st.grid_cursor_visible = False
+                continue
+            if key == "\x17":  # Ctrl+w: cycle Terminal -> editor/browse/tables -> > Output -> Items -> Terminal
+                if st.cmd_mode:
+                    if st.title == _OUTPUT_TAB and st.real_tabs:
+                        rem = st.real_tabs
+                        target_real = st.last_source_tab if st.last_source_tab in rem else rem[0]
+                        st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
+                    st.cmd_mode = False
+                    st.vars_mode = False
+                    st.grid_cursor_visible = True
+                elif st.vars_mode:
+                    st.cmd_pane_open = True
+                    st.cmd_mode = True
+                    st.vars_mode = False
+                    st.grid_cursor_visible = False
+                elif st.title == _OUTPUT_TAB:
+                    st.cmd_pane_open = True
+                    st.cmd_mode = False
+                    st.vars_mode = True
+                    st.grid_cursor_visible = False
+                else:
+                    st.save_current_view()
+                    st.last_source_tab = st.title
+                    st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
+                    st.cmd_mode = False
+                    st.vars_mode = False
+                    st.grid_cursor_visible = True
+                continue
             if st.vars_mode:
                 handle_vars_key(st, key)
                 continue
             if st.cmd_mode:
                 if handle_cmd_key(st, key, copy_fn):
+                    break
+                continue
+            if st.is_browser_tab(st.title):
+                if handle_browser_key(st, st.tab_browsers[st.title], key, visible_data_rows + 3):
                     break
                 continue
             if st.is_editor_tab(st.title):

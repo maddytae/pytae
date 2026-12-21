@@ -6,6 +6,7 @@ from typing import Any
 
 import polars as pl
 
+from .browser import render_browser_viewport
 from .editor import render_editor_viewport
 from .execution import _cursor_line_col
 from .formatting import (
@@ -25,6 +26,40 @@ from .ui import (
     _format_help_ribbon,
     _format_tab_bar_ansi,
 )
+
+
+def _format_shell_prompt(max_w: int) -> str:
+    """Build a dynamic shell-style prompt matching the outer terminal."""
+    import getpass
+    import os
+    import socket
+    import sys
+    from pathlib import Path
+
+    if max_w < 20:
+        return " sh> "
+    venv = os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_DEFAULT_ENV") or ""
+    venv_lbl = f"({Path(venv).name}) " if venv else ""
+    cwd_p = Path.cwd()
+    if sys.platform == "win32":
+        full = f" {venv_lbl}{cwd_p}> "
+        return full if len(full) <= max_w else f" {cwd_p.name or cwd_p}> "
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = os.environ.get("USER") or os.environ.get("USERNAME") or "user"
+    try:
+        host = socket.gethostname().split(".")[0]
+    except Exception:
+        host = "host"
+    folder = "~" if cwd_p == Path.home() else (cwd_p.name or str(cwd_p))
+    shell_env = os.environ.get("SHELL", "")
+    sym = "%" if "zsh" in shell_env else "$"
+    full = f" {venv_lbl}{user}@{host} {folder} {sym} "
+    if len(full) <= max_w:
+        return full
+    short = f" {folder} {sym} "
+    return short if len(short) <= max_w else " sh> "
 
 
 def render_frame(
@@ -249,7 +284,7 @@ def render_frame(
 
     # 1. Header Banner
     banner_styles = _build_banner_styles(
-        st.banner_color, st.banner_text_color, st.active_table_color, st.output_color
+        st.banner_color, st.banner_text_color, st.active_table_color, st.output_color, st.browse_color
     )
     table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
     table_focused = table_pane_focused and st.grid_cursor_visible
@@ -257,7 +292,7 @@ def render_frame(
     real_tabs = st.real_tabs
     out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
         [_OUTPUT_TAB],
-        0 if (st.title == _OUTPUT_TAB or st.output_color) else -1,
+        0,
         theme,
         pane_focused=table_pane_focused,
         banner_styles=banner_styles,
@@ -277,22 +312,47 @@ def render_frame(
         else:
             stats_tail = ""
         if real_tabs:
-            if st.title in real_tabs:
-                real_active_i = real_tabs.index(st.title)
-                real_pill_focused = table_pane_focused
+            browse_tabs = [t for t in real_tabs if t in st.tab_browsers]
+            cycle_tabs = st.cycle_tabs
+            browse_ansi = ""
+            browse_w = 0
+            if browse_tabs:
+                brand = ""
+                b_ansi, b_w = _format_tab_bar_ansi(
+                    browse_tabs,
+                    0,
+                    theme,
+                    pane_focused=table_pane_focused,
+                    banner_styles=banner_styles,
+                    is_browse_pill=True,
+                )
+                browse_ansi = b_ansi
+                browse_w = b_w
+                if cycle_tabs:
+                    browse_ansi += "│"
+                    browse_w += 1
+            if cycle_tabs:
+                if st.title in cycle_tabs:
+                    real_active_i = cycle_tabs.index(st.title)
+                    real_pill_focused = table_pane_focused
+                else:
+                    real_active_i = -1
+                    real_pill_focused = False
+                tab_budget = max(12, term_w - len(brand) - browse_w - len(stats_tail) - right_w - 2)
+                cycle_tab_labels = [f"{t}{st.tab_marker(t)}" for t in cycle_tabs]
+                c_ansi, c_w = _format_tab_bar_ansi(
+                    cycle_tab_labels,
+                    real_active_i,
+                    theme,
+                    max_chars=tab_budget,
+                    pane_focused=real_pill_focused,
+                    banner_styles=banner_styles,
+                )
+                tabs_ansi = f"{browse_ansi}{c_ansi}"
+                tabs_w = browse_w + c_w
             else:
-                real_active_i = -1
-                real_pill_focused = False
-            tab_budget = max(12, term_w - len(brand) - len(stats_tail) - right_w - 2)
-            real_tab_labels = [f"{t}{st.tab_marker(t)}" for t in real_tabs]
-            tabs_ansi, tabs_w = _format_tab_bar_ansi(
-                real_tab_labels,
-                real_active_i,
-                theme,
-                max_chars=tab_budget,
-                pane_focused=real_pill_focused,
-                banner_styles=banner_styles,
-            )
+                tabs_ansi = browse_ansi
+                tabs_w = browse_w
         else:
             tabs_ansi, tabs_w = "", 0
         stats_right = f"│ {stats_tail.strip()} │" if stats_tail.strip() else ""
@@ -308,7 +368,17 @@ def render_frame(
 
     # 2. Sticky Header Columns / Editor Tab Viewport
     editor_cursor_seq = ""
-    if st.is_editor_tab(st.title):
+    if st.is_browser_tab(st.title):
+        b_lines = render_browser_viewport(
+            st.tab_browsers[st.title],
+            term_w,
+            visible_data_rows + 3,
+            theme,
+            focused=table_pane_focused,
+        )
+        for bl in b_lines:
+            out.append(f"{bl}\n")
+    elif st.is_editor_tab(st.title):
         ed_rows = visible_data_rows + 3
         ed_lines, editor_cursor_seq = render_editor_viewport(
             st.tab_editors[st.title],
@@ -412,7 +482,7 @@ def render_frame(
         elif st.title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0:
             empty_hints = [
                 " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
-                " Press 'o' (or Tab) to return to your table.",
+                " Press Ctrl+o (or Shift+Tab) to return to your table.",
             ]
         elif cur_filters and total_rows == 0:
             empty_hints = [
@@ -450,23 +520,27 @@ def render_frame(
             ribbon_items.extend([
                 ("Enter", "Run") if st.shell_mode else ("2xEnter/Ctrl+d", "Run"),
                 ("Tab", "Complete"),
-                ("Ctrl+w", "Table"),
-                ("Ctrl+l", "Vars"),
                 ("Ctrl+r", "History"),
+                ("Ctrl+w", "Next Pane"),
+                ("Ctrl+b", "Browse"),
+                ("Ctrl+o", "Output"),
+                ("Ctrl+l", "Items"),
             ])
             ribbon_tail = (
-                [("Esc", "100% Table"), ("exit", "Exit sh")]
+                [(":pytae", "Pytae"), ("Esc", "100% Top"), ("exit", "Exit sh")]
                 if st.shell_mode
-                else [("Esc", "100% Table")]
+                else [(":sh", "Shell"), ("Esc", "100% Top")]
             )
     elif st.vars_mode:
         ribbon_items.extend([
             ("↑/↓", "Navigate"),
             ("Enter", "Open/Inspect"),
+            ("Ctrl+w", "Next Pane"),
+            ("Ctrl+b", "Browse"),
+            ("Ctrl+o", "Output"),
             (":", "Terminal"),
-            ("Ctrl+w", "Table"),
         ])
-        ribbon_tail = [("Esc", "100% Table")]
+        ribbon_tail = [("Esc", "100% Top")]
     elif st.find_mode:
         ribbon_items.extend([("Enter", "Jump"), ("Tab", "Cycle Scope")])
         ribbon_tail = [("Esc", "Cancel")]
@@ -476,26 +550,63 @@ def render_frame(
     elif st.save_mode:
         ribbon_items.append(("Enter", "Save View"))
         ribbon_tail = [("Esc", "Cancel")]
+    elif st.is_browser_tab(st.title):
+        ribbon_items.extend([
+            ("↑/↓/j,k", "Move"),
+            ("Enter/l", "Expand/Open"),
+            ("←/h/Bksp", "Collapse"),
+            ("0", "Collapse All"),
+            (".", "Hidden"),
+            ("Ctrl+x", "Close"),
+            ("Ctrl+w", "Next Pane"),
+            ("Ctrl+o", "Output"),
+            ("Ctrl+l", "Items"),
+        ])
+        ribbon_tail = [(":", "Terminal")]
     elif st.is_editor_tab(st.title):
+        ed_lang = getattr(st.tab_editors[st.title], "lang", "text")
         ribbon_items.extend([
             ("Arrows", "Move"),
             ("Tab", "Indent"),
             ("Ctrl+s", "Save"),
-            ("Ctrl+a", "Copy All"),
-            ("Ctrl+n", "Toggle Line Numbers"),
-            ("Ctrl+d", "Run"),
-            ("Ctrl+o", "Output"),
-            ("Esc", "Terminal"),
-            ("Ctrl+l", "Vars"),
         ])
-        ribbon_tail = [("Shift+Tab", "Switch Tab")]
-    else:
-        if len(real_tabs) > 1:
-            ribbon_items.append(("Shift+Tab/T", "Switch"))
-        if real_tabs:
-            ribbon_items.append(("Ctrl+o", "Output"))
-        ribbon_items.append((":", "Terminal"))
+        if ed_lang in ("py", "sql", "sh"):
+            ribbon_items.append(("Ctrl+d", "Run"))
         ribbon_items.extend([
+            ("Ctrl+a", "Copy All"),
+            ("Ctrl+n", "Nums"),
+            ("Ctrl+x", "Close"),
+            ("Ctrl+w", "Next Pane"),
+            ("Ctrl+o", "Output"),
+            ("Ctrl+l", "Items"),
+            ("Esc", "Terminal"),
+        ])
+        ribbon_tail = [("Shift+Tab", "Switch Tab")] if len(st.cycle_tabs) > 1 else [("Ctrl+b", "Browse")]
+    elif st.title == _OUTPUT_TAB:
+        if st.last_source_tab in st.tab_editors:
+            ribbon_items.append(("Ctrl+d", "Editor"))
+        if st.cycle_tabs:
+            ribbon_items.append(("Shift+Tab", "Back"))
+        ribbon_items.extend([
+            ("Ctrl+b", "Browse"),
+            ("Ctrl+w", "Next Pane"),
+            ("Ctrl+l", "Items"),
+            (":", "Terminal"),
+            ("c/a", "Copy"),
+            ("/", "Find"),
+            ("s/S", "Sort"),
+            ("f/F", "Filter"),
+        ])
+        ribbon_tail = [("Ctrl+x", "Clear")]
+    else:
+        if len(st.cycle_tabs) > 1:
+            ribbon_items.append(("Shift+Tab", "Switch"))
+        ribbon_items.extend([
+            ("Ctrl+b", "Browse"),
+            ("Ctrl+o", "Output"),
+            ("Ctrl+w", "Next Pane"),
+            ("Ctrl+l", "Items"),
+            (":", "Terminal"),
             ("/", "Find"),
             ("v", "Sel"),
             ("s/S", "Sort"),
@@ -544,6 +655,7 @@ def render_frame(
         modified_tabs=vars_modified,
         stale_tabs=vars_stale,
         editor_tabs=st.tab_editors,
+        browser_tabs=st.tab_browsers,
     )
     active_vars_table = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
     var_rows_all: list[tuple[str, str]] = (
@@ -556,6 +668,7 @@ def render_frame(
             modified_tabs=vars_modified,
             stale_tabs=vars_stale,
             editor_tabs=st.tab_editors,
+            browser_tabs=st.tab_browsers,
             active_table=active_vars_table,
         )
         if vars_pane_w > 0
@@ -591,9 +704,9 @@ def render_frame(
             if len(var_rows_all) > prompt_extra:
                 v_start = st.vars_scroll + 1
                 v_end = min(len(var_rows_all), st.vars_scroll + prompt_extra)
-                v_title = f" Variables ({v_start}-{v_end}/{len(var_rows_all)})"
+                v_title = f" Items ({v_start}-{v_end}/{len(var_rows_all)})"
             else:
-                v_title = " Variables"
+                v_title = " Items"
             vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
             vars_hdr_style = banner_styles.title_bold
             out.append(
@@ -650,11 +763,11 @@ def render_frame(
     elif (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
         st.cmd_cursor = max(0, min(st.cmd_cursor, len(st.cmd_buf)))
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
-        first_prefix = " sh> " if st.shell_mode else " pytae> "
-        cont_prefix = " " * len(first_prefix)
         show_vars_pane = vars_pane_w > 0
         right_w = vars_pane_w
         left_w = (term_w - right_w - 3) if show_vars_pane else term_w
+        first_prefix = _format_shell_prompt(left_w // 2) if st.shell_mode else " pytae> "
+        cont_prefix = " " * len(first_prefix)
         avail_line_w = max(10, left_w - len(first_prefix) - 1)
         var_rows = var_rows_vis
 

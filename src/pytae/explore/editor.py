@@ -9,7 +9,7 @@ from typing import Any
 
 import polars as pl
 
-from .execution import _run_py_magic, _run_sql_magic, _text_to_output_df
+from .execution import _run_py_magic, _run_shell_cmd, _run_sql_magic, _text_to_output_df
 from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _Theme
 
@@ -47,6 +47,8 @@ def _detect_lang(name_or_path: str) -> str:
         return "sql"
     if ext == ".py":
         return "py"
+    if ext == ".sh":
+        return "sh"
     return "text"
 
 
@@ -71,7 +73,7 @@ class EditorBuffer:
     @classmethod
     def from_file(cls, file_path: Path, name: str | None = None) -> EditorBuffer:
         resolved = file_path.resolve()
-        content = resolved.read_text(encoding="utf-8") if resolved.exists() else ""
+        content = resolved.read_text(encoding="utf-8", errors="replace") if resolved.exists() else ""
         lines = content.splitlines() if content else [""]
         return cls(
             name=name or resolved.name,
@@ -137,6 +139,11 @@ def highlight_code_line(line: str, lang: str) -> str:
             return tok
 
         return _SQL_TOKEN_RE.sub(_rep_sql, line)
+    if lang == "sh":
+        s_line = line.lstrip()
+        if s_line.startswith("#"):
+            return f"{_C_COMMENT}{line}{_C_RESET}"
+        return line
     return line
 
 
@@ -167,12 +174,43 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
             st.set_tab_df(_OUTPUT_TAB, res_df, cmd_label=f":run {buf.name}", activate=True)
             st.notice_msg = f"Ran '{buf.name}' -> '>' ({res_df.shape[0]:,}x{res_df.shape[1]})"
             return
+        if buf.lang == "sh":
+            sh_lines, sh_notice = _run_shell_cmd(f"!{code}")
+            sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
+            st.last_source_tab = buf.name
+            st.set_tab_df(
+                _OUTPUT_TAB,
+                _text_to_output_df(sh_body or "(no output)", col_name="output"),
+                cmd_label=f":run {buf.name}",
+                activate=True,
+            )
+            st.notice_msg = f"Ran '{buf.name}' -> '>'"
+            return
+        if buf.lang != "py":
+            st.notice_msg = "Run supports .py, .sql, and .sh files"
+            return
         # Run `.py` scripts in an isolated namespace seeded only with live tables + pt/pl
         # so loop/temp variables and imports (e.g. `i`, `pd`) never leak into `st.py_ns`.
+        # Temporarily add script parent dir and cwd to sys.path so local sibling imports work.
+        import sys
+
+        added_paths: list[str] = []
+        for cand_dir in (
+            str(Path(buf.path).resolve().parent) if buf.path else None,
+            str(Path.cwd().resolve()),
+        ):
+            if cand_dir and cand_dir not in sys.path:
+                sys.path.insert(0, cand_dir)
+                added_paths.append(cand_dir)
         run_ns: dict[str, Any] = {}
-        assigned_tabs, py_out_df, py_text = _run_py_magic(
-            code, run_ns, st.tab_frames, st.cmd_target_tab or st.title
-        )
+        try:
+            assigned_tabs, py_out_df, py_text = _run_py_magic(
+                code, run_ns, st.tab_frames, st.cmd_target_tab or st.title
+            )
+        finally:
+            for ap in added_paths:
+                if ap in sys.path:
+                    sys.path.remove(ap)
         for tab_n, df_val in assigned_tabs:
             st.set_tab_df(tab_n, df_val, cmd_label="", activate=False)
         if py_out_df is not None:
@@ -339,6 +377,22 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
         st.editor_line_numbers = not st.editor_line_numbers
     elif key in ("\x04", "\x12", "f5"):  # Ctrl-D / Ctrl-R / F5: run script
         run_editor_buffer(st, buf)
+    elif key == "\x18":  # Ctrl-X: close active editor tab (keeps Shift+X typing 'X')
+        closing = buf.name
+        if closing in st.tab_names:
+            st.tab_names.remove(closing)
+        st.tab_frames.pop(closing, None)
+        st.clear_tab_meta(closing, include_formats=True, include_sources=True)
+        rem_real = st.real_tabs
+        if rem_real:
+            next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+            st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+        else:
+            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+    elif key == "\x02":  # Ctrl-B: toggle `browse/` folder browser tab
+        from .browser import toggle_browse_tab
+
+        toggle_browse_tab(st)
     elif key == "\x0f":  # Ctrl-O: switch to `>` output tab
         st.last_source_tab = buf.name
         st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
@@ -348,10 +402,10 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
         st.vars_mode = True
         st.grid_cursor_visible = False
     elif key == "shift_tab":
-        real_tabs = st.real_tabs
-        if len(real_tabs) > 1 and st.title in real_tabs:
-            idx = (real_tabs.index(st.title) + 1) % len(real_tabs)
-            st.activate_tab(real_tabs[idx], restore_view=True, update_target=True, clear_selection=True)
+        cycle_tabs = st.cycle_tabs
+        if len(cycle_tabs) > 1 and st.title in cycle_tabs:
+            idx = (cycle_tabs.index(st.title) + 1) % len(cycle_tabs)
+            st.activate_tab(cycle_tabs[idx], restore_view=True, update_target=True, clear_selection=True)
     elif key == "esc":  # Esc: focus `:` Terminal (keeps `:` free for Python syntax)
         st.cmd_mode = True
         st.cmd_pane_open = True

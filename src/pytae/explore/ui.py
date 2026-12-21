@@ -58,6 +58,7 @@ def _format_tab_bar_ansi(
     pane_focused: bool = True,
     banner_styles: _BannerStyles | None = None,
     is_output_pill: bool = False,
+    is_browse_pill: bool = False,
 ) -> tuple[str, int]:
     """Render a 1-row ANSI tab bar with active tab pill consistent across all tabs.
 
@@ -68,6 +69,8 @@ def _format_tab_bar_ansi(
     bs = banner_styles or _DEFAULT_BANNER_STYLES
     if is_output_pill:
         reg_active_style = bs.output_active
+    elif is_browse_pill:
+        reg_active_style = bs.browse_active
     else:
         reg_active_style = bs.tab_active if pane_focused else bs.tab_target
     inactive_style = bs.tab_inactive
@@ -166,6 +169,7 @@ def _collect_variables_items(
     modified_tabs: set[str] | None = None,
     stale_tabs: set[str] | None = None,
     editor_tabs: dict[str, Any] | None = None,
+    browser_tabs: dict[str, Any] | None = None,
 ) -> list[tuple[str, str, str, str, str, str]]:
     """Collect ``(raw_name, item_kind, label, col2_shape_or_type, col3_size_or_val, style_kind)`` entries.
 
@@ -182,6 +186,10 @@ def _collect_variables_items(
         if t_df is None:
             continue
         shown_names.add(t_name)
+        if browser_tabs and t_name in browser_tabs:
+            b_st = browser_tabs[t_name]
+            entries.append((t_name, "table", t_name, "dir", f"{len(b_st.entries)}", ""))
+            continue
         if editor_tabs and t_name in editor_tabs:
             ed_buf = editor_tabs[t_name]
             shape_s = getattr(ed_buf, "lang", "text")
@@ -241,6 +249,7 @@ def _calc_variables_pane_width(
     modified_tabs: set[str] | None = None,
     stale_tabs: set[str] | None = None,
     editor_tabs: dict[str, Any] | None = None,
+    browser_tabs: dict[str, Any] | None = None,
 ) -> int:
     """Compute elastic Variables pane width: base ``n`` auto-expanding up to ``n + m`` for long names."""
     if term_w < 100:
@@ -255,6 +264,7 @@ def _calc_variables_pane_width(
         modified_tabs=modified_tabs,
         stale_tabs=stale_tabs,
         editor_tabs=editor_tabs,
+        browser_tabs=browser_tabs,
     )
     if not items:
         return base_w
@@ -276,6 +286,7 @@ def _build_variables_pane_lines(
     modified_tabs: set[str] | None = None,
     stale_tabs: set[str] | None = None,
     editor_tabs: dict[str, Any] | None = None,
+    browser_tabs: dict[str, Any] | None = None,
     active_table: str | None = None,
 ) -> list[tuple[str, str]]:
     """Build 3-column aligned `(text, style_kind)` rows for the right-hand Variables explorer.
@@ -292,6 +303,7 @@ def _build_variables_pane_lines(
         modified_tabs=modified_tabs,
         stale_tabs=stale_tabs,
         editor_tabs=editor_tabs,
+        browser_tabs=browser_tabs,
     )
     if not items:
         return [("(empty)", "dim")]
@@ -323,23 +335,25 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("2xEnter / Ctrl+d", "Run command (Tab completes :cmds, flags, cols, tables; Ctrl+r searches history)"),
             (":tables", "List file-linked tables (table | file_path)"),
             (":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
+            (":browse", "Open browse/ tab for active directory (Enter opens, Backspace/h/← up, 0 root, Ctrl+x close)"),
             (":edit [file.py|query.sql]", "Open a file or scratch script in an editor tab (Ctrl+s save, F5/Ctrl+d run)"),
             (":run [tab|file]", "Run an editor tab or .py/.sql script against live session tables"),
             (":w [path]", "Save active editor tab (default: current path or ./scratch.py)"),
             (":y [line|a-b|*]", "Copy line, line range, or all (*) pure code from active editor tab"),
             ("Ctrl+n", "Toggle line-number gutter in editor (OFF enables native mouse copy)"),
-            (":sh", "Switch bottom pane to sh> mode (run shell commands without !; 'exit' returns to pytae>)"),
+            (":sh / :pytae", "Switch bottom pane between shell prompt (default) and pytae> data prompt"),
             (":reload [tab|*] [-keep]", "Reload active, named, or all (*) file-linked tables; -keep retains view/formats"),
             (":refresh [tab|*] / 0", "Reset active (or named/*) table view state without reloading (0 in table mode)"),
             (":watch [tab|*|off]", "Toggle auto-reload (-keep) on one table, watch all (*), or stop all (off)"),
             (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
-            (":drop [tab ...] / X", "Close active (or named) tab(s) / > and release OS RAM (X clears > in table mode)"),
+            (":drop [tab ...] / Ctrl+x", "Close active (or named) tab(s) / > and release OS RAM (Ctrl+x closes active tab)"),
             (":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
             (":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
             (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
             (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             (":active_table_color = '#HEX'", "Set active table pill background color ('default' for auto shade)"),
-            (":output_color = '#HEX'", "Set > output tab pill background color ('default' to match active table)"),
+            (":output_color = '#HEX'", "Set > output tab pill background color ('default' is #000000)"),
+            (":browse_color = '#HEX'", "Set browse/ tab pill background color ('default' is #000000)"),
             (":help", "Show this terminal help"),
             (":q", "Exit pytae -i"),
             ("name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),
@@ -364,7 +378,8 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("Shift+Tab", "Cycle real tabs (left -> right)"),
         ("T", "Jump directly to an open table by name"),
         ("Ctrl+o", "Toggle > output tab"),
-        ("X", "Clear > output tab & release RAM (when viewing >)"),
+        ("Ctrl+b", "Toggle browse/ folder browser tab (re-opens at left if closed)"),
+        ("Ctrl+x", "Close active table/editor/browse tab (or clear > output tab) & release RAM"),
         ("/  (n / N)", 'Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)'),
         ("Enter", "Peek full untruncated cell value"),
         ("z", "Toggle full-width zoom on focused column"),
@@ -377,7 +392,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("u", "Undo last view change (filter, sort, format, zoom, pin, 0, :refresh)"),
         ("v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
         ("c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
-        (": / Ctrl+w / Ctrl+l", "Focus Terminal (:), Table (Ctrl+w), or Variables explorer (Ctrl+l); Esc -> 100% Table"),
+        ("Ctrl+w / Ctrl+l", "Cycle: Terminal -> Top -> > -> Items (Ctrl+w) | Items (Ctrl+l)"),
         ("? / qq", "Toggle this table help (?) / press q twice to exit (qq)"),
     ]
     return pl.DataFrame(

@@ -41,6 +41,7 @@ class _ExploreState:
     tab_watched: set[str] = field(default_factory=set)
     tab_undo: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     tab_editors: dict[str, Any] = field(default_factory=dict)
+    tab_browsers: dict[str, Any] = field(default_factory=dict)
     last_editor_tab: str = ""
     editor_line_numbers: bool = True
     shell_mode: bool = False
@@ -86,6 +87,7 @@ class _ExploreState:
     banner_text_color: str | None = None
     active_table_color: str | None = None
     output_color: str | None = None
+    browse_color: str | None = None
     vars_mode: bool = False
     vars_idx: int = 0
     vars_scroll: int = 0
@@ -96,6 +98,11 @@ class _ExploreState:
     @property
     def real_tabs(self) -> list[str]:
         return [t for t in self.tab_names if t != _OUTPUT_TAB]
+
+    @property
+    def cycle_tabs(self) -> list[str]:
+        """Tables and editor tabs (excludes ``browse/`` and ``>`` output)."""
+        return [t for t in self.tab_names if t != _OUTPUT_TAB and t not in self.tab_browsers]
 
     def is_file_linked(self, name: str) -> bool:
         return name != _OUTPUT_TAB and name in self.tab_sources
@@ -140,10 +147,15 @@ class _ExploreState:
     def is_editor_tab(self, name: str) -> bool:
         return name in self.tab_editors
 
+    def is_browser_tab(self, name: str) -> bool:
+        return name in self.tab_browsers
+
     def tab_marker(self, name: str) -> str:
         """Return status suffix for a table/editor tab: ``*`` (modified/dirty), ``!`` (stale), or ``*!``."""
         if name in self.tab_editors:
             return "*" if getattr(self.tab_editors[name], "dirty", False) else ""
+        if name in self.tab_browsers:
+            return ""
         mod = "*" if self.is_view_modified(name) else ""
         stale = "!" if self.is_source_stale(name) else ""
         return f"{mod}{stale}"
@@ -269,6 +281,7 @@ class _ExploreState:
             self.tab_watched.discard(name)
             self.tab_undo.pop(name, None)
             self.tab_editors.pop(name, None)
+            self.tab_browsers.pop(name, None)
             if self.last_editor_tab == name:
                 self.last_editor_tab = ""
         if include_formats:
@@ -288,7 +301,7 @@ class _ExploreState:
         self.title = target_name
         self.find_matches = []
         self.find_match_pos = 0
-        if update_target and self.title != _OUTPUT_TAB and self.title not in self.tab_editors:
+        if update_target and self.title != _OUTPUT_TAB and self.title not in self.tab_editors and self.title not in self.tab_browsers:
             self.last_source_tab = self.title
             self.cmd_target_tab = self.title
         if self.title in self.tab_editors:

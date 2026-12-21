@@ -322,7 +322,7 @@ pytae> :output_color = default
 | **Tabs** | `Shift+Tab` | Cycle real tabs (left → right) |
 | | `T` | Jump directly to an open table by name |
 | | `Ctrl+o` | Toggle `>` output tab |
-| | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
+| | `Ctrl+x` | Close active table/editor/browse tab (or clear `>` output tab) & release RAM |
 | | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
