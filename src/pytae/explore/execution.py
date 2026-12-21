@@ -874,14 +874,18 @@ def _run_py_magic(
     buf = io.StringIO()
     last_val: Any = None
     with contextlib.redirect_stdout(buf):
-        if tree.body and isinstance(tree.body[-1], ast.Expr):
-            last_expr = ast.Expression(body=tree.body[-1].value)
-            exec_mod = ast.Module(body=tree.body[:-1], type_ignores=[])
-            if exec_mod.body:
-                exec(compile(exec_mod, "<%py>", "exec"), py_ns)
-            last_val = eval(compile(last_expr, "<%py>", "eval"), py_ns)
-        else:
-            exec(compile(tree, "<%py>", "exec"), py_ns)
+        try:
+            if tree.body and isinstance(tree.body[-1], ast.Expr):
+                last_expr = ast.Expression(body=tree.body[-1].value)
+                exec_mod = ast.Module(body=tree.body[:-1], type_ignores=[])
+                if exec_mod.body:
+                    exec(compile(exec_mod, "<%py>", "exec"), py_ns)
+                last_val = eval(compile(last_expr, "<%py>", "eval"), py_ns)
+            else:
+                exec(compile(tree, "<%py>", "exec"), py_ns)
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                print(f"[exit {exc.code}]")
 
     skip_names = {"pt", "pl", "__builtins__"}
     if "df" not in tab_frames:
