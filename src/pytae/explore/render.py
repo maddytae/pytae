@@ -796,13 +796,23 @@ def render_frame(
             else:
                 split_notice = st.notice_msg
             split_n_lines = split_notice.splitlines()[:max_split_n]
+            running_cur_row: int | None = None
+            running_cur_col: int | None = None
             for sn_ln in split_n_lines:
                 n_txt = f" {sn_ln}"[:left_w]
+                if sn_ln.startswith("Running: "):
+                    running_cur_row = base_out_row + len(left_rendered)
+                    running_cur_col = 1 + min(len(n_txt), max(1, left_w - 1))
                 left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
             notice_rows = len(split_n_lines)
         elif prompt_extra >= 2:
+            running_cur_row = None
+            running_cur_col = None
             left_rendered.append(("", 0))
             notice_rows = 1
+        else:
+            running_cur_row = None
+            running_cur_col = None
 
         reserve_below = 2 if show_notice_below else 0
         max_vis_lines = max(1, prompt_extra - notice_rows - reserve_below)
@@ -865,7 +875,9 @@ def render_frame(
             else:
                 row_line = f"\x1b[2K{l_ansi}"
             out.append(row_line + ("" if is_last_pane_row else "\n"))
-        if st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
+        if running_cur_row is not None and running_cur_col is not None:
+            cursor_seq = f"\x1b[{running_cur_row};{running_cur_col}H\x1b[?25h"
+        elif st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
             cursor_seq = f"\x1b[{cur_term_row};{cur_term_col}H\x1b[?25h"
         else:
             cursor_seq = ""

@@ -98,6 +98,49 @@ def _poll_ctrl_c() -> bool:
     return False
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_VENV_SWITCH_RE = re.compile(
+    r"^(?:"
+    r"deactivate"
+    r"|(?:conda|mamba)\s+(?:activate|deactivate)\b"
+    r"|(?:source|\.)\s+.*(?:activate|conda\.sh)\b"
+    r"|.*(?:activate\.bat|Activate\.ps1)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _terminate_proc_tree(proc: subprocess.Popen[str]) -> None:
+    """Terminate a spawned shell command and all of its child processes."""
+    import signal
+    import sys
+
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+            )
+            return
+        os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=0.5)
+        except Exception:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.terminate()
+            proc.wait(timeout=0.5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+
 def _run_shell_cmd(
     raw_cmd: str,
     *,
@@ -105,6 +148,7 @@ def _run_shell_cmd(
     check_cancel: Any = None,
 ) -> tuple[list[str], str]:
     """Run a `!shell` command inside `-i` with streaming output and Ctrl+c cancellation."""
+    import sys
     import threading
     import time
 
@@ -118,6 +162,8 @@ def _run_shell_cmd(
         target_path = resolve_input_path(target.strip("\"'"))
         os.chdir(target_path)
         return [], ""
+    if _VENV_SWITCH_RE.match(cmd):
+        return [], "Switch virtualenvs before launching pytae -i (or run <venv>/python directly)."
     m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
     if m_hist:
         limit = min(max(1, int(m_hist.group(1))), 5_000) if m_hist.group(1) else 50
@@ -127,6 +173,9 @@ def _run_shell_cmd(
         return h_lines, ""
 
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    popen_kwargs: dict[str, Any] = {}
+    if sys.platform != "win32":
+        popen_kwargs["start_new_session"] = True
     proc = subprocess.Popen(
         cmd,
         shell=True,
@@ -138,6 +187,7 @@ def _run_shell_cmd(
         errors="replace",
         bufsize=1,
         env=env,
+        **popen_kwargs,
     )
     lock = threading.Lock()
     lines: list[str] = []
@@ -148,7 +198,7 @@ def _run_shell_cmd(
         assert proc.stdout is not None
         try:
             for raw_ln in proc.stdout:
-                cleaned = raw_ln.rstrip("\r\n")
+                cleaned = _ANSI_ESCAPE_RE.sub("", raw_ln.rstrip("\r\n"))
                 with lock:
                     if len(lines) < _MAX_SHELL_OUTPUT_LINES:
                         lines.append(cleaned)
@@ -174,25 +224,11 @@ def _run_shell_cmd(
     while t.is_alive() or proc.poll() is None:
         if check_cancel is not None and check_cancel():
             cancelled = True
-            try:
-                proc.terminate()
-                proc.wait(timeout=0.5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+            _terminate_proc_tree(proc)
             break
         if not interactive and (time.monotonic() - start_t) > 30.0:
             timed_out = True
-            try:
-                proc.terminate()
-                proc.wait(timeout=0.5)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+            _terminate_proc_tree(proc)
             break
         if on_update is not None:
             now = time.monotonic()

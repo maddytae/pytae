@@ -282,7 +282,12 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
 
         def _on_update(partial_lines: list[str]) -> None:
             body = "\n".join(partial_lines)
-            st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(body, col_name="output"), cmd_label=label)
+            out_df = _text_to_output_df(body, col_name="output")
+            st.set_tab_df(_OUTPUT_TAB, out_df, cmd_label=label)
+            if out_df.height > 0:
+                last_r = out_df.height - 1
+                st.selected_row_idx = last_r
+                st.row_offset = last_r
             st.notice_msg = f"Running: {label} (Ctrl+c to cancel)"
             st.render_cb()
 
@@ -292,15 +297,25 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
         on_update=on_update,
         check_cancel=_poll_ctrl_c if st.is_tty_input else None,
     )
+    if st.notice_msg.startswith("Running: "):
+        st.notice_msg = ""
     if not sh_lines and not sh_notice:
         return
     if sh_lines and sh_notice:
         sh_body = "\n".join(sh_lines)
-        st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
+        fin_df = _text_to_output_df(sh_body, col_name="output")
+        st.set_tab_df(_OUTPUT_TAB, fin_df, cmd_label=label)
+        if on_update is not None and fin_df.height > 0:
+            st.selected_row_idx = fin_df.height - 1
+            st.row_offset = fin_df.height - 1
         st.notice_msg = sh_notice
         return
     sh_body = "\n".join(sh_lines) if sh_lines else sh_notice
-    st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
+    fin_df = _text_to_output_df(sh_body, col_name="output")
+    st.set_tab_df(_OUTPUT_TAB, fin_df, cmd_label=label)
+    if on_update is not None and fin_df.height > 0:
+        st.selected_row_idx = fin_df.height - 1
+        st.row_offset = fin_df.height - 1
 
 
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
