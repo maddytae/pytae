@@ -873,7 +873,7 @@ def _run_py_magic(
 
     buf = io.StringIO()
     last_val: Any = None
-    with contextlib.redirect_stdout(buf):
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         try:
             if tree.body and isinstance(tree.body[-1], ast.Expr):
                 last_expr = ast.Expression(body=tree.body[-1].value)
