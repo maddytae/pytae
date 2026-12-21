@@ -189,31 +189,55 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             except Exception as exc_w:
                 load_res["exc"] = exc_w
 
+        import signal
+
         wt = threading.Thread(target=_worker, daemon=True)
         wt.start()
         start_t = time.monotonic()
         last_sec = -1
         cancelled = False
-        while wt.is_alive():
+        prev_sigint: Any = None
+        installed_sigint = False
+
+        if st.is_tty_input:
+            def _on_sigint(_signum: int, _frame: Any) -> None:
+                nonlocal cancelled
+                cancelled = True
+
             try:
-                if st.is_tty_input and _poll_ctrl_c():
+                prev_sigint = signal.getsignal(signal.SIGINT)
+                signal.signal(signal.SIGINT, _on_sigint)
+                installed_sigint = True
+            except (ValueError, OSError):
+                pass
+
+        try:
+            while wt.is_alive() and not cancelled:
+                try:
+                    if st.is_tty_input and _poll_ctrl_c():
+                        cancelled = True
+                        break
+                    elapsed = time.monotonic() - start_t
+                    if st.render_cb is not None and elapsed >= 0.2:
+                        cur_sec = int(elapsed)
+                        if cur_sec != last_sec:
+                            last_sec = cur_sec
+                            st.notice_msg = (
+                                f"Opening {target.name}... {cur_sec}s (Ctrl+c to preview)"
+                                if cur_sec >= 1
+                                else f"Opening {target.name}..."
+                            )
+                            st.render_cb()
+                    wt.join(timeout=0.05)
+                except KeyboardInterrupt:
                     cancelled = True
                     break
-                elapsed = time.monotonic() - start_t
-                if st.render_cb is not None and elapsed >= 0.2:
-                    cur_sec = int(elapsed)
-                    if cur_sec != last_sec:
-                        last_sec = cur_sec
-                        st.notice_msg = (
-                            f"Opening {target.name}... {cur_sec}s (Ctrl+c to preview)"
-                            if cur_sec >= 1
-                            else f"Opening {target.name}..."
-                        )
-                        st.render_cb()
-                wt.join(timeout=0.05)
-            except KeyboardInterrupt:
-                cancelled = True
-                break
+        finally:
+            if installed_sigint:
+                try:
+                    signal.signal(signal.SIGINT, prev_sigint)
+                except (ValueError, OSError):
+                    pass
         if cancelled:
             if _is_binary_file(target):
                 from .execution import _text_to_output_df
