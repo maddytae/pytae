@@ -65,7 +65,7 @@ def _format_tab_bar_ansi(
     if not tab_names:
         return "", 0
     bs = banner_styles or _DEFAULT_BANNER_STYLES
-    reg_active_style = bs.tab_active if pane_focused else bs.tab_target
+    reg_active_style = bs.tab_active if pane_focused else bs.title_bold
     inactive_style = bs.tab_inactive
 
     def _style_tab(lbl: str, is_active: bool) -> str:

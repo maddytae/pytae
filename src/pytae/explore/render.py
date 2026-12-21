@@ -686,7 +686,7 @@ def render_frame(
         rem_for_cwd = max(8, term_hdr_w - len(help_hint) - 5)
         cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
         term_pill_txt = f" {cwd_lbl} "
-        term_pill_style = banner_styles.title_bold if st.cmd_mode else banner_styles.tab_inactive
+        term_pill_style = banner_styles.tab_active if st.cmd_mode else banner_styles.tab_inactive
         term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{banner_styles.base}"
         left_used = 1 + len(term_pill_txt)
         if term_hdr_w - left_used >= len(help_hint) + 1:
@@ -699,13 +699,14 @@ def render_frame(
             if len(var_rows_all) > prompt_extra:
                 v_start = st.vars_scroll + 1
                 v_end = min(len(var_rows_all), st.vars_scroll + prompt_extra)
-                v_title = f" Items ({v_start}-{v_end}/{len(var_rows_all)})"
+                v_title = f" Items ({v_start}-{v_end}/{len(var_rows_all)}) "
             else:
-                v_title = " Items"
-            vars_hdr_txt = v_title.ljust(vars_hdr_w)[:vars_hdr_w]
-            vars_hdr_style = banner_styles.title_bold
+                v_title = " Items "
+            v_lbl = v_title[:vars_hdr_w]
+            v_pad = " " * max(0, vars_hdr_w - len(v_lbl))
+            vars_hdr_style = banner_styles.tab_active if st.vars_mode else banner_styles.tab_inactive
             out.append(
-                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{vars_hdr_txt}\x1b[0m"
+                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{v_lbl}\x1b[0m{banner_styles.base}{v_pad}\x1b[0m"
                 + ("\n" if has_below else "")
             )
         else:

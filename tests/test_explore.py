@@ -1264,7 +1264,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     from pytae.explore import _format_cwd_compact
 
     cwd_lbl = _format_cwd_compact(56) or "~"
-    assert f"\x1b[1;97;40m {cwd_lbl} \x1b[0m" in out  # Folder stays dark/black background (bold white when active)
+    assert f"{_TAB_ACTIVE_STYLE} {cwd_lbl} \x1b[0m" in out  # Folder pill gets active_color when Terminal is active
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # Active table pill uses clean grey background
     assert "\x1b[1m pytae> " in out                    # pytae> bold (adaptive fg) when terminal is active
     assert "\x1b[90m pytae> " in out                   # pytae> greyed out when table is active (Ctrl+w)
@@ -1549,7 +1549,7 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_term_focus
+    assert "\x1b[1;97;40m sales \x1b[0m" in bar_term_focus  # bold text without competing active pill when unfocused
     assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
