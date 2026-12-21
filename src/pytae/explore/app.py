@@ -297,10 +297,9 @@ def explore_dataframe(
             except OSError:
                 break
 
-            if st.is_tty_input and st.bg_job is not None and not _has_terminal_input(0.05):
-                continue
-
             try:
+                if st.is_tty_input and st.bg_job is not None and not _has_terminal_input(0.05):
+                    continue
                 key = get_key()
             except KeyboardInterrupt:
                 key = "ctrl_c"
