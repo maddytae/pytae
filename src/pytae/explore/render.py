@@ -829,6 +829,8 @@ def render_frame(
                 (f"{prompt_prefix_style}{prefix}{prompt_text_style}{vis_txt}\x1b[0m", plain_l)
             )
 
+        running_cur_row: int | None = None
+        running_cur_col: int | None = None
         if show_notice_below:
             n_style = (
                 theme.error
@@ -837,6 +839,9 @@ def render_frame(
             )
             left_rendered.append(("", 0))
             n_txt = f" {st.notice_msg}"[:left_w]
+            if st.cmd_running and st.notice_msg.startswith("Running..."):
+                running_cur_row = base_out_row + len(left_rendered)
+                running_cur_col = 1 + min(len(n_txt), max(1, left_w - 1))
             left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
 
         while len(left_rendered) < prompt_extra:
@@ -865,7 +870,9 @@ def render_frame(
             else:
                 row_line = f"\x1b[2K{l_ansi}"
             out.append(row_line + ("" if is_last_pane_row else "\n"))
-        if st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
+        if running_cur_row is not None and running_cur_col is not None:
+            cursor_seq = f"\x1b[{running_cur_row};{running_cur_col}H\x1b[?25h"
+        elif st.cmd_mode and cur_term_row is not None and cur_term_col is not None:
             if st.cmd_running:
                 next_r = min(base_out_row + prompt_extra - 1, cur_term_row + 1)
                 cursor_seq = f"\x1b[{next_r};1H\x1b[?25h"

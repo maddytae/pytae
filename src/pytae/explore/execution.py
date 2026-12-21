@@ -172,6 +172,7 @@ def _run_shell_cmd(
     raw_cmd: str,
     *,
     on_update: Any = None,
+    on_tick: Any = None,
     check_cancel: Any = None,
 ) -> tuple[list[str], str]:
     """Run a `!shell` command inside `-i` with streaming output and Ctrl+c cancellation."""
@@ -245,6 +246,7 @@ def _run_shell_cmd(
     t.start()
     last_emit = 0.0
     last_len = 0
+    last_tick_sec = -1
     cancelled = False
     timed_out = False
     start_t = time.monotonic()
@@ -255,12 +257,18 @@ def _run_shell_cmd(
             cancelled = True
             _terminate_proc_tree(proc)
             break
-        if not interactive and (time.monotonic() - start_t) > 30.0:
+        now = time.monotonic()
+        elapsed = now - start_t
+        if not interactive and elapsed > 30.0:
             timed_out = True
             _terminate_proc_tree(proc)
             break
+        if on_tick is not None and elapsed >= 0.2:
+            cur_sec = int(elapsed)
+            if cur_sec != last_tick_sec:
+                last_tick_sec = cur_sec
+                on_tick(elapsed)
         if on_update is not None:
-            now = time.monotonic()
             with lock:
                 cur_len = len(lines)
                 if cur_len != last_len and (now - last_emit) >= 0.1:

@@ -276,6 +276,7 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
 def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
     """Run a shell command silently, streaming output directly into `>` with Ctrl+c cancel."""
     on_update = None
+    on_tick = None
     if st.render_cb is not None:
         st.notice_msg = ""
         st.cmd_running = True
@@ -291,15 +292,24 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str) -> None:
                 st.row_offset = last_r
             st.render_cb()
 
+        def _on_tick(elapsed: float) -> None:
+            secs = int(elapsed)
+            st.notice_msg = f"Running... {secs}s" if secs >= 1 else "Running..."
+            st.render_cb()
+
         on_update = _on_update
+        on_tick = _on_tick
     try:
         sh_lines, sh_notice = _run_shell_cmd(
             sh_cmd,
             on_update=on_update,
+            on_tick=on_tick,
             check_cancel=_poll_ctrl_c if st.is_tty_input else None,
         )
     finally:
         st.cmd_running = False
+        if st.notice_msg.startswith("Running..."):
+            st.notice_msg = ""
     if not sh_lines and not sh_notice:
         return
     if sh_lines and sh_notice:
