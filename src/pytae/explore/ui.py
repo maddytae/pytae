@@ -160,7 +160,6 @@ def _collect_variables_items(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
-    stale_tabs: set[str] | None = None,
     editor_tabs: dict[str, Any] | None = None,
     browser_tabs: dict[str, Any] | None = None,
 ) -> list[tuple[str, str, str, str, str, str]]:
@@ -196,9 +195,7 @@ def _collect_variables_items(
         mem_s = _format_mem_size(int(t_df.estimated_size())).replace(" ", "")
         is_linked = file_linked is None or t_name == _OUTPUT_TAB or t_name in file_linked
         is_mod = is_linked and t_name != _OUTPUT_TAB and bool(modified_tabs and t_name in modified_tabs)
-        is_stale = is_linked and t_name != _OUTPUT_TAB and bool(stale_tabs and t_name in stale_tabs)
-        marker = f"{'*' if is_mod else ''}{'!' if is_stale else ''}"
-        raw_lbl = f"{t_name}{marker}"
+        raw_lbl = f"{t_name}*" if is_mod else t_name
         style_k = "" if is_linked else "italic"
         entries.append((t_name, "table", raw_lbl, shape_s, mem_s, style_k))
 
@@ -240,7 +237,6 @@ def _calc_variables_pane_width(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
-    stale_tabs: set[str] | None = None,
     editor_tabs: dict[str, Any] | None = None,
     browser_tabs: dict[str, Any] | None = None,
 ) -> int:
@@ -255,7 +251,6 @@ def _calc_variables_pane_width(
         py_ns,
         file_linked=file_linked,
         modified_tabs=modified_tabs,
-        stale_tabs=stale_tabs,
         editor_tabs=editor_tabs,
         browser_tabs=browser_tabs,
     )
@@ -277,7 +272,6 @@ def _build_variables_pane_lines(
     *,
     file_linked: set[str] | None = None,
     modified_tabs: set[str] | None = None,
-    stale_tabs: set[str] | None = None,
     editor_tabs: dict[str, Any] | None = None,
     browser_tabs: dict[str, Any] | None = None,
     active_table: str | None = None,
@@ -294,7 +288,6 @@ def _build_variables_pane_lines(
         py_ns,
         file_linked=file_linked,
         modified_tabs=modified_tabs,
-        stale_tabs=stale_tabs,
         editor_tabs=editor_tabs,
         browser_tabs=browser_tabs,
     )
@@ -322,42 +315,43 @@ def _build_variables_pane_lines(
 
 
 def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
-    """Build a 2-column help table for `?` (``scope='table'``) or `:help` (``scope='terminal'``)."""
+    """Build a help table for `?` (``scope='table'``) or `:help` (``scope='terminal'``)."""
     if scope == "terminal":
-        rows: list[tuple[str, str]] = [
-            ("2xEnter / Ctrl+d", "Run command (Tab completes :cmds, flags, cols, tables; Ctrl+r searches history)"),
-            (":tables", "List file-linked tables (table | file_path)"),
-            (":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
-            (":browse", "Open browse/ tab for active directory (Enter opens, Backspace/h/← up, 0 root, Ctrl+x close)"),
-            (":edit [file.py|query.sql]", "Open a file or scratch script in an editor tab (Ctrl+s save, F5/Ctrl+d run)"),
-            (":run [tab|file]", "Run an editor tab or .py/.sql script against live session tables"),
-            (":w [path]", "Save active editor tab (default: current path or ./scratch.py)"),
-            (":y [line|a-b|*]", "Copy line, line range, or all (*) pure code from active editor tab"),
-            ("Ctrl+n", "Toggle line-number gutter in editor (OFF enables native mouse copy)"),
-            (":sh / :pytae", "Switch bottom pane between shell prompt (default) and pytae> data prompt"),
-            (":reload [tab|*] [-keep]", "Reload active, named, or all (*) file-linked tables; -keep retains view/formats"),
-            (":refresh [tab|*] / 0", "Reset active (or named/*) table view state without reloading (0 in table mode)"),
-            (":watch [tab|*|off]", "Toggle auto-reload (-keep) on one table, watch all (*), or stop all (off)"),
-            (":rename [old] <new>", "Rename a tab in place while preserving its file link"),
-            (":drop [tab ...] / Ctrl+x", "Close active (or named) tab(s) / > and release OS RAM (Ctrl+x closes active tab)"),
-            (":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
-            (":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
-            (":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
-            (":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
-            (":active_color = '#HEX'", "Set active tab pill background color ('default' for auto shade)"),
-            (":help", "Show this terminal help"),
-            (":q", "Exit pytae -i"),
-            ("name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),
-            ("name = -filter ...", "Create a derived tab from a Pytae pipeline"),
-            ("-filter / -agg / ...", "Run Pytae CLI pipeline against active target table (-> >)"),
-            ("%py <python>  (@var)", "Persistent Python (DataFrames -> tabs; del x removes var; @var inspects/expands)"),
-            ("%sql <query>", "Quote-free multi-line Polars SQL across all open tabs"),
-            ("!<shell>", "Run shell command (!cd updates cwd; !history reads shell history)"),
+        rows: list[tuple[str, str, str]] = [
+            ("Modes", "Enter (sh>)", "Run shell command (\\ continues line; Ctrl+r searches history)"),
+            ("Modes", "2xEnter / Ctrl+d (pytae>)", "Run data command (Tab completes :cmds, flags, cols, tables)"),
+            ("Modes", ":sh / :pytae", "Switch bottom pane between sh> (default) and pytae> (exit in sh> -> pytae>)"),
+            ("Files", ":browse", "Open browse/ tab (Enter opens/reloads, Backspace/h/← up, 0 root, Ctrl+x close)"),
+            ("Files", ":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
+            ("Files", ":tables", "List file-linked tables (table | file_path)"),
+            ("Files", ":reload [tab|*] [-keep]", "Reload active, named, or all (*) file-linked tables; -keep retains view/formats"),
+            ("Files", ":refresh [tab|*] / 0", "Reset active (or named/*) table view state without reloading (0 in table mode)"),
+            ("Files", ":rename [old] <new>", "Rename a tab in place while preserving its file link"),
+            ("Files", ":drop [tab ...] / Ctrl+x", "Close active (or named) tab(s) / > and release OS RAM (Ctrl+x closes active tab)"),
+            ("Files", ":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
+            ("Files", ":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
+            ("Editor", ":edit [file.py|query.sql]", "Open a file or scratch script in an editor tab (Ctrl+s save, F5/Ctrl+d run)"),
+            ("Editor", ":run [tab|file]", "Run an editor tab or .py/.sql script against live session tables"),
+            ("Editor", ":w [path]", "Save active editor tab (default: current path or ./scratch.py)"),
+            ("Editor", ":y [line|a-b|*]", "Copy line, line range, or all (*) pure code from active editor tab"),
+            ("Editor", "Ctrl+n", "Toggle line-number gutter in editor (OFF enables native mouse copy)"),
+            ("pytae>", "name = file | sample:x | clip", "Load file (supports -opts), sample dataset, or clipboard (derived) into a tab"),
+            ("pytae>", "name = -filter ...", "Create a derived tab from a Pytae pipeline"),
+            ("pytae>", "-filter / -agg / ...", "Run Pytae CLI pipeline against active target table (-> >)"),
+            ("pytae>", "%py <python>  (@var)", "Persistent Python (DataFrames -> tabs; del x removes var; @var inspects/expands)"),
+            ("pytae>", "%sql <query>", "Quote-free multi-line Polars SQL across all open tabs"),
+            ("pytae>", "!<shell>", "Run shell command from pytae> (!cd updates cwd; !history reads shell history)"),
+            ("Theme", ":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
+            ("Theme", ":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
+            ("Theme", ":active_color = '#HEX'", "Set active tab pill background color ('default' for auto shade)"),
+            ("Session", ":help", "Show this terminal help"),
+            ("Session", ":q", "Exit pytae -i"),
         ]
         return pl.DataFrame(
             {
-                "command": [r[0] for r in rows],
-                "description": [r[1] for r in rows],
+                "group": [r[0] for r in rows],
+                "command": [r[1] for r in rows],
+                "description": [r[2] for r in rows],
             }
         )
 

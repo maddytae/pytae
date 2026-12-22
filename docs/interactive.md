@@ -260,7 +260,6 @@ Track and reload file-linked tables with `-i` session commands:
 | `:sh` | Switches the bottom prompt from `pytae>` to `sh>` mode (run shell commands without `!`; output streams into `>`; `exit` returns to `pytae>`) |
 | `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
 | `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
-| `:watch [tab\|*\|off]` | Toggles opt-in auto-reload (`-keep`) on a file-linked table, watches all (`*`), or stops all (`off`) |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
 | `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
 | `:drop_derived` | Closes all derived tables and clears `>` to release OS RAM without reloading file-linked tables |
@@ -269,7 +268,7 @@ Track and reload file-linked tables with `-i` session commands:
 | `:q` | Exits `pytae -i` (not saved to command history) |
 
 Visual cues for file-linked vs. derived tables:
-- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active, **`sales!`** when the backing file changed on disk, or **`sales*!`** for both; `*` clears on `0` / `:refresh` / `:reload`, and `!` clears on `:reload`.
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` / `:refresh` / `:reload`.
 - **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:drop_derived`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):

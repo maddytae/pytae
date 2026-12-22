@@ -2450,7 +2450,6 @@ def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
     assert "file_path" in plain
     assert ":reload [tab|*] [-keep]" in plain
     assert ":refresh [tab|*] / 0" in plain
-    assert ":watch [tab|*|off]" in plain
     assert ":rename [old] <new>" in plain
     assert ":drop [tab ...]" in plain
 
@@ -2849,46 +2848,6 @@ def test_explore_reload_delta_keep_view_and_drop_derived(capsys, tmp_path):
     assert "Reloaded 1 (+1r/+0c)" in plain
 
 
-def test_explore_stale_file_indicator(tmp_path):
-    """Verify is_source_stale() flags changed backing files and tab_marker() returns '!', '*', or '*!'."""
-    from pytae.explore.state import _ExploreState
-
-    csv_f = tmp_path / "sales.csv"
-    csv_f.write_text("a,b\n1,2\n", encoding="utf-8")
-    df = pl.read_csv(csv_f)
-    st = _ExploreState(
-        tab_names=["sales", ">"],
-        tab_frames={"sales": df, ">": pl.DataFrame()},
-        title="sales",
-        active_tab_idx=0,
-        raw_df=df,
-        display_df=df,
-        last_source_tab="sales",
-        cmd_target_tab="sales",
-        cmd_mode=False,
-        cmd_pane_open=False,
-        cmd_history=[],
-        tab_sources={"sales": str(csv_f)},
-    )
-    st.record_source_stat("sales")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
-    assert st.tab_marker("sales") == ""
-
-    # Mutate file size/mtime on disk
-    csv_f.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is True
-    assert st.tab_marker("sales") == "!"
-
-    # Add a view modification -> `*!`
-    st.tab_sorts["sales"] = [("a", False)]
-    assert st.tab_marker("sales") == "*!"
-
-    # Re-record after reload -> clears `!`, keeps `*`
-    st.record_source_stat("sales")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
-    assert st.tab_marker("sales") == "*"
-
-
 def test_explore_reload_keep_drops_removed_col_filter(capsys, tmp_path):
     """Verify :reload -keep drops filters on removed columns while keeping surviving sorts/formats."""
     csv_f = tmp_path / "t.csv"
@@ -2924,19 +2883,17 @@ def test_explore_reload_keep_drops_removed_col_filter(capsys, tmp_path):
     assert "Reloaded 't' (2x2, +0r/+0c), dropped 1 filter(s)" in plain
 
 
-def test_explore_watch_toggle_and_auto_reload(tmp_path):
-    """Verify :watch enables/disables auto-reload, preserves view/sorts on change, and rejects derived tables."""
+def test_explore_refresh_resets_view_state(tmp_path):
+    """Verify :refresh resets active table view state without reloading."""
     from pytae.explore.cmd_handlers import _exec_cmd_expr
-    from pytae.explore.session_cmds import _poll_watched_tabs
     from pytae.explore.state import _ExploreState
 
     csv_f = tmp_path / "sales.csv"
     csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
     df = pl.read_csv(csv_f)
-    derived_df = df.head(1)
     st = _ExploreState(
-        tab_names=["sales", "d", ">"],
-        tab_frames={"sales": df, "d": derived_df, ">": pl.DataFrame()},
+        tab_names=["sales", ">"],
+        tab_frames={"sales": df, ">": pl.DataFrame()},
         title="sales",
         active_tab_idx=0,
         raw_df=df,
@@ -2948,41 +2905,11 @@ def test_explore_watch_toggle_and_auto_reload(tmp_path):
         cmd_history=[],
         tab_sources={"sales": str(csv_f)},
     )
-    st.record_source_stat("sales")
     st.tab_sorts["sales"] = [("amt", True)]
-
-    _exec_cmd_expr(st, ":watch sales")
-    assert "sales" in st.tab_watched
-    assert st.notice_msg == "Watch ON for 'sales'"
-
-    # Modify file on disk -> poll auto-reloads with -keep
-    csv_f.write_text("id,amt\n1,10\n2,20\n3,30\n", encoding="utf-8")
-    _poll_watched_tabs(st, throttle_sec=0.0)
-    assert st.tab_frames["sales"].shape == (3, 2)
-    assert st.tab_sorts["sales"] == [("amt", True)]
-    assert "Auto-reloaded 'sales' (3x2, +1r/+0c)" in st.notice_msg
-    assert "sales" in st.tab_watched
-
-    # Derived table rejected
-    import pytest
-
-    with pytest.raises(ValueError, match="not linked to a file"):
-        _exec_cmd_expr(st, ":watch d")
-
-    # :watch off clears all watches
-    _exec_cmd_expr(st, ":watch off")
-    assert not st.tab_watched
-    assert st.notice_msg == "Stopped watching 1 table(s)"
-
-    # :watch * watches all file-linked tables (not derived)
-    _exec_cmd_expr(st, ":watch *")
-    assert st.tab_watched == {"sales"}
-    assert st.notice_msg == "Watching 1 table(s)"
-
-    # :refresh resets active table view state without reloading
-    st.tab_sorts["sales"] = [("amt", True)]
+    assert st.tab_marker("sales") == "*"
     _exec_cmd_expr(st, ":refresh")
     assert not st.tab_sorts.get("sales")
+    assert st.tab_marker("sales") == ""
     assert "Reset 'sales' to original state" in st.notice_msg
 
 
@@ -3085,8 +3012,8 @@ def test_explore_multitable_cli_parity_matrix():
     assert st.tab_frames[">"]["bv"].to_list() == [10, 25]
 
 
-def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
-    """Verify file paths with spaces work cleanly across :tables, :reload, and stale detection."""
+def test_explore_spaced_path_tables_and_reload(tmp_path):
+    """Verify file paths with spaces work cleanly across :tables and :reload."""
     from pytae.explore.cmd_handlers import _exec_cmd_expr
     from pytae.explore.state import _ExploreState
 
@@ -3109,17 +3036,13 @@ def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
         cmd_history=[],
         tab_sources={"sales": str(csv_f)},
     )
-    st.record_source_stat("sales")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
 
     _exec_cmd_expr(st, ":tables")
     assert str(csv_f) in st.tab_frames[">"]["file_path"].to_list()
 
     csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is True
     _exec_cmd_expr(st, ":reload sales")
     assert st.tab_frames["sales"].shape == (2, 2)
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
 
 
 def test_explore_load_dir_glob_opts_and_sh(tmp_path):

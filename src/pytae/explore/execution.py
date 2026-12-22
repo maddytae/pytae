@@ -68,7 +68,7 @@ _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
     ":active_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived",
     ":browse", ":edit", ":help", ":load", ":pytae", ":q", ":refresh", ":reload", ":rename", ":run", ":sh",
-    ":tables", ":w", ":watch", ":y",
+    ":tables", ":w", ":y",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
@@ -175,7 +175,7 @@ def _complete_cmd_token(
         cmd_head = stripped_before.split(None, 1)[0].lower()
         if cmd_head in (":load", ":edit", ":run", ":w"):
             return _complete_shell_path(buf, cursor)
-        if cmd_head in (":reload", ":refresh", ":watch", ":drop", ":rename"):
+        if cmd_head in (":reload", ":refresh", ":drop", ":rename"):
             arg_start = cursor
             while arg_start > 0 and buf[arg_start - 1] not in " \t\n,":
                 arg_start -= 1
@@ -183,7 +183,7 @@ def _complete_cmd_token(
             real_pool = [t for t in tab_names if t != _OUTPUT_TAB]
             arg_pool = (
                 [t for t in (file_linked_tabs or []) if t in real_pool]
-                if cmd_head in (":reload", ":watch")
+                if cmd_head == ":reload"
                 else real_pool
             )
             a_matches = [t for t in arg_pool if t.startswith(arg_prefix)]
@@ -463,7 +463,6 @@ def _run_pipeline_cmd(
             "sh": ":sh",
             "reload": ":reload",
             "refresh": ":refresh",
-            "watch": ":watch",
             "drop_derived": ":drop_derived",
             "tables": ":tables",
             "quit": ":q",

@@ -641,7 +641,6 @@ def render_frame(
     out.append(f"\x1b[2K{help_rendered}\n")
     vars_file_linked = set(st.tab_sources)
     vars_modified = {t for t in real_tabs if st.is_view_modified(t)}
-    vars_stale = {t for t in real_tabs if st.is_source_stale(t)}
     vars_pane_w = _calc_variables_pane_width(
         st.tab_names,
         st.tab_frames,
@@ -649,7 +648,6 @@ def render_frame(
         term_w,
         file_linked=vars_file_linked,
         modified_tabs=vars_modified,
-        stale_tabs=vars_stale,
         editor_tabs=st.tab_editors,
         browser_tabs=st.tab_browsers,
     )
@@ -662,7 +660,6 @@ def render_frame(
             vars_pane_w,
             file_linked=vars_file_linked,
             modified_tabs=vars_modified,
-            stale_tabs=vars_stale,
             editor_tabs=st.tab_editors,
             browser_tabs=st.tab_browsers,
             active_table=active_vars_table,

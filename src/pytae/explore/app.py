@@ -16,7 +16,6 @@ from .editor import handle_editor_key
 from .execution import _extract_polars
 from .formatting import _default_clipboard_copy
 from .render import render_frame
-from .session_cmds import _poll_watched_tabs
 from .state import _ExploreState
 from .table_handlers import handle_table_key
 from .terminal import _decode_escape_seq, _has_terminal_input, _open_terminal_reader, _release_os_memory
@@ -174,8 +173,6 @@ def explore_dataframe(
     )
     # Drop local refs so tab_frames owns the sole reference to initial DataFrames
     del raw_df, tab_frames, tab_names
-    for _src_tab in list(st.tab_sources):
-        st.record_source_stat(_src_tab)
     # Keep `browse/` open by default at the leftmost position (without stealing initial focus)
     _root_cwd = Path.cwd().resolve()
     _b_state = BrowserState(name="browse/", cwd=_root_cwd, root_dir=_root_cwd)
@@ -278,7 +275,6 @@ def explore_dataframe(
         while True:
             if st.bg_job is not None and st.bg_job.poll(st):
                 st.bg_job = None
-            _poll_watched_tabs(st)
             term_size = shutil.get_terminal_size((80, 24))
             term_w = max(40, term_size.columns)
             term_h = max(10, term_size.lines)

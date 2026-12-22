@@ -179,12 +179,6 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
                     break
             except OSError:
                 continue
-    if existing_tbl is not None and not st.is_source_stale(existing_tbl, throttle_sec=0.0):
-        st.activate_tab(existing_tbl, restore_view=True, update_target=True, clear_selection=True)
-        st.cmd_mode = False
-        st.vars_mode = False
-        st.grid_cursor_visible = True
-        return
     ext = target.suffix.lower()
     fallback_notice = ""
     preview_only = False
