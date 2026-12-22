@@ -2451,7 +2451,7 @@ def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
     assert ":reload [tab|*] [-keep]" in plain
     assert ":refresh [tab|*] / 0" in plain
     assert ":rename [old] <new>" in plain
-    assert ":drop [tab ...]" in plain
+    assert ":drop [tab|tables|editors|*]" in plain
 
 
 def test_explore_tables_full_width_and_left_truncate_on_narrow_term(capsys, tmp_path, monkeypatch):
@@ -3639,6 +3639,68 @@ def test_browser_robustness_symlink_cycle_and_refresh_preserves_selection(tmp_pa
     b.show_hidden = True
     b.refresh()
     assert b.entries[b.selected_idx][1].name == "b.csv"
+
+
+def test_explore_drop_groups_and_wildcard(tmp_path):
+    """Verify :drop tables, :drop editors, :drop *, and exact-name-wins collision."""
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame
+    from pytae.explore.state import _ExploreState
+
+    df = pl.DataFrame({"a": [1, 2]})
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    ed = EditorBuffer(name="notes.py", path=None, lines=["x = 1"], lang="py")
+    st = _ExploreState(
+        tab_names=["browse/", "t1", "t2", "notes.py", ">"],
+        tab_frames={
+            "browse/": _empty_editor_frame(),
+            "t1": df,
+            "t2": df,
+            "notes.py": _empty_editor_frame(),
+            ">": df,
+        },
+        title="t1",
+        active_tab_idx=1,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+        tab_editors={"notes.py": ed},
+    )
+
+    # :drop tables drops t1, t2 and clears >, keeps browse/ and notes.py
+    _exec_cmd_expr(st, ":drop tables")
+    assert st.tab_names == ["browse/", "notes.py", ">"]
+    assert st.tab_frames[">"].is_empty()
+    assert st.notice_msg == "Dropped 2 tab(s)"
+
+    # :drop editors drops notes.py, keeps browse/
+    _exec_cmd_expr(st, ":drop editors")
+    assert st.tab_names == ["browse/", ">"]
+    assert st.notice_msg == "Dropped 1 tab(s)"
+
+    # :drop * drops both table and editor tabs, clears >, keeps browse/
+    st.tab_names = ["browse/", "tables", "app.py", ">"]
+    st.tab_frames["tables"] = df
+    st.tab_frames["app.py"] = _empty_editor_frame()
+    st.tab_frames[">"] = df
+    st.tab_editors["app.py"] = EditorBuffer(name="app.py", path=None, lines=["pass"], lang="py")
+
+    # Exact tab name wins over group keyword
+    _exec_cmd_expr(st, ":drop tables")
+    assert st.tab_names == ["browse/", "app.py", ">"]
+
+    # :drop * drops remaining app.py and clears >, keeps browse/
+    _exec_cmd_expr(st, ":drop *")
+    assert st.tab_names == ["browse/", ">"]
+    assert st.tab_frames[">"].is_empty()
+    assert st.notice_msg == "Dropped 1 tab(s)"
+
 
 
 

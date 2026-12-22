@@ -399,10 +399,30 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
                 if _OUTPUT_TAB not in seen_drop:
                     seen_drop.append(_OUTPUT_TAB)
                 continue
-            if t_arg not in st.tab_frames:
-                raise ValueError(f"Unknown table '{t_arg}'")
-            if t_arg not in seen_drop:
-                seen_drop.append(t_arg)
+            if t_arg in st.tab_frames:
+                if t_arg not in seen_drop:
+                    seen_drop.append(t_arg)
+                continue
+            if t_arg == "tables":
+                for t_k in [t for t in st.real_tabs if t not in st.tab_editors and t not in st.tab_browsers]:
+                    if t_k not in seen_drop:
+                        seen_drop.append(t_k)
+                if _OUTPUT_TAB not in seen_drop:
+                    seen_drop.append(_OUTPUT_TAB)
+                continue
+            if t_arg == "editors":
+                for t_k in [t for t in st.real_tabs if t in st.tab_editors]:
+                    if t_k not in seen_drop:
+                        seen_drop.append(t_k)
+                continue
+            if t_arg == "*":
+                for t_k in [t for t in st.real_tabs if t not in st.tab_browsers]:
+                    if t_k not in seen_drop:
+                        seen_drop.append(t_k)
+                if _OUTPUT_TAB not in seen_drop:
+                    seen_drop.append(_OUTPUT_TAB)
+                continue
+            raise ValueError(f"Unknown table '{t_arg}'")
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         for t_arg in seen_drop:
@@ -415,6 +435,9 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
                 st.tab_frames.pop(t_arg, None)
                 st.py_ns.pop(t_arg, None)
                 st.clear_tab_meta(t_arg, include_formats=True, include_sources=True)
+        n_dropped = len([t for t in seen_drop if t != _OUTPUT_TAB])
+        if raw_targets and any(t in ("tables", "editors", "*") for t in raw_targets):
+            st.notice_msg = f"Dropped {n_dropped} tab(s)" if n_dropped else "No matching tabs to drop"
         st.py_ns.pop("df", None)
         rem_real = st.real_tabs
         rem_data = [t for t in rem_real if t not in st.tab_browsers]

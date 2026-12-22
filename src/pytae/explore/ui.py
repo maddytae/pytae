@@ -327,7 +327,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("Files", ":reload [tab|*] [-keep]", "Reload active, named, or all (*) file-linked tables; -keep retains view/formats"),
             ("Files", ":refresh [tab|*] / 0", "Reset active (or named/*) table view state without reloading (0 in table mode)"),
             ("Files", ":rename [old] <new>", "Rename a tab in place while preserving its file link"),
-            ("Files", ":drop [tab ...] / Ctrl+x", "Close active (or named) tab(s) / > and release OS RAM (Ctrl+x closes active tab)"),
+            ("Files", ":drop [tab|tables|editors|*] / Ctrl+x", "Close active, named, group, or all (*) tabs (keeps browse/; > cleared)"),
             ("Files", ":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
             ("Files", ":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
             ("Editor", ":edit [file.py|query.sql]", "Open a file or scratch script in an editor tab (Ctrl+s save, F5/Ctrl+d run)"),

@@ -261,7 +261,7 @@ Track and reload file-linked tables with `-i` session commands:
 | `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
 | `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
-| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:drop [tab\|tables\|editors\|*]` | Closes active, named, all table (`tables`), all editor (`editors`), or all (`*`) tabs (keeps `browse/`; clears `>`) and releases OS RAM |
 | `:drop_derived` | Closes all derived tables and clears `>` to release OS RAM without reloading file-linked tables |
 | `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
 | `:help` | Displays all `:` terminal commands and syntax in `>` |
