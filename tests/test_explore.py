@@ -3798,6 +3798,17 @@ def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
     handle_editor_key(st, buf, ":", 10)
     assert st.cmd_mode is True
 
+    # Hardware cursor is hidden in VIEW mode and shown in EDIT mode
+    from pytae.explore.editor import render_editor_viewport
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    buf.editing = False
+    _, cur_view = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
+    assert cur_view == "\x1b[?25l"
+    buf.editing = True
+    _, cur_edit = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
+    assert cur_edit.endswith("\x1b[?25h")
+
     # :edit <existing_file> starts immediately in EDIT mode
     other = tmp_path / "other.py"
     other.write_text("z = 9\n", encoding="utf-8")
