@@ -3580,6 +3580,68 @@ def test_sql_magic_supports_disk_file_paths_and_joins(tmp_path):
     assert res2.to_dict(as_series=False) == {"id": [2], "val": [20]}
 
 
+def test_sniff_delimited_sep_pipe_csv_quoted_commas_and_dat(tmp_path):
+    """Verify sniff_delimited_sep detects pipe/semicolon/tab in .csv and .dat files even with quoted commas."""
+    from pytae.explore.browser import _TABULAR_EXTS
+    from pytae.readers import get_reader, sniff_delimited_sep
+
+    assert ".dat" in _TABULAR_EXTS
+
+    # .dat renamed to .csv with pipe separator and quoted commas inside values
+    p_csv = tmp_path / "renamed.csv"
+    p_csv.write_text(
+        'id|name|amt\n1|"Smith, John"|10\n2|"Doe, Jane"|20\n',
+        encoding="utf-8",
+    )
+    assert sniff_delimited_sep(p_csv) == "|"
+    df_csv = get_reader(p_csv).to_polars()
+    assert df_csv.columns == ["id", "name", "amt"]
+    assert df_csv["name"].to_list() == ["Smith, John", "Doe, Jane"]
+
+    # Real .dat file with semicolon separator
+    p_dat = tmp_path / "export.dat"
+    p_dat.write_text("a;b;c\n1;2;3\n4;5;6\n", encoding="utf-8")
+    assert sniff_delimited_sep(p_dat) == ";"
+    df_dat = get_reader(p_dat).to_polars()
+    assert df_dat.columns == ["a", "b", "c"]
+    assert df_dat.shape == (2, 3)
+
+    # Leading comment/banner line before pipe rows in .csv
+    p_hdr = tmp_path / "commented.csv"
+    p_hdr.write_text("# exported 2026-01-01, raw dump\nid|val\n1|100\n2|200\n", encoding="utf-8")
+    assert sniff_delimited_sep(p_hdr) == "|"
+
+
+def test_browser_robustness_symlink_cycle_and_refresh_preserves_selection(tmp_path):
+    """Verify BrowserState survives symlink cycles and keeps cursor on the same file across refresh()."""
+    from pytae.explore.browser import BrowserState
+
+    (tmp_path / "a.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "b.csv").write_text("x\n2\n", encoding="utf-8")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    loop_link = sub / "back_to_root"
+    try:
+        loop_link.symlink_to(tmp_path)
+    except OSError:
+        loop_link = None
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.expanded.add(sub.resolve())
+    if loop_link is not None:
+        b.expanded.add(loop_link.resolve())
+    b.refresh()
+
+    # Select b.csv, then reveal hidden file `.hidden.csv` above it -> cursor must stay on b.csv
+    b_idx = next(i for i, (_, p, _, _, _) in enumerate(b.entries) if p.name == "b.csv")
+    b.selected_idx = b_idx
+    (tmp_path / ".hidden.csv").write_text("x\n0\n", encoding="utf-8")
+    b.show_hidden = True
+    b.refresh()
+    assert b.entries[b.selected_idx][1].name == "b.csv"
+
+
+
 
 
 

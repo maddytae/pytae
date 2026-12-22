@@ -13,35 +13,17 @@ from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _Theme
 
 _TABULAR_EXTS = frozenset(
-    {".csv", ".tsv", ".parquet", ".pq", ".ipc", ".feather", ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls", ".sas7bdat"}
+    {
+        ".csv", ".tsv", ".dat", ".parquet", ".pq", ".ipc", ".feather",
+        ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls", ".sas7bdat",
+    }
 )
 
 
 def _is_binary_file(path: Path) -> bool:
-    try:
-        with path.open("rb") as fh:
-            return b"\x00" in fh.read(8192)
-    except OSError:
-        return True
-
-
-def _sniff_csv_sep(path: Path) -> str | None:
-    """Fast 8 KB sniff for non-comma delimiters (`|`, `;`, `\\t`) on `.csv` files."""
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
-            sample = fh.read(8192)
-    except OSError:
-        return None
-    for line in sample.splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        counts = {",": s.count(","), "|": s.count("|"), ";": s.count(";"), "\t": s.count("\t")}
-        best_sep, best_n = max(counts.items(), key=lambda kv: kv[1])
-        if best_sep != "," and best_n > counts[","]:
-            return best_sep
-        return None
-    return None
+    """Return True if the first 8 KB contains a NUL byte; raises OSError if unreadable."""
+    with path.open("rb") as fh:
+        return b"\x00" in fh.read(8192)
 
 
 @dataclass
@@ -58,44 +40,76 @@ class BrowserState:
     # (label, path, is_dir, size, depth)
     entries: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
 
-    def _walk_dir(self, folder: Path, depth: int, out: list[tuple[str, Path, bool, int, int]]) -> None:
+    def _walk_dir(
+        self,
+        folder: Path,
+        depth: int,
+        out: list[tuple[str, Path, bool, int, int]],
+        ancestors: set[Path] | None = None,
+    ) -> None:
+        seen = set() if ancestors is None else ancestors
+        try:
+            folder_resolved = folder.resolve()
+        except OSError:
+            return
+        if folder_resolved in seen:
+            return
+        seen = seen | {folder_resolved}
         dirs: list[tuple[str, Path]] = []
         files: list[tuple[str, Path, int]] = []
         try:
             for p in folder.iterdir():
                 if not self.show_hidden and p.name.startswith("."):
                     continue
-                if p.is_dir():
-                    dirs.append((p.name, p))
-                elif p.is_file():
-                    try:
+                try:
+                    if p.is_dir():
+                        dirs.append((p.name, p))
+                    elif p.is_file():
                         sz = p.stat().st_size
-                    except OSError:
-                        sz = 0
-                    files.append((p.name, p, sz))
+                        files.append((p.name, p, sz))
+                except OSError:
+                    continue
         except OSError:
             return
         dirs.sort(key=lambda t: t[0].lower())
         files.sort(key=lambda t: t[0].lower())
         for name, p in dirs:
-            resolved = p.resolve()
+            try:
+                resolved = p.resolve()
+            except OSError:
+                continue
             is_exp = resolved in self.expanded
             marker = "▾" if is_exp else "▸"
             out.append((f"{marker} {name}/", p, True, 0, depth))
-            if is_exp:
-                self._walk_dir(resolved, depth + 1, out)
+            if is_exp and resolved not in seen:
+                self._walk_dir(resolved, depth + 1, out, seen)
         for name, p, sz in files:
             out.append((f"  {name}", p, False, sz, depth))
 
     def refresh(self) -> None:
+        prev_path: Path | None = None
+        if 0 <= self.selected_idx < len(self.entries):
+            try:
+                prev_path = self.entries[self.selected_idx][1].resolve()
+            except OSError:
+                prev_path = self.entries[self.selected_idx][1]
         items: list[tuple[str, Path, bool, int, int]] = []
         self._walk_dir(self.root_dir.resolve(), 0, items)
         self.entries = items
         if not self.entries:
             self.selected_idx = 0
             self.row_offset = 0
-        else:
-            self.selected_idx = max(0, min(self.selected_idx, len(self.entries) - 1))
+            return
+        if prev_path is not None:
+            for i, (_, ep, _, _, _) in enumerate(self.entries):
+                try:
+                    cand = ep.resolve()
+                except OSError:
+                    cand = ep
+                if cand == prev_path:
+                    self.selected_idx = i
+                    return
+        self.selected_idx = max(0, min(self.selected_idx, len(self.entries) - 1))
 
 
 def render_browser_viewport(
@@ -192,10 +206,6 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
 
         df = None
         source_opts: dict[str, Any] = {}
-        if ext == ".csv":
-            detected_sep = _sniff_csv_sep(target)
-            if detected_sep is not None:
-                source_opts["sep"] = detected_sep
         import threading
         import time
 
@@ -263,7 +273,12 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} (cancelled table load)"
         elif "exc" in load_res:
             exc = load_res["exc"]
-            if _is_binary_file(target):
+            try:
+                is_bin = _is_binary_file(target)
+            except OSError as read_exc:
+                st.notice_msg = f"Read error: '{target.name}' ({_err_line(read_exc)})"
+                return
+            if is_bin:
                 from .execution import _text_to_output_df
 
                 sz = _format_mem_size(file_size) if file_size else "?"
@@ -303,14 +318,23 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             )
             st.grid_cursor_visible = True
             return
-    if (not preview_only) and _is_binary_file(target):
-        from .execution import _text_to_output_df
+    if not preview_only:
+        try:
+            is_bin = _is_binary_file(target)
+        except OSError as read_exc:
+            st.notice_msg = f"Read error: '{target.name}' ({_err_line(read_exc)})"
+            return
+        if is_bin:
+            from .execution import _text_to_output_df
 
-        sz = _format_mem_size(file_size) if file_size else "?"
-        msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
-        st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
-        st.notice_msg = msg
-        return
+            sz = _format_mem_size(file_size) if file_size else "?"
+            msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
+            st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
+            st.notice_msg = msg
+            return
+        if file_size > 2 * 1024 * 1024:
+            preview_only = True
+            fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} (large text file)"
     ed_name = target.name
     idx = 2
     while ed_name in st.tab_frames and (
