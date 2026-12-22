@@ -64,6 +64,7 @@ class EditorBuffer:
     row_offset: int = 0
     col_offset: int = 0
     dirty: bool = False
+    editing: bool = False
     lang: str = "py"
 
     @property
@@ -90,6 +91,7 @@ class EditorBuffer:
             path=None,
             lines=[""],
             dirty=False,
+            editing=True,
             lang=lang or _detect_lang(name),
         )
 
@@ -322,9 +324,72 @@ def render_editor_viewport(
 
 
 def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, copy_fn: Any = None) -> None:
-    """Handle one keypress while an editor tab is focused."""
+    """Handle one keypress while an editor tab is focused (VIEW mode by default from browse/, EDIT via `i` or `:edit`)."""
     buf.clamp_cursor()
     st.notice_msg = ""
+    if not buf.editing:
+        if key == "i":
+            buf.editing = True
+            return
+        if key in ("up", "k"):
+            buf.cursor_row = max(0, buf.cursor_row - 1)
+            buf.clamp_cursor()
+        elif key in ("down", "j"):
+            buf.cursor_row = min(len(buf.lines) - 1, buf.cursor_row + 1)
+            buf.clamp_cursor()
+        elif key in ("left", "h"):
+            if buf.cursor_col > 0:
+                buf.cursor_col -= 1
+            elif buf.cursor_row > 0:
+                buf.cursor_row -= 1
+                buf.cursor_col = len(buf.lines[buf.cursor_row])
+        elif key in ("right", "l"):
+            cur_line = buf.lines[buf.cursor_row]
+            if buf.cursor_col < len(cur_line):
+                buf.cursor_col += 1
+            elif buf.cursor_row < len(buf.lines) - 1:
+                buf.cursor_row += 1
+                buf.cursor_col = 0
+        elif key == "home":
+            buf.cursor_col = 0
+        elif key == "end":
+            buf.cursor_col = len(buf.lines[buf.cursor_row])
+        elif key in ("page_up", "U"):
+            buf.cursor_row = max(0, buf.cursor_row - max(1, visible_rows))
+            buf.clamp_cursor()
+        elif key in ("page_down", "D"):
+            buf.cursor_row = min(len(buf.lines) - 1, buf.cursor_row + max(1, visible_rows))
+            buf.clamp_cursor()
+        elif key == "\x01" and copy_fn is not None:
+            if copy_fn(buf.text):
+                st.notice_msg = f"Copied all ({len(buf.lines)} line(s))"
+            else:
+                st.notice_msg = "Clipboard unavailable"
+        elif key == "\x0e":
+            st.editor_line_numbers = not st.editor_line_numbers
+        elif key in ("\x04", "\x12", "f5"):
+            run_editor_buffer(st, buf)
+        elif key == "\x18":
+            closing = buf.name
+            if closing in st.tab_names:
+                st.tab_names.remove(closing)
+            st.tab_frames.pop(closing, None)
+            st.clear_tab_meta(closing, include_formats=True, include_sources=True)
+            rem_real = st.real_tabs
+            if rem_real:
+                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+            else:
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+        elif key == "\x0f":
+            st.last_source_tab = buf.name
+            st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
+        elif key in (":", "esc"):
+            st.cmd_mode = True
+            st.cmd_pane_open = True
+            st.vars_mode = False
+            st.grid_cursor_visible = False
+        return
     if key == "up":
         buf.cursor_row = max(0, buf.cursor_row - 1)
         buf.clamp_cursor()
@@ -427,11 +492,8 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
     elif key == "\x0f":  # Ctrl-O: switch to `>` output tab (kept for direct unit tests)
         st.last_source_tab = buf.name
         st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
-    elif key == "esc":  # Esc: focus `:` Terminal (keeps `:` free for Python syntax)
-        st.cmd_mode = True
-        st.cmd_pane_open = True
-        st.vars_mode = False
-        st.grid_cursor_visible = False
+    elif key == "esc":  # Esc: exit EDIT mode back to VIEW mode
+        buf.editing = False
     elif len(key) == 1 and key.isprintable():
         cur_line = buf.lines[buf.cursor_row]
         buf.lines[buf.cursor_row] = cur_line[: buf.cursor_col] + key + cur_line[buf.cursor_col :]

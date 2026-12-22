@@ -3747,6 +3747,65 @@ def test_variables_pane_vertical_scrollbar_only_when_overflowing():
     assert "┃" in plain_long
 
 
+def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
+    """Verify browse/ opens editors in safe VIEW mode (unlock with `i`, Esc back to VIEW), while :edit starts in EDIT."""
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+
+    script = tmp_path / "demo.py"
+    script.write_text("line1 = 1\nline2 = 2\n", encoding="utf-8")
+    buf = EditorBuffer.from_file(script)
+    assert buf.editing is False
+
+    st = _ExploreState(
+        tab_names=["demo.py", ">"],
+        tab_frames={"demo.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="demo.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="demo.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_editors={"demo.py": buf},
+    )
+
+    # VIEW mode: j moves cursor down safely without editing; x/backspace/enter ignored
+    handle_editor_key(st, buf, "j", 10)
+    assert buf.cursor_row == 1
+    handle_editor_key(st, buf, "x", 10)
+    handle_editor_key(st, buf, "backspace", 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.dirty is False
+    assert buf.lines == ["line1 = 1", "line2 = 2"]
+
+    # `i` enters EDIT mode -> typing mutates buffer
+    handle_editor_key(st, buf, "i", 10)
+    assert buf.editing is True
+    handle_editor_key(st, buf, "#", 10)
+    assert buf.dirty is True
+    assert buf.lines[1].startswith("#")
+
+    # Esc in EDIT returns to VIEW mode (does not jump to terminal)
+    handle_editor_key(st, buf, "esc", 10)
+    assert buf.editing is False
+    assert st.cmd_mode is False
+
+    # Esc or : in VIEW focuses terminal
+    handle_editor_key(st, buf, ":", 10)
+    assert st.cmd_mode is True
+
+    # :edit <existing_file> starts immediately in EDIT mode
+    other = tmp_path / "other.py"
+    other.write_text("z = 9\n", encoding="utf-8")
+    _exec_session_cmd(st, f':edit "{other}"', f':edit "{other}"')
+    assert st.tab_editors["other.py"].editing is True
+
+
+
 
 
 

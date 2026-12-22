@@ -570,6 +570,7 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
                 ed_name = f"{Path(orig_name).stem}_{idx}{Path(orig_name).suffix}"
                 idx += 1
             ed_buf = EditorBuffer.from_file(p, name=ed_name)
+            ed_buf.editing = True
         st.save_current_view()
         st.tab_frames[ed_buf.name] = _empty_editor_frame()
         st.tab_editors[ed_buf.name] = ed_buf

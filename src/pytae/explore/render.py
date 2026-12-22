@@ -560,12 +560,24 @@ def render_frame(
         ])
         ribbon_tail = [("Ctrl+t", "Terminal")]
     elif st.is_editor_tab(st.title):
-        ed_lang = getattr(st.tab_editors[st.title], "lang", "text")
-        ribbon_items.extend([
-            ("Arrows", "Move"),
-            ("Tab", "Indent"),
-            ("Ctrl+s", "Save"),
-        ])
+        ed_buf = st.tab_editors[st.title]
+        ed_lang = getattr(ed_buf, "lang", "text")
+        ed_editing = bool(getattr(ed_buf, "editing", False))
+        if ed_editing:
+            ribbon_items.extend([
+                ("EDIT", ""),
+                ("Esc", "View"),
+                ("Arrows", "Move"),
+                ("Tab", "Indent"),
+                ("Ctrl+s", "Save"),
+            ])
+        else:
+            ribbon_items.extend([
+                ("VIEW", ""),
+                ("i", "Edit"),
+                ("↑/↓/j,k", "Move"),
+                (":", "Terminal"),
+            ])
         if ed_lang in ("py", "sql", "sh") or st.title.lower().endswith((".bat", ".cmd")):
             ribbon_items.append(("Ctrl+d", "Run"))
         ribbon_items.extend([
