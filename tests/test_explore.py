@@ -3811,7 +3811,53 @@ def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
     assert cur_edit.endswith("\x1b[?25h")
     assert _DEFAULT_THEME.header_sel not in edit_lines[buf.cursor_row]
 
+
+def test_qq_exits_from_vars_and_editor_view_mode(tmp_path):
+    """Verify qq exits from Items/Variables pane and editor VIEW mode, while q still types in EDIT mode."""
+    from pytae.explore.cmd_handlers import handle_vars_key
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.state import _ExploreState
+
+    script = tmp_path / "demo.py"
+    script.write_text("x = 1\n", encoding="utf-8")
+    buf = EditorBuffer.from_file(script)
+    st = _ExploreState(
+        tab_names=["demo.py", ">"],
+        tab_frames={"demo.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="demo.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="demo.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_editors={"demo.py": buf},
+    )
+
+    # Items/Variables pane: q then q exits
+    st.vars_mode = True
+    assert handle_vars_key(st, "q") is False
+    assert st.quit_confirm is True
+    assert handle_vars_key(st, "q") is True
+
+    # Editor VIEW mode: q then q exits
+    st.vars_mode = False
+    buf.editing = False
+    assert handle_editor_key(st, buf, "q", 10) is False
+    assert st.quit_confirm is True
+    assert handle_editor_key(st, buf, "q", 10) is True
+
+    # Editor EDIT mode: q types literal 'q'
+    buf.editing = True
+    assert handle_editor_key(st, buf, "q", 10) is False
+    assert st.quit_confirm is False
+    assert buf.lines[0].startswith("q")
+
     # :edit <existing_file> starts immediately in EDIT mode
+    from pytae.explore.session_cmds import _exec_session_cmd
+
     other = tmp_path / "other.py"
     other.write_text("z = 9\n", encoding="utf-8")
     _exec_session_cmd(st, f':edit "{other}"', f':edit "{other}"')

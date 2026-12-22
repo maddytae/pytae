@@ -375,7 +375,8 @@ def explore_dataframe(
                     st.grid_cursor_visible = True
                 continue
             if st.vars_mode:
-                handle_vars_key(st, key)
+                if handle_vars_key(st, key):
+                    break
                 continue
             if st.cmd_mode:
                 if handle_cmd_key(st, key, copy_fn):
@@ -386,7 +387,8 @@ def explore_dataframe(
                     break
                 continue
             if st.is_editor_tab(st.title):
-                handle_editor_key(st, st.tab_editors[st.title], key, visible_data_rows + 3, copy_fn=copy_fn)
+                if handle_editor_key(st, st.tab_editors[st.title], key, visible_data_rows + 3, copy_fn=copy_fn):
+                    break
                 continue
             if handle_table_key(
                 st,

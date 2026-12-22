@@ -701,9 +701,14 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
     return False
 
 
-def handle_vars_key(st: _ExploreState, key: str) -> None:
-    """Handle one keypress while focus is in the `Variables` pane (`Ctrl+l`)."""
+def handle_vars_key(st: _ExploreState, key: str) -> bool:
+    """Handle one keypress while focus is in the `Variables` pane (`Ctrl+l`). Returns True to exit."""
     st.notice_msg = ""
+    if st.quit_confirm:
+        st.quit_confirm = False
+        if key in ("q", "Q"):
+            return True
+        return False
     items = _collect_variables_items(
         st.tab_names,
         st.tab_frames,
@@ -732,7 +737,7 @@ def handle_vars_key(st: _ExploreState, key: str) -> None:
         st.cmd_pane_open = True
         st.grid_cursor_visible = False
     elif key == "\x0c":  # Ctrl-L again -> stay in Variables
-        return
+        return False
     elif key in ("up", "k"):
         if total > 0:
             st.vars_idx = max(0, st.vars_idx - 1)
@@ -792,3 +797,7 @@ def handle_vars_key(st: _ExploreState, key: str) -> None:
                 st.notice_msg = f"Command error: {_err_line(exc)}"
             st.vars_mode = False
             st.grid_cursor_visible = True
+    elif key in ("q", "Q"):
+        st.quit_confirm = True
+        st.notice_msg = "Press q again to exit (any other key to cancel)"
+    return False

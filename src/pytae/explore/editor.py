@@ -328,14 +328,19 @@ def render_editor_viewport(
     return rendered, cursor_seq
 
 
-def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, copy_fn: Any = None) -> None:
-    """Handle one keypress while an editor tab is focused (VIEW mode by default from browse/, EDIT via `i` or `:edit`)."""
+def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, copy_fn: Any = None) -> bool:
+    """Handle one keypress while an editor tab is focused (VIEW mode by default from browse/, EDIT via `i` or `:edit`). Returns True to exit."""
     buf.clamp_cursor()
     st.notice_msg = ""
     if not buf.editing:
+        if st.quit_confirm:
+            st.quit_confirm = False
+            if key in ("q", "Q"):
+                return True
+            return False
         if key == "i":
             buf.editing = True
-            return
+            return False
         if key in ("up", "k"):
             buf.cursor_row = max(0, buf.cursor_row - 1)
             buf.clamp_cursor()
@@ -394,7 +399,10 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             st.cmd_pane_open = True
             st.vars_mode = False
             st.grid_cursor_visible = False
-        return
+        elif key in ("q", "Q"):
+            st.quit_confirm = True
+            st.notice_msg = "Press q again to exit (any other key to cancel)"
+        return False
     if key == "up":
         buf.cursor_row = max(0, buf.cursor_row - 1)
         buf.clamp_cursor()
@@ -504,6 +512,7 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
         buf.lines[buf.cursor_row] = cur_line[: buf.cursor_col] + key + cur_line[buf.cursor_col :]
         buf.cursor_col += 1
         buf.dirty = True
+    return False
 
 
 def _empty_editor_frame() -> pl.DataFrame:
