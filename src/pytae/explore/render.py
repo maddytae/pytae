@@ -841,6 +841,18 @@ def render_frame(
         while len(left_rendered) < prompt_extra:
             left_rendered.append(("", 0))
 
+        vars_total = len(var_rows_all)
+        vars_show_sb = show_vars_pane and vars_total > prompt_extra and right_w > 4
+        vars_content_w = (right_w - 1) if vars_show_sb else right_w
+        if vars_show_sb:
+            sb_thumb_h = max(1, round(prompt_extra * prompt_extra / vars_total))
+            sb_thumb_top = round(
+                st.vars_scroll * (prompt_extra - sb_thumb_h) / max(1, vars_total - prompt_extra)
+            )
+        else:
+            sb_thumb_h = 0
+            sb_thumb_top = 0
+
         for idx_r in range(prompt_extra):
             is_last_pane_row = idx_r == prompt_extra - 1
             l_ansi, l_len = left_rendered[idx_r]
@@ -857,9 +869,16 @@ def render_frame(
                         v_style = "\x1b[3m"
                     else:
                         v_style = "\x1b[0m"
-                    r_seg = f"{v_style}{v_txt.ljust(right_w)[:right_w]}\x1b[0m"
+                    r_seg = f"{v_style}{v_txt.ljust(vars_content_w)[:vars_content_w]}\x1b[0m"
                 else:
-                    r_seg = " " * right_w
+                    r_seg = " " * vars_content_w
+                if vars_show_sb:
+                    sb_ch = (
+                        f"{theme.header}┃\x1b[0m"
+                        if sb_thumb_top <= idx_r < sb_thumb_top + sb_thumb_h
+                        else f"{theme.rule}│\x1b[0m"
+                    )
+                    r_seg += sb_ch
                 row_line = f"\x1b[2K{l_ansi}{l_pad}{theme.rule} │ \x1b[0m{r_seg}"
             else:
                 row_line = f"\x1b[2K{l_ansi}"

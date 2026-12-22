@@ -3702,6 +3702,52 @@ def test_explore_drop_groups_and_wildcard(tmp_path):
     assert st.notice_msg == "Dropped 1 tab(s)"
 
 
+def test_variables_pane_vertical_scrollbar_only_when_overflowing():
+    """Verify the Items/Variables pane shows a vertical scrollbar only when rows overflow the pane height."""
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+
+    df = pl.DataFrame({"a": [1]})
+    # Few items -> fits cleanly -> no scrollbar thumb '┃'
+    st_short = _ExploreState(
+        tab_names=["t1", ">"],
+        tab_frames={"t1": df, ">": pl.DataFrame()},
+        title="t1",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        vars_mode=True,
+    )
+    frame_short, *_ = render_frame(st_short, 120, 30)
+    assert "┃" not in _strip_ansi(frame_short)
+
+    # Many items -> overflows -> scrollbar thumb '┃' and track '│' appear
+    many_names = [f"t{i}" for i in range(25)]
+    st_long = _ExploreState(
+        tab_names=[*many_names, ">"],
+        tab_frames={**{n: df for n in many_names}, ">": pl.DataFrame()},
+        title="t0",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t0",
+        cmd_target_tab="t0",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        vars_mode=True,
+    )
+    frame_long, *_ = render_frame(st_long, 120, 24)
+    plain_long = _strip_ansi(frame_long)
+    assert "┃" in plain_long
+
+
+
 
 
 
