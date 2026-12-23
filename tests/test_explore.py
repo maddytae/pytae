@@ -89,11 +89,11 @@ def test_tui_browser_live_command_and_reset(capsys):
     plain_out = _strip_ansi(out)
     assert " cmd_test " in plain_out
     assert "│ (col 1/3)  │    >    " in plain_out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test " in plain_out
     assert "│ (col 1/3)  │    >    " in plain_out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
 
@@ -223,7 +223,7 @@ def test_tui_browser_command_cursor_editing(capsys):
     assert '-filter "val > 20"' in out
     assert " cursor_test " in _strip_ansi(out)
     assert "│ (col 1/2)  │    >    " in _strip_ansi(out)
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -301,7 +301,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
     assert " ord │ cust " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -408,7 +408,7 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     out = capsys.readouterr().out
     assert "Distribution" in out
     assert "Adelie" in out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -452,7 +452,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -552,7 +552,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -669,7 +669,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "q", "q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -777,7 +777,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -1263,7 +1263,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     from pytae.explore import _format_cwd_compact
 
     cwd_lbl = _format_cwd_compact(56) or "~"
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m {cwd_lbl} " in out  # Whole terminal banner gets active_color when Terminal is active
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m {cwd_lbl} " in out  # Whole terminal banner gets active_color when Terminal is active
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # Active table pill uses clean grey background
     assert "\x1b[1m pytae> " in out                    # pytae> bold (adaptive fg) when terminal is active
     assert "\x1b[90m pytae> " in out                   # pytae> greyed out when table is active (Ctrl+w)
@@ -1328,7 +1328,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
-    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
