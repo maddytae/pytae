@@ -195,7 +195,7 @@ def _collect_variables_items(
             remarks_s = f"{lang_s} {len(ed_lines)}ln"
             is_mod = bool(getattr(ed_buf, "dirty", False))
             raw_lbl = f"{t_name}*" if is_mod else t_name
-            raw_entries.append((t_name, "table", raw_lbl, "script", size_s, n_bytes, remarks_s, ""))
+            raw_entries.append((t_name, "table", raw_lbl, "editor", size_s, n_bytes, remarks_s, ""))
             continue
         r_n, c_n = t_df.shape
         n_bytes = int(t_df.estimated_size())

@@ -3904,7 +3904,7 @@ def test_items_pane_4col_header_and_hl_s_0_sorting(tmp_path):
     by_name = {it[0]: it for it in items}
     assert by_name["browse/"][3] == "dir"
     assert by_name["small"][3] == "df"
-    assert by_name["a.py"][3] == "script"
+    assert by_name["a.py"][3] == "editor"
     assert by_name[">"][3] == "output"
     assert by_name["k"][3] == "var"
 
