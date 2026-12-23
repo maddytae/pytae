@@ -309,26 +309,21 @@ def render_editor_viewport(
             continue
         raw_line = buf.lines[abs_r]
         vis_raw = raw_line[buf.col_offset : buf.col_offset + code_w]
-        is_view_cur = focused and not buf.editing and abs_r == buf.cursor_row
-        vis_body = (
-            f"{theme.header_sel}{vis_raw.ljust(code_w)}\x1b[0m"
-            if is_view_cur
-            else highlight_code_line(vis_raw, buf.lang)
-        )
+        vis_hl = highlight_code_line(vis_raw, buf.lang)
         if show_line_numbers:
             num_str = str(abs_r + 1).rjust(gutter_w)
             num_style = theme.idx_sel if (focused and abs_r == buf.cursor_row) else theme.idx
-            rendered.append(f"\x1b[2K{num_style}{num_str}\x1b[0m {theme.rule}│\x1b[0m {vis_body}")
+            rendered.append(f"\x1b[2K{num_style}{num_str}\x1b[0m {theme.rule}│\x1b[0m {vis_hl}")
         else:
-            rendered.append(f"\x1b[2K{vis_body}")
+            rendered.append(f"\x1b[2K{vis_hl}")
 
     cur_screen_r = base_row + (buf.cursor_row - buf.row_offset)
     cur_screen_c = 1 + prefix_w + (buf.cursor_col - buf.col_offset)
-    cursor_seq = (
-        f"\x1b[{cur_screen_r};{cur_screen_c}H\x1b[5 q\x1b[?25h"
-        if (focused and buf.editing)
-        else "\x1b[0 q\x1b[?25l"
-    )
+    if focused:
+        cursor_shape = "\x1b[5 q" if buf.editing else "\x1b[2 q"
+        cursor_seq = f"\x1b[{cur_screen_r};{cur_screen_c}H{cursor_shape}\x1b[?25h"
+    else:
+        cursor_seq = "\x1b[0 q\x1b[?25l"
     return rendered, cursor_seq
 
 

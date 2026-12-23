@@ -142,7 +142,13 @@ def explore_dataframe(
         config_path if config_path is not None else (_default_config_path() if input_fn is None else None)
     )
     cmd_history = _load_cmd_history(resolved_hist_path)
-    initial_banner_color, initial_banner_text_color, initial_active_color = _load_banner_config(
+    (
+        initial_banner_color,
+        initial_banner_text_color,
+        initial_active_color,
+        initial_active_tab_color,
+        initial_tab_banner_color,
+    ) = _load_banner_config(
         resolved_config_path
     )
     initial_hist_len = len(cmd_history)
@@ -167,6 +173,8 @@ def explore_dataframe(
         banner_color=initial_banner_color,
         banner_text_color=initial_banner_text_color,
         active_color=initial_active_color,
+        active_tab_color=initial_active_tab_color,
+        tab_banner_color=initial_tab_banner_color,
         config_path=resolved_config_path,
         grid_cursor_visible=not cmd_mode,
         shell_mode=shell_mode,
@@ -329,9 +337,9 @@ def explore_dataframe(
                 st.vars_mode = False
                 st.grid_cursor_visible = False
                 continue
-            if key == "shift_tab":  # Shift+Tab: cycle all upper-pane tabs (browse/ -> tables/editors -> > -> browse/)
-                all_tabs = [*st.real_tabs, _OUTPUT_TAB]
-                if len(all_tabs) > 1:
+            if key == "shift_tab":  # Shift+Tab: cycle tabs inside the Tabs zone only (browse/ -> tables/editors)
+                all_tabs = list(st.real_tabs)
+                if all_tabs and (len(all_tabs) > 1 or st.title not in all_tabs):
                     st.save_current_view()
                     cur_idx = all_tabs.index(st.title) if st.title in all_tabs else -1
                     next_tab = all_tabs[(cur_idx + 1) % len(all_tabs)]

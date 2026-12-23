@@ -40,7 +40,7 @@ from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
-    r"^\s*:(banner_color|banner_text_color|active_color)(?:\s*=\s*|\s+)(.*?)\s*$",
+    r"^\s*:(banner_color|banner_text_color|active_color|active_tab_color|tab_banner_color)(?:\s*=\s*|\s+)(.*?)\s*$",
     re.IGNORECASE,
 )
 
@@ -561,13 +561,19 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_color = None
                     elif setting_key == "banner_text_color":
                         st.banner_text_color = None
-                    else:
+                    elif setting_key == "active_color":
                         st.active_color = None
+                    elif setting_key == "active_tab_color":
+                        st.active_tab_color = None
+                    else:
+                        st.tab_banner_color = None
                     _save_banner_config(
                         st.banner_color,
                         st.banner_text_color,
                         st.active_color,
                         st.config_path,
+                        active_tab_color=st.active_tab_color,
+                        tab_banner_color=st.tab_banner_color,
                     )
                 else:
                     parsed_c = _parse_hex_color(raw_val)
@@ -581,13 +587,19 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                         st.banner_color = parsed_c[0]
                     elif setting_key == "banner_text_color":
                         st.banner_text_color = parsed_c[0]
-                    else:
+                    elif setting_key == "active_color":
                         st.active_color = parsed_c[0]
+                    elif setting_key == "active_tab_color":
+                        st.active_tab_color = parsed_c[0]
+                    else:
+                        st.tab_banner_color = parsed_c[0]
                     _save_banner_config(
                         st.banner_color,
                         st.banner_text_color,
                         st.active_color,
                         st.config_path,
+                        active_tab_color=st.active_tab_color,
+                        tab_banner_color=st.tab_banner_color,
                     )
                 if not st.cmd_history or st.cmd_history[-1] != expr:
                     st.cmd_history.append(expr)

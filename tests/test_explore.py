@@ -37,8 +37,8 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table " in _strip_ansi(captured.out)
-    assert "│ (col 1/3) │ > " in _strip_ansi(captured.out)
-    assert "\x1b[97;40m > \x1b[0m" in captured.out
+    assert "│ (col 1/3)  │    >    " in _strip_ansi(captured.out)
+    assert "\x1b[38;2;244;246;245;48;2;47;62;70m   >    \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
 
@@ -88,12 +88,12 @@ def test_tui_browser_live_command_and_reset(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert " cmd_test " in plain_out
-    assert "│ (col 1/3) │ > " in plain_out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "│ (col 1/3)  │    >    " in plain_out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test " in plain_out
-    assert "│ (col 1/3) │ > " in plain_out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "│ (col 1/3)  │    >    " in plain_out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
 
@@ -222,8 +222,8 @@ def test_tui_browser_command_cursor_editing(capsys):
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
     assert " cursor_test " in _strip_ansi(out)
-    assert "│ (col 1/2) │ > " in _strip_ansi(out)
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "│ (col 1/2)  │    >    " in _strip_ansi(out)
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -301,7 +301,7 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
     assert " ord │ cust " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -408,7 +408,7 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     out = capsys.readouterr().out
     assert "Distribution" in out
     assert "Adelie" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -452,7 +452,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -552,7 +552,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -669,7 +669,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "q", "q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -777,7 +777,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -855,8 +855,7 @@ def test_explore_per_tab_formats_isolated(tmp_path):
         "c",          # copies '1.50M'
         "shift_tab",  # switch to 'fees' tab
         "c",          # 'amt' in fees must stay raw '25.0'!
-        "shift_tab",  # fees -> >
-        "shift_tab",  # > -> browse/
+        "shift_tab",  # fees -> browse/
         "shift_tab",  # browse/ -> sales
         "c",          # 'amt' in sales still formatted '1.50M'!
         "q", "q",
@@ -1264,7 +1263,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     from pytae.explore import _format_cwd_compact
 
     cwd_lbl = _format_cwd_compact(56) or "~"
-    assert f"{_TAB_ACTIVE_STYLE} {cwd_lbl} \x1b[0m" in out  # Folder pill gets active_color when Terminal is active
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m {cwd_lbl} " in out  # Whole terminal banner gets active_color when Terminal is active
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # Active table pill uses clean grey background
     assert "\x1b[1m pytae> " in out                    # pytae> bold (adaptive fg) when terminal is active
     assert "\x1b[90m pytae> " in out                   # pytae> greyed out when table is active (Ctrl+w)
@@ -1329,7 +1328,7 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;27;127;92m   >    \x1b[0m" in out
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
@@ -1364,8 +1363,7 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
-        "shift_tab",  # sub -> >
-        "shift_tab",  # > -> browse/
+        "shift_tab",  # sub -> browse/
         "shift_tab",  # browse/ -> sales
         "shift_tab",  # sales -> at_res
         "a",
@@ -1549,8 +1547,8 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert "\x1b[1;97;40m sales \x1b[0m" in bar_term_focus  # bold text without competing active pill when unfocused
-    assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
+    assert "\x1b[1;30;48;2;230;234;232m sales \x1b[0m" in bar_term_focus  # bold text without competing active pill when unfocused
+    assert "\x1b[30;48;2;230;234;232m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
     )
@@ -1713,8 +1711,7 @@ def test_explore_tab_view_state_persistence_across_switches():
         "shift_tab",  # browse/ -> t1
         "shift_tab",  # t1 -> t2 (should still be at 'CHI'!)
         "c",          # copy focused cell on t2 -> 'CHI'
-        "shift_tab",  # t2 -> >
-        "shift_tab",  # > -> browse/
+        "shift_tab",  # t2 -> browse/
         "shift_tab",  # browse/ -> t1 (should still be filtered & on '30'!)
         "c",          # copy focused cell on t1 -> '30'
         "a",          # copy filtered t1 -> 2 rows only
@@ -2219,7 +2216,8 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
-    assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
+    assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m" in out1  # active section banner #2B5B84
+    assert "\x1b[1;38;2;255;255;255;48;2;82;121;111m t1 \x1b[0m" in out1   # active tab pill default sage #52796F
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
@@ -2243,9 +2241,9 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     out2 = capsys.readouterr().out
     assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out2  # loaded from config.json
     assert "\x1b[97;48;2;30;58;95m" in out2                 # dark bg -> auto bright white fg
-    assert "\x1b[38;2;84;185;73;40m" in out2                # text-only tint on default black bg
+    assert "\x1b[38;2;84;185;73;48;2;47;62;70m" in out2  # text-only tint on default Forest & Slate bg
     assert "Invalid banner_color" in _strip_ansi(out2)
-    assert "\x1b[97;40m" in out2                            # reverted to default black banner
+    assert "\x1b[38;2;244;246;245;48;2;47;62;70m" in out2  # reverted to default Forest & Slate banner
     assert "Banner color" not in _strip_ansi(out2)
     cfg_after = cfg.read_text(encoding="utf-8")
     assert "banner_color" not in cfg_after
@@ -2314,8 +2312,7 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *"df = sales -head 1", "enter", "enter",
         *"%py cutoff = 50", "enter", "enter",
         "\x17",  # focus Table (`df`)
-        "shift_tab",     # df -> >
-        "shift_tab",     # > -> browse/
+        "shift_tab",     # df -> browse/
         "shift_tab",     # browse/ -> pytae
         "shift_tab",     # pytae -> sales
         "s",             # sort `sales` -> marks `sales*`
@@ -2515,7 +2512,7 @@ def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
     from pytae.explore.execution import _complete_cmd_token
 
     # 1. `:` Tab completion (commands + file-linked arg filtering for :reload vs :drop)
-    buf, cur, _ = _complete_cmd_token(":tab", 4, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    buf, cur, _ = _complete_cmd_token(":tabl", 5, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
     assert (buf, cur) == (":tables", 7)
     buf2, cur2, _ = _complete_cmd_token(":reload s", 9, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
     assert (buf2, cur2) == (":reload sales", 13)
@@ -3552,8 +3549,10 @@ def test_active_color_applies_to_browse_and_output(capsys, tmp_path):
     ])
     explore_dataframe(pl.DataFrame({"a": [1]}), title="t1", input_fn=lambda: next(keys), config_path=cfg)
     out = capsys.readouterr().out
-    assert "\x1b[1;97;48;2;43;91;132m browse/ \x1b[0m" in out
-    assert "\x1b[1;97;48;2;43;91;132m > \x1b[0m" in out
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m" in out  # active section banner #2B5B84
+    assert "\x1b[1;38;2;244;246;245;48;2;82;121;111m browse/ \x1b[0m" in out  # active tab pill default sage #52796F
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m\x1b[4m Output \x1b[0m" in out  # active Output banner #2B5B84
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m   >    \x1b[0m" in out  # > cell shares Output active banner color #2B5B84
     assert "#2B5B84" in cfg.read_text(encoding="utf-8")
 
 
@@ -3798,14 +3797,14 @@ def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
     handle_editor_key(st, buf, ":", 10)
     assert st.cmd_mode is True
 
-    # Hardware cursor is hidden in VIEW mode with current-line highlight, and shown in EDIT mode
+    # VIEW mode uses steady block cursor (\x1b[2 q) with syntax highlighting intact; EDIT uses blinking bar (\x1b[5 q)
     from pytae.explore.editor import render_editor_viewport
     from pytae.explore.themes import _DEFAULT_THEME
 
     buf.editing = False
     view_lines, cur_view = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
-    assert cur_view == "\x1b[0 q\x1b[?25l"
-    assert _DEFAULT_THEME.header_sel in view_lines[buf.cursor_row]
+    assert cur_view.endswith("\x1b[2 q\x1b[?25h")
+    assert _DEFAULT_THEME.header_sel not in view_lines[buf.cursor_row]
     buf.editing = True
     edit_lines, cur_edit = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
     assert cur_edit.endswith("\x1b[5 q\x1b[?25h")

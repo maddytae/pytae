@@ -104,13 +104,13 @@ def render_frame(
     elif st.show_stats and total_cols > 0:
         stats_lines = _format_column_stats(display_df, col_names[st.selected_col_idx])
 
-    # Base chrome (7): Title, Header, Dtype, Divider, Top Help Rule, Help Bar, Bottom Help Rule
-    max_notice_lines = min(3, max(1, term_h - 8))
+    # Base chrome (8): Section Banner, Tab Row, Header, Dtype, Divider, Top Help Rule, Help Bar, Bottom Help Rule
+    max_notice_lines = min(3, max(1, term_h - 9))
     prompt_extra = 0
     if st.find_mode or st.jump_mode or st.save_mode:
         prompt_extra = 1
     elif st.cmd_mode or st.cmd_pane_open:
-        prompt_extra = max(4, min(int(term_h * 0.3), term_h - 10))
+        prompt_extra = max(4, min(int(term_h * 0.3), term_h - 11))
     elif st.notice_msg:
         prompt_extra = min(max_notice_lines, st.notice_msg.count("\n") + 1)
     elif cur_filters or cur_sorts:
@@ -121,7 +121,7 @@ def render_frame(
     elif st.sel_anchor is not None:
         prompt_extra = 1
     extra_rows = (len(stats_lines) if stats_lines else 0) + prompt_extra
-    visible_data_rows = max(2, term_h - 7 - extra_rows)
+    visible_data_rows = max(2, term_h - 8 - extra_rows)
 
     # Bounds check cursor and viewport offsets
     st.selected_row_idx = max(0, min(st.selected_row_idx, max(0, total_rows - 1)))
@@ -286,25 +286,49 @@ def render_frame(
 
     out: list[str] = ["\x1b[?25l\x1b[H"]
 
-    # 1. Header Banner
-    banner_styles = _build_banner_styles(st.banner_color, st.banner_text_color, st.active_color)
+    # 1. Section Banner (Tabs │ Output) — full surface highlights active context
+    banner_styles = _build_banner_styles(
+        st.banner_color,
+        st.banner_text_color,
+        st.active_color,
+        st.active_tab_color,
+        st.tab_banner_color,
+    )
     table_pane_focused = (not st.cmd_mode) and (not st.vars_mode)
+    tabs_zone_active = table_pane_focused and st.title != _OUTPUT_TAB
+    out_zone_active = table_pane_focused and st.title == _OUTPUT_TAB
+    out_sec_w = max(8, len(" Output "))
+    tabs_sec_w = max(6, term_w - out_sec_w - 3)
+    tabs_sec_lbl = " Tabs "[:tabs_sec_w]
+    tabs_sec_l = max(0, (tabs_sec_w - len(tabs_sec_lbl)) // 2)
+    tabs_sec_r = max(0, tabs_sec_w - len(tabs_sec_lbl) - tabs_sec_l)
+    tabs_sec_style = banner_styles.banner_active if tabs_zone_active else banner_styles.base
+    out_sec_lbl = " Output "[:out_sec_w]
+    out_sec_l = max(0, (out_sec_w - len(out_sec_lbl)) // 2)
+    out_sec_r = max(0, out_sec_w - len(out_sec_lbl) - out_sec_l)
+    out_sec_style = banner_styles.banner_active if out_zone_active else banner_styles.base
+    out.append(
+        f"\x1b[2K{tabs_sec_style}\x1b[4m{' ' * tabs_sec_l}{tabs_sec_lbl}{' ' * tabs_sec_r}\x1b[0m"
+        f" {theme.rule}│\x1b[0m "
+        f"{out_sec_style}\x1b[4m{' ' * out_sec_l}{out_sec_lbl}{' ' * out_sec_r}\x1b[0m\n"
+    )
+
+    # 1b. Tab Pills Row (browse/ │ tables & editors │ >)
     table_focused = table_pane_focused and st.grid_cursor_visible
     brand = " "
     real_tabs = st.real_tabs
-    out_pill_ansi, out_pill_w = _format_tab_bar_ansi(
-        [_OUTPUT_TAB],
-        0 if st.title == _OUTPUT_TAB else -1,
-        theme,
-        pane_focused=table_pane_focused,
-        banner_styles=banner_styles,
-    )
-    right_seg_ansi = out_pill_ansi
-    right_w = out_pill_w
+    out_pill_txt = f" {_OUTPUT_TAB} "
+    out_pill_l = max(0, (out_sec_w - len(out_pill_txt)) // 2)
+    out_pill_r = max(0, out_sec_w - len(out_pill_txt) - out_pill_l)
+    out_row_style = banner_styles.banner_active if out_zone_active else banner_styles.base
+    out_cell_ansi = f"{out_row_style}{' ' * out_pill_l}{out_pill_txt}{' ' * out_pill_r}\x1b[0m"
+    top_sep_ansi = f" {theme.rule}│\x1b[0m "
+    right_seg_ansi = f"{top_sep_ansi}{out_cell_ansi}"
+    right_w = 3 + out_sec_w
     if not real_tabs and total_rows == 0 and total_cols == 0:
         left_txt = f"{brand}(no tables loaded)"
-        pad_mid = " " * max(1, term_w - len(left_txt) - right_w)
-        out.append(f"\x1b[2K{banner_styles.base}{left_txt}{pad_mid}{right_seg_ansi}\x1b[0m\n")
+        pad_mid = " " * max(0, tabs_sec_w - len(left_txt))
+        out.append(f"\x1b[2K{banner_styles.tab_base}{left_txt}{pad_mid}\x1b[0m{right_seg_ansi}\n")
     else:
         if total_cols > 0:
             stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){sel_label}"
@@ -354,15 +378,15 @@ def render_frame(
                 tabs_w = browse_w
         else:
             tabs_ansi, tabs_w = "", 0
-        stats_right = f"│ {stats_tail.strip()} │" if stats_tail.strip() else ""
+        stats_right = f"│ {stats_tail.strip()} " if stats_tail.strip() else ""
         used_w = len(brand) + tabs_w + len(stats_right)
-        if used_w + right_w + 1 > term_w:
-            trim_allow = max(0, term_w - len(brand) - tabs_w - right_w - 1)
+        if used_w > tabs_sec_w:
+            trim_allow = max(0, tabs_sec_w - len(brand) - tabs_w)
             stats_right = (stats_right[: trim_allow - 1] + "…") if trim_allow >= 2 else ""
             used_w = len(brand) + tabs_w + len(stats_right)
-        pad_mid = " " * max(1, term_w - used_w - right_w)
+        pad_mid = " " * max(0, tabs_sec_w - used_w)
         out.append(
-            f"\x1b[2K{banner_styles.base}{brand}{tabs_ansi}{pad_mid}{stats_right}{right_seg_ansi}\x1b[0m\n"
+            f"\x1b[2K{banner_styles.tab_base}{brand}{tabs_ansi}{pad_mid}{stats_right}\x1b[0m{right_seg_ansi}\n"
         )
 
     # 2. Sticky Header Columns / Editor Tab Viewport
@@ -384,7 +408,7 @@ def render_frame(
             term_w,
             ed_rows,
             theme,
-            base_row=2,
+            base_row=3,
             focused=table_pane_focused,
             show_line_numbers=st.editor_line_numbers,
         )
@@ -717,15 +741,16 @@ def render_frame(
         rem_for_cwd = max(8, term_hdr_w - len(help_hint) - 5)
         cwd_lbl = _format_cwd_compact(min(56, rem_for_cwd)) or "~"
         term_pill_txt = f" {cwd_lbl} "
-        term_pill_style = banner_styles.tab_active if st.cmd_mode else banner_styles.tab_inactive
-        term_pill_ansi = f"{term_pill_style}{term_pill_txt}\x1b[0m{banner_styles.base}"
-        left_used = 1 + len(term_pill_txt)
+        term_sec_style = banner_styles.banner_active if st.cmd_mode else banner_styles.base
+        left_used = len(term_pill_txt)
         if term_hdr_w - left_used >= len(help_hint) + 1:
             left_pad = " " * (term_hdr_w - left_used - len(help_hint))
-            left_hdr_ansi = f" {term_pill_ansi}{left_pad}{help_hint}"
+            left_hdr_txt = f"{term_pill_txt}{left_pad}{help_hint}"
         else:
             left_pad = " " * max(1, term_hdr_w - left_used)
-            left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
+            left_hdr_txt = f"{term_pill_txt}{left_pad}"
+        left_hdr_txt = left_hdr_txt[:term_hdr_w].ljust(term_hdr_w)
+        left_hdr_ansi = f"{term_sec_style}{left_hdr_txt}\x1b[0m"
         if show_vars_hdr:
             if len(var_rows_all) > vars_body_rows:
                 v_start = st.vars_scroll + 1
@@ -736,13 +761,13 @@ def render_frame(
             v_lbl = v_title[:vars_hdr_w]
             v_left = max(0, (vars_hdr_w - len(v_lbl)) // 2)
             v_right = max(0, vars_hdr_w - len(v_lbl) - v_left)
-            vars_hdr_style = banner_styles.tab_active if st.vars_mode else banner_styles.tab_inactive
+            vars_sec_style = banner_styles.banner_active if st.vars_mode else banner_styles.base
             out.append(
-                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {' ' * v_left}{vars_hdr_style}{v_lbl}\x1b[0m{banner_styles.base}{' ' * v_right}\x1b[0m"
+                f"\x1b[2K{left_hdr_ansi} {theme.rule}│\x1b[0m {vars_sec_style}{' ' * v_left}{v_lbl}{' ' * v_right}\x1b[0m"
                 + ("\n" if has_below else "")
             )
         else:
-            out.append(f"\x1b[2K{banner_styles.base}{left_hdr_ansi}\x1b[0m" + ("\n" if has_below else ""))
+            out.append(f"\x1b[2K{left_hdr_ansi}" + ("\n" if has_below else ""))
     else:
         out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m" + ("\n" if has_below else ""))
 

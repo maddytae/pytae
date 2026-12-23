@@ -70,7 +70,7 @@ def _format_tab_bar_ansi(
 
     def _style_tab(lbl: str, is_active: bool) -> str:
         st = reg_active_style if is_active else inactive_style
-        return f"{st}{lbl}\x1b[0m{bs.base}"
+        return f"{st}{lbl}\x1b[0m{bs.tab_base}"
 
     if len(tab_names) == 1:
         lbl = f" {tab_names[0]} "
@@ -464,7 +464,9 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("pytae>", "!<shell>", "Run shell command from pytae> (!cd updates cwd; !history reads shell history)"),
             ("Theme", ":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
             ("Theme", ":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
-            ("Theme", ":active_color = '#HEX'", "Set active tab pill background color ('default' for auto shade)"),
+            ("Theme", ":active_color = '#HEX'", "Set active section banner background color ('default' for auto)"),
+            ("Theme", ":active_tab_color = '#HEX'", "Set active tab pill background color ('default' for grey)"),
+            ("Theme", ":tab_banner_color = '#HEX'", "Set tab row background color ('default' for light grey)"),
             ("Session", ":help", "Show this terminal help"),
             ("Session", ":q", "Exit pytae -i"),
         ]
