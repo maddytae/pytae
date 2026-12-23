@@ -320,7 +320,7 @@ def render_editor_viewport(
     cur_screen_r = base_row + (buf.cursor_row - buf.row_offset)
     cur_screen_c = 1 + prefix_w + (buf.cursor_col - buf.col_offset)
     if focused:
-        cursor_shape = "\x1b[5 q" if buf.editing else "\x1b[2 q"
+        cursor_shape = "\x1b[5 q" if buf.editing else "\x1b[6 q"
         cursor_seq = f"\x1b[{cur_screen_r};{cur_screen_c}H{cursor_shape}\x1b[?25h"
     else:
         cursor_seq = "\x1b[0 q\x1b[?25l"

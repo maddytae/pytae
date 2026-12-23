@@ -3797,13 +3797,13 @@ def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
     handle_editor_key(st, buf, ":", 10)
     assert st.cmd_mode is True
 
-    # VIEW mode uses steady block cursor (\x1b[2 q) with syntax highlighting intact; EDIT uses blinking bar (\x1b[5 q)
+    # VIEW mode uses steady bar cursor (\x1b[6 q) with syntax highlighting intact; EDIT uses blinking bar (\x1b[5 q)
     from pytae.explore.editor import render_editor_viewport
     from pytae.explore.themes import _DEFAULT_THEME
 
     buf.editing = False
     view_lines, cur_view = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
-    assert cur_view.endswith("\x1b[2 q\x1b[?25h")
+    assert cur_view.endswith("\x1b[6 q\x1b[?25h")
     assert _DEFAULT_THEME.header_sel not in view_lines[buf.cursor_row]
     buf.editing = True
     edit_lines, cur_edit = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
