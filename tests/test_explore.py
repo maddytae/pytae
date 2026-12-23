@@ -3978,6 +3978,11 @@ def test_editor_save_refreshes_browse_tab(tmp_path):
     assert new_f.is_file()
     assert any(p.name == "test.py" for _, p, _, _, _ in b.entries)
 
+    # Removing the file externally and switching back to browse/ via activate_tab refreshes it automatically
+    new_f.unlink()
+    st.activate_tab("browse/", restore_view=True, update_target=False, clear_selection=True)
+    assert all(p.name != "test.py" for _, p, _, _, _ in b.entries)
+
 
 
 

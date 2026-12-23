@@ -263,6 +263,8 @@ class _ExploreState:
             self.cmd_target_tab = self.title
         if self.title in self.tab_editors:
             self.last_editor_tab = self.title
+        if self.title in self.tab_browsers:
+            self.tab_browsers[self.title].refresh()
         self.raw_df = self.tab_frames[self.title]
         saved = self.tab_views.get(self.title) if restore_view else None
         if saved is not None:

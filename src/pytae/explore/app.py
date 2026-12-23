@@ -283,6 +283,8 @@ def explore_dataframe(
         while True:
             if st.bg_job is not None and st.bg_job.poll(st):
                 st.bg_job = None
+                for b_st in st.tab_browsers.values():
+                    b_st.refresh()
             term_size = shutil.get_terminal_size((80, 24))
             term_w = max(40, term_size.columns)
             term_h = max(10, term_size.lines)
