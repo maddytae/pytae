@@ -486,7 +486,28 @@ class ExcelReader:
 
             opts = dict(self.reader_kwargs)
             opts.setdefault("sheet_name", self.sheet_name)
-            self._cached_df = pd.read_excel(self.path, **opts)
+            try:
+                self._cached_df = pd.read_excel(self.path, **opts)
+            except Exception as orig_exc:
+                if "engine" in opts:
+                    raise
+                try:
+                    with self.path.open("rb") as fh:
+                        magic = fh.read(8)
+                except OSError:
+                    raise orig_exc from None
+                if magic == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+                    try:
+                        self._cached_df = pd.read_excel(self.path, engine="xlrd", **opts)
+                    except ImportError as imp_exc:
+                        raise ImportError(
+                            f"'{self.path.name}' is a legacy .xls (OLE2) workbook — "
+                            "install 'xlrd' (pip install xlrd) to read it."
+                        ) from imp_exc
+                elif magic.startswith(b"PK\x03\x04"):
+                    self._cached_df = pd.read_excel(self.path, engine="openpyxl", **opts)
+                else:
+                    raise
         return self._cached_df
 
     def shape(self) -> tuple[int, int]:

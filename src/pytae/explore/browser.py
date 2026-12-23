@@ -282,7 +282,7 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
                 from .execution import _text_to_output_df
 
                 sz = _format_mem_size(file_size) if file_size else "?"
-                msg = f"Binary file: '{target.name}' ({sz}) — cannot open as table or text."
+                msg = f"Cannot open '{target.name}' ({sz}): {_err_line(exc)}"
                 st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
                 st.notice_msg = msg
                 return
