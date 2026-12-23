@@ -208,7 +208,7 @@ def explore_dataframe(
             return
         _cleanup_done = True
         try:
-            sys.stdout.write("\x1b[?25h\x1b[?1049l")
+            sys.stdout.write("\x1b[0 q\x1b[?25h\x1b[?1049l")
             sys.stdout.flush()
         except OSError:
             pass

@@ -717,6 +717,7 @@ def handle_vars_key(st: _ExploreState, key: str) -> bool:
         modified_tabs={t for t in st.real_tabs if st.is_view_modified(t)},
         editor_tabs=st.tab_editors,
         browser_tabs=st.tab_browsers,
+        sort=st.vars_sort,
     )
     total = len(items)
     if total > 0:
@@ -738,6 +739,24 @@ def handle_vars_key(st: _ExploreState, key: str) -> bool:
         st.grid_cursor_visible = False
     elif key == "\x0c":  # Ctrl-L again -> stay in Variables
         return False
+    elif key in ("left", "h"):
+        st.vars_col_idx = max(0, st.vars_col_idx - 1)
+    elif key in ("right", "l"):
+        st.vars_col_idx = min(3, st.vars_col_idx + 1)
+    elif key == "s":
+        c_i = st.vars_col_idx
+        if st.vars_sort is None or st.vars_sort[0] != c_i:
+            st.vars_sort = (c_i, False)
+        elif not st.vars_sort[1]:
+            st.vars_sort = (c_i, True)
+        else:
+            st.vars_sort = None
+        st.vars_idx = 0
+        st.vars_scroll = 0
+    elif key == "0":
+        st.vars_sort = None
+        st.vars_idx = 0
+        st.vars_scroll = 0
     elif key in ("up", "k"):
         if total > 0:
             st.vars_idx = max(0, st.vars_idx - 1)
@@ -755,7 +774,7 @@ def handle_vars_key(st: _ExploreState, key: str) -> bool:
     elif key in ("end", "G"):
         st.vars_idx = max(0, total - 1)
     elif key == "\x18" and total > 0:  # Ctrl-X: close highlighted tab / clear `>` / delete %py var
-        raw_name, item_kind, _, _, _, _ = items[st.vars_idx]
+        raw_name, item_kind, _, _, _, _, _ = items[st.vars_idx]
         if item_kind == "table":
             if raw_name == _OUTPUT_TAB:
                 st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
@@ -779,7 +798,7 @@ def handle_vars_key(st: _ExploreState, key: str) -> bool:
             st.py_ns.pop(raw_name, None)
             st.vars_idx = max(0, min(st.vars_idx, max(0, total - 2)))
     elif key == "enter" and total > 0:
-        raw_name, item_kind, _, _, _, _ = items[st.vars_idx]
+        raw_name, item_kind, _, _, _, _, _ = items[st.vars_idx]
         if item_kind == "table" and raw_name in st.tab_frames:
             st.save_current_view()
             st.activate_tab(

@@ -83,6 +83,8 @@ class _ExploreState:
     vars_mode: bool = False
     vars_idx: int = 0
     vars_scroll: int = 0
+    vars_col_idx: int = 0
+    vars_sort: tuple[int, bool] | None = None
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)

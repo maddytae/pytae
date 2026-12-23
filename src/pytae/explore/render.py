@@ -21,8 +21,12 @@ from .formatting import (
 from .state import _ExploreState
 from .themes import _OUTPUT_TAB, _build_banner_styles
 from .ui import (
+    _build_variables_header_ansi,
     _build_variables_pane_lines,
     _calc_variables_pane_width,
+    _collect_variables_items,
+    _compute_variables_col_widths,
+    _format_variables_row_ansi,
     _format_help_ribbon,
     _format_tab_bar_ansi,
 )
@@ -519,7 +523,7 @@ def render_frame(
                 ("Ctrl+w", "Next Pane"),
                 ("Ctrl+b", "Browse"),
                 ("Ctrl+o", "Output"),
-                ("Ctrl+l", "Items"),
+                ("Ctrl+l", "Session"),
             ])
             ribbon_tail = (
                 [(":pytae", "Pytae"), ("Esc", "100% Top"), ("exit", "Exit sh")]
@@ -556,7 +560,7 @@ def render_frame(
             ("Ctrl+x", "Close"),
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+o", "Output"),
-            ("Ctrl+l", "Items"),
+            ("Ctrl+l", "Session"),
         ])
         ribbon_tail = [("Ctrl+t", "Terminal")]
     elif st.is_editor_tab(st.title):
@@ -586,7 +590,7 @@ def render_frame(
             ("Ctrl+x", "Close"),
             ("Ctrl+w", "Next Pane"),
             ("Ctrl+o", "Output"),
-            ("Ctrl+l", "Items"),
+            ("Ctrl+l", "Session"),
             ("Ctrl+t", "Terminal"),
         ])
         ribbon_tail = [("Shift+Tab", "Switch Tab")] if len(st.cycle_tabs) > 1 else [("Ctrl+b", "Browse")]
@@ -598,7 +602,7 @@ def render_frame(
         ribbon_items.extend([
             ("Ctrl+b", "Browse"),
             ("Ctrl+w", "Next Pane"),
-            ("Ctrl+l", "Items"),
+            ("Ctrl+l", "Session"),
             ("Ctrl+t", "Terminal"),
             ("c/a", "Copy"),
             ("/", "Find"),
@@ -613,7 +617,7 @@ def render_frame(
             ("Ctrl+b", "Browse"),
             ("Ctrl+o", "Output"),
             ("Ctrl+w", "Next Pane"),
-            ("Ctrl+l", "Items"),
+            ("Ctrl+l", "Session"),
             ("Ctrl+t", "Terminal"),
             ("/", "Find"),
             ("v", "Sel"),
@@ -662,8 +666,23 @@ def render_frame(
         modified_tabs=vars_modified,
         editor_tabs=st.tab_editors,
         browser_tabs=st.tab_browsers,
+        sort=st.vars_sort,
     )
     active_vars_table = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
+    vars_items_all = (
+        _collect_variables_items(
+            st.tab_names,
+            st.tab_frames,
+            st.py_ns,
+            file_linked=vars_file_linked,
+            modified_tabs=vars_modified,
+            editor_tabs=st.tab_editors,
+            browser_tabs=st.tab_browsers,
+            sort=st.vars_sort,
+        )
+        if vars_pane_w > 0
+        else []
+    )
     var_rows_all: list[tuple[str, str]] = (
         _build_variables_pane_lines(
             st.tab_names,
@@ -675,19 +694,21 @@ def render_frame(
             editor_tabs=st.tab_editors,
             browser_tabs=st.tab_browsers,
             active_table=active_vars_table,
+            sort=st.vars_sort,
         )
         if vars_pane_w > 0
         else []
     )
-    max_vars_scroll = max(0, len(var_rows_all) - prompt_extra)
+    vars_body_rows = max(1, prompt_extra - 1) if vars_pane_w > 0 else prompt_extra
+    max_vars_scroll = max(0, len(var_rows_all) - vars_body_rows)
     if st.vars_mode and var_rows_all:
         st.vars_idx = max(0, min(st.vars_idx, len(var_rows_all) - 1))
         if st.vars_idx < st.vars_scroll:
             st.vars_scroll = st.vars_idx
-        elif st.vars_idx >= st.vars_scroll + prompt_extra:
-            st.vars_scroll = st.vars_idx - prompt_extra + 1
+        elif st.vars_idx >= st.vars_scroll + vars_body_rows:
+            st.vars_scroll = st.vars_idx - vars_body_rows + 1
     st.vars_scroll = max(0, min(st.vars_scroll, max_vars_scroll))
-    var_rows_vis = var_rows_all[st.vars_scroll : st.vars_scroll + prompt_extra]
+    var_rows_vis = var_rows_all[st.vars_scroll : st.vars_scroll + vars_body_rows]
     if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
         show_vars_hdr = vars_pane_w > 0
         vars_hdr_w = vars_pane_w
@@ -706,17 +727,18 @@ def render_frame(
             left_pad = " " * max(1, term_hdr_w - left_used)
             left_hdr_ansi = f" {term_pill_ansi}{left_pad}"
         if show_vars_hdr:
-            if len(var_rows_all) > prompt_extra:
+            if len(var_rows_all) > vars_body_rows:
                 v_start = st.vars_scroll + 1
-                v_end = min(len(var_rows_all), st.vars_scroll + prompt_extra)
-                v_title = f" Items ({v_start}-{v_end}/{len(var_rows_all)}) "
+                v_end = min(len(var_rows_all), st.vars_scroll + vars_body_rows)
+                v_title = f" Session ({v_start}-{v_end}/{len(var_rows_all)}) "
             else:
-                v_title = " Items "
+                v_title = " Session "
             v_lbl = v_title[:vars_hdr_w]
-            v_pad = " " * max(0, vars_hdr_w - len(v_lbl))
+            v_left = max(0, (vars_hdr_w - len(v_lbl)) // 2)
+            v_right = max(0, vars_hdr_w - len(v_lbl) - v_left)
             vars_hdr_style = banner_styles.tab_active if st.vars_mode else banner_styles.tab_inactive
             out.append(
-                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {vars_hdr_style}{v_lbl}\x1b[0m{banner_styles.base}{v_pad}\x1b[0m"
+                f"\x1b[2K{banner_styles.base}{left_hdr_ansi} │ {' ' * v_left}{vars_hdr_style}{v_lbl}\x1b[0m{banner_styles.base}{' ' * v_right}\x1b[0m"
                 + ("\n" if has_below else "")
             )
         else:
@@ -854,43 +876,67 @@ def render_frame(
             left_rendered.append(("", 0))
 
         vars_total = len(var_rows_all)
-        vars_show_sb = show_vars_pane and vars_total > prompt_extra and right_w > 4
+        vars_show_sb = show_vars_pane and vars_total > vars_body_rows and right_w > 4
         vars_content_w = (right_w - 1) if vars_show_sb else right_w
         if vars_show_sb:
-            sb_thumb_h = max(1, round(prompt_extra * prompt_extra / vars_total))
+            sb_thumb_h = max(1, round(vars_body_rows * vars_body_rows / vars_total))
             sb_thumb_top = round(
-                st.vars_scroll * (prompt_extra - sb_thumb_h) / max(1, vars_total - prompt_extra)
+                st.vars_scroll * (vars_body_rows - sb_thumb_h) / max(1, vars_total - vars_body_rows)
             )
         else:
             sb_thumb_h = 0
             sb_thumb_top = 0
+        vars_hdr_ansi = (
+            _build_variables_header_ansi(
+                vars_items_all,
+                vars_content_w,
+                theme,
+                active_table=active_vars_table,
+                sort=st.vars_sort,
+            )
+            if show_vars_pane
+            else ""
+        )
+        vars_col_widths = (
+            _compute_variables_col_widths(
+                vars_items_all,
+                vars_content_w,
+                active_table=active_vars_table,
+                sort=st.vars_sort,
+            )
+            if show_vars_pane
+            else (0, 0, 0, 0)
+        )
 
         for idx_r in range(prompt_extra):
             is_last_pane_row = idx_r == prompt_extra - 1
             l_ansi, l_len = left_rendered[idx_r]
             if show_vars_pane:
                 l_pad = " " * max(0, left_w - l_len)
-                if idx_r < len(var_rows):
-                    v_txt, v_kind = var_rows[idx_r]
-                    abs_v_idx = st.vars_scroll + idx_r
-                    if st.vars_mode and abs_v_idx == st.vars_idx and v_txt != "(empty)":
-                        v_style = "\x1b[30;48;5;250m"
-                    elif v_kind == "dim":
-                        v_style = "\x1b[90m"
-                    elif v_kind == "italic":
-                        v_style = "\x1b[3m"
-                    else:
-                        v_style = "\x1b[0m"
-                    r_seg = f"{v_style}{v_txt.ljust(vars_content_w)[:vars_content_w]}\x1b[0m"
+                if idx_r == 0 and prompt_extra > 1:
+                    r_seg = f"{vars_hdr_ansi}{' ' if vars_show_sb else ''}"
                 else:
-                    r_seg = " " * vars_content_w
-                if vars_show_sb:
-                    sb_ch = (
-                        f"{theme.header}┃\x1b[0m"
-                        if sb_thumb_top <= idx_r < sb_thumb_top + sb_thumb_h
-                        else f"{theme.rule}│\x1b[0m"
-                    )
-                    r_seg += sb_ch
+                    data_r = idx_r - (1 if prompt_extra > 1 else 0)
+                    if data_r < len(var_rows):
+                        v_txt, v_kind = var_rows[data_r]
+                        abs_v_idx = st.vars_scroll + data_r
+                        sel_c = st.vars_col_idx if (st.vars_mode and abs_v_idx == st.vars_idx) else None
+                        r_seg = _format_variables_row_ansi(
+                            v_txt,
+                            v_kind,
+                            vars_content_w,
+                            vars_col_widths,
+                            sel_col=sel_c,
+                        )
+                    else:
+                        r_seg = " " * vars_content_w
+                    if vars_show_sb:
+                        sb_ch = (
+                            f"{theme.header}┃\x1b[0m"
+                            if sb_thumb_top <= data_r < sb_thumb_top + sb_thumb_h
+                            else f"{theme.rule}│\x1b[0m"
+                        )
+                        r_seg += sb_ch
                 row_line = f"\x1b[2K{l_ansi}{l_pad}{theme.rule} │ \x1b[0m{r_seg}"
             else:
                 row_line = f"\x1b[2K{l_ansi}"

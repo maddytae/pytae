@@ -1373,7 +1373,7 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│  Items" in plain
+    assert " Session " in plain
     assert "sales" in plain and "3x2" in plain
     assert "sub" in plain and "2x2" in plain
     assert "at_res" in plain and "1x2" in plain
@@ -1748,7 +1748,7 @@ def test_explore_narrow_terminal_hides_variables_pane_gracefully(capsys, monkeyp
     ])
     explore_dataframe(df, title="narrow", input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│  Items" not in plain
+    assert " Session " not in plain
     assert "42" in plain
 
 
@@ -2635,13 +2635,13 @@ def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
     many_tables = {f"tbl_{i:02d}": pl.DataFrame({"a": [i]}) for i in range(1, 16)}
     keys = iter([
         ":",
-        "page_down", "page_down",  # scroll Variables down to reveal tbl_15
-        "page_up",                 # scroll back up
+        "page_down", "page_down", "page_down",  # scroll Variables down to reveal tbl_15
+        "page_up",                              # scroll back up
         "esc", "q", "q",
     ])
     explore_dataframe(many_tables, input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "Items (1-" in plain
+    assert "Session (1-" in plain
     assert "/17)" in plain
     assert "tbl_15" in plain
 
@@ -3804,11 +3804,11 @@ def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
 
     buf.editing = False
     view_lines, cur_view = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
-    assert cur_view == "\x1b[?25l"
+    assert cur_view == "\x1b[0 q\x1b[?25l"
     assert _DEFAULT_THEME.header_sel in view_lines[buf.cursor_row]
     buf.editing = True
     edit_lines, cur_edit = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
-    assert cur_edit.endswith("\x1b[?25h")
+    assert cur_edit.endswith("\x1b[5 q\x1b[?25h")
     assert _DEFAULT_THEME.header_sel not in edit_lines[buf.cursor_row]
 
 
@@ -3854,6 +3854,91 @@ def test_qq_exits_from_vars_and_editor_view_mode(tmp_path):
     assert handle_editor_key(st, buf, "q", 10) is False
     assert st.quit_confirm is False
     assert buf.lines[0].startswith("q")
+
+
+def test_items_pane_4col_header_and_hl_s_0_sorting(tmp_path):
+    """Verify Items pane has Item/Type/Size/Remarks header, compact type codes, numeric Size sort, and h/l+s+0 keys."""
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.cmd_handlers import handle_vars_key
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.ui import _collect_variables_items
+
+    df_big = pl.DataFrame({"x": list(range(1000))})
+    df_small = pl.DataFrame({"x": [1]})
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    ed = EditorBuffer(name="a.py", path=None, lines=["print(1)"], lang="py")
+
+    st = _ExploreState(
+        tab_names=["browse/", "small", "big", "a.py", ">"],
+        tab_frames={
+            "browse/": _empty_editor_frame(),
+            "small": df_small,
+            "big": df_big,
+            "a.py": _empty_editor_frame(),
+            ">": pl.DataFrame(),
+        },
+        title="small",
+        active_tab_idx=1,
+        raw_df=df_small,
+        display_df=df_small,
+        last_source_tab="small",
+        cmd_target_tab="small",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        vars_mode=True,
+        tab_browsers={"browse/": b},
+        tab_editors={"a.py": ed},
+        py_ns={"k": 42},
+    )
+
+    items = _collect_variables_items(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        editor_tabs=st.tab_editors,
+        browser_tabs=st.tab_browsers,
+    )
+    by_name = {it[0]: it for it in items}
+    assert by_name["browse/"][3] == "dir"
+    assert by_name["small"][3] == "df"
+    assert by_name["a.py"][3] == "script"
+    assert by_name[">"][3] == "output"
+    assert by_name["k"][3] == "var"
+
+    # Pinned header shows Item, Type, Size, Remarks
+    frame, *_ = render_frame(st, 140, 26)
+    plain = _strip_ansi(frame)
+    for col in ("Item", "Type", "Size", "Remarks"):
+        assert col in plain
+
+    # Move right twice (Item -> Type -> Size), press s -> Size asc, s -> Size desc (big first), s -> off, 0 -> reset
+    handle_vars_key(st, "l")
+    handle_vars_key(st, "l")
+    assert st.vars_col_idx == 2
+    handle_vars_key(st, "s")
+    assert st.vars_sort == (2, False)
+    handle_vars_key(st, "s")
+    assert st.vars_sort == (2, True)
+    sorted_items = _collect_variables_items(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        editor_tabs=st.tab_editors,
+        browser_tabs=st.tab_browsers,
+        sort=st.vars_sort,
+    )
+    assert sorted_items[0][0] == "big"
+    frame_sorted, *_ = render_frame(st, 140, 26)
+    assert "Size▼" in _strip_ansi(frame_sorted)
+    handle_vars_key(st, "s")
+    assert st.vars_sort is None
+    st.vars_sort = (0, True)
+    handle_vars_key(st, "0")
+    assert st.vars_sort is None
+
 
     # :edit <existing_file> starts immediately in EDIT mode
     from pytae.explore.session_cmds import _exec_session_cmd
