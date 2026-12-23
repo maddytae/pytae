@@ -3948,6 +3948,37 @@ def test_items_pane_4col_header_and_hl_s_0_sorting(tmp_path):
     assert st.tab_editors["other.py"].editing is True
 
 
+def test_editor_save_refreshes_browse_tab(tmp_path):
+    """Verify Ctrl+s in an editor tab refreshes open browse/ tabs so new files appear immediately."""
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.state import _ExploreState
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    new_f = tmp_path / "test.py"
+    ed = EditorBuffer(name="test.py", path=str(new_f), lines=["print(1)"], editing=True, lang="py")
+    st = _ExploreState(
+        tab_names=["browse/", "test.py", ">"],
+        tab_frames={"browse/": _empty_editor_frame(), "test.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="test.py",
+        active_tab_idx=1,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="test.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+        tab_editors={"test.py": ed},
+    )
+    assert all(p.name != "test.py" for _, p, _, _, _ in b.entries)
+    handle_editor_key(st, ed, "\x13", 10)  # Ctrl+s
+    assert new_f.is_file()
+    assert any(p.name == "test.py" for _, p, _, _, _ in b.entries)
+
+
 
 
 

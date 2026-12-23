@@ -477,6 +477,8 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
     elif key == "\x13":  # Ctrl-S: save buffer
         try:
             saved = buf.save()
+            for b_st in st.tab_browsers.values():
+                b_st.refresh()
             st.notice_msg = f"Saved '{Path(saved).name}'"
         except Exception as exc:
             st.notice_msg = f"Save error: {_err_line(exc)}"

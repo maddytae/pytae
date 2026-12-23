@@ -589,6 +589,8 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         saved_p = st.tab_editors[target_ed].save(raw_arg or None)
+        for b_st in st.tab_browsers.values():
+            b_st.refresh()
         st.notice_msg = f"Saved '{Path(saved_p).name}'"
         return True
 
