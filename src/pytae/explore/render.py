@@ -308,9 +308,9 @@ def render_frame(
     out_sec_r = max(0, out_sec_w - len(out_sec_lbl) - out_sec_l)
     out_sec_style = banner_styles.banner_active if out_zone_active else banner_styles.base
     out.append(
-        f"\x1b[2K{tabs_sec_style}\x1b[4m{' ' * tabs_sec_l}{tabs_sec_lbl}{' ' * tabs_sec_r}\x1b[0m"
+        f"\x1b[2K{tabs_sec_style}{' ' * tabs_sec_l}{tabs_sec_lbl}{' ' * tabs_sec_r}\x1b[0m"
         f" {theme.rule}│\x1b[0m "
-        f"{out_sec_style}\x1b[4m{' ' * out_sec_l}{out_sec_lbl}{' ' * out_sec_r}\x1b[0m\n"
+        f"{out_sec_style}{' ' * out_sec_l}{out_sec_lbl}{' ' * out_sec_r}\x1b[0m\n"
     )
 
     # 1b. Tab Pills Row (browse/ │ tables & editors │ >)

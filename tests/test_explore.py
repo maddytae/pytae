@@ -3551,7 +3551,7 @@ def test_active_color_applies_to_browse_and_output(capsys, tmp_path):
     out = capsys.readouterr().out
     assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m" in out  # active section banner #2B5B84
     assert "\x1b[1;38;2;244;246;245;48;2;82;121;111m browse/ \x1b[0m" in out  # active tab pill default sage #52796F
-    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m\x1b[4m Output \x1b[0m" in out  # active Output banner #2B5B84
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m Output \x1b[0m" in out  # active Output banner #2B5B84
     assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m   >    \x1b[0m" in out  # > cell shares Output active banner color #2B5B84
     assert "#2B5B84" in cfg.read_text(encoding="utf-8")
 
