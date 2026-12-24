@@ -854,13 +854,12 @@ def render_frame(
                 left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
             notice_rows = len(split_n_lines)
         elif st.last_cmd_echo is not None and prompt_extra >= 2:
-            echo_is_sh, echo_raw = st.last_cmd_echo
-            echo_prefix = _format_shell_prompt(left_w // 2) if echo_is_sh else " pytae> "
+            _echo_is_sh, echo_raw = st.last_cmd_echo
             echo_cmd = " ".join(echo_raw.split())
-            avail_echo = max(4, left_w - len(echo_prefix))
+            avail_echo = max(4, left_w - 1)
             if len(echo_cmd) > avail_echo:
                 echo_cmd = echo_cmd[: avail_echo - 1] + "…"
-            echo_txt = f"{echo_prefix}{echo_cmd}"
+            echo_txt = f" {echo_cmd}"
             left_rendered.append((f"\x1b[90m{echo_txt}\x1b[0m", len(echo_txt)))
             notice_rows = 1
         elif prompt_extra >= 2:
