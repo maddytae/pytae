@@ -2,6 +2,36 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **4-Zone Section Banners & Decoupled Theme Settings (`src/pytae/explore/render.py`, `themes.py`, `cmd_handlers.py`, `state.py`)**:
+  - Split the interactive explorer (`pytae -i`) into 4 clear visual zones with aligned `│` dividers: **`Tabs` │ `Output`** on top, and **`~/repo` │ `Session`** on the bottom.
+  - Added **`:tab_banner_color`** (tab pills row background, default `#E6EAE8` mist grey, independent of `Output`) and **`:active_tab_color`** (active tab pill inside `Tabs`, default `#52796F` muted sage), persisted to `~/.pytae/config.json` with Tab completion and `:help` entries.
+  - Set the built-in default palette to **Forest & Slate** with **`#00B050`** active banner accent (`banner_color="#2F3E46"`, `banner_text_color="#F4F6F5"`, `active_color="#00B050"`, `tab_banner_color="#E6EAE8"`, `active_tab_color="#52796F"`).
+  - Full-surface `:active_color` highlighting for the focused zone (including both `Output` and `>` when `Ctrl+o` is active).
+- **4-Column Sortable `Session` Pane (`Ctrl+l`, renamed from `Items`/`Variables`)**:
+  - Pinned header row (**`Item | Type | Size | Remarks`**) with centered `Session` title pill, 30% elastic width cap, compact full `Type` labels (`df`, `dir`, `output`, `editor`, `var`, `fn`, `mod`), true memory/byte sizes sorted numerically, and a proportional vertical scrollbar (`┃` / `│`) shown only when rows overflow.
+  - Single-cell selection (no header highlight) and table-consistent sorting: `h`/`l` (`←`/`→`) pick a column, `s` cycles `asc → desc → off`, and `0` resets to default order.
+- **Editor `VIEW` / `EDIT` Mode (`src/pytae/explore/editor.py`, `session_cmds.py`)**:
+  - Files opened from `browse/` start in safe read-only **`VIEW`** mode with a steady non-blinking thin bar cursor (`\x1b[6 q`) and full syntax highlighting intact; arrows/`h,j,k,l`/`U,D`/`PgUp,PgDn`/`Home,End` navigate safely while editing keys are ignored.
+  - Pressing **`i`** unlocks **`EDIT`** mode with a blinking thin bar cursor (`\x1b[5 q`); **`Esc`** returns to `VIEW` (`Esc` or `:` in `VIEW` focuses the terminal). `:edit <file>` and new scratch buffers start directly in `EDIT` mode. Terminal cleanup always resets cursor shape (`\x1b[0 q`).
+- **Grouped `:drop` Targets (`src/pytae/explore/session_cmds.py`)**:
+  - Added **`:drop tables`**, **`:drop editors`**, and **`:drop *`** (exact open tab names take precedence; `:drop *` keeps `browse/` open and clears `>`).
+- **Unified Delimiter Auto-Sniffing & `.dat` Tabular Support (`src/pytae/readers.py`, `src/pytae/explore/browser.py`)**:
+  - Added shared `sniff_delimited_sep()` using stdlib `csv.reader` over the first ~20 non-empty lines (16 KB cap) across `(",", "|", ";", "\t")`, scoring by modal column-count consistency so `.dat`-renamed-to-`.csv` files and quoted commas inside `|` rows parse cleanly across `get_reader()`, scan, and `_read_csv_impl`.
+  - Added `.dat` to `browse/`'s tabular extensions so `.dat` files are sniffed as tables first with automatic fallback to text/preview.
+- **Automatic `browse/` Refresh**:
+  - `browse/` now refreshes automatically on focus (`activate_tab()`), after editor saves (`Ctrl+s` / `:w`), and when background shell commands finish (`rm`, `touch`, `mv`, scripts), preserving cursor selection by resolved `Path`.
+
+### Changed & Improved
+- **`Shift+Tab`** now rotates strictly among tabs inside the `Tabs` zone (`browse/` → tables/editors), skipping `Output` (`>`).
+- **`qq` exit** now works from every non-typing pane — including `Session` (`Ctrl+l`) and editor `VIEW` mode (while `q` continues to type `'q'` in `EDIT` mode).
+- **Grouped `:help` table** (`group | command | description`) distinguishing `Enter (sh>)` from `2xEnter / Ctrl+d (pytae>)`.
+- **Tab bar separator** switched from box-drawing `│` to ASCII `|` inside the `Tabs` row to prevent vertical overflow below the light-grey bar.
+- **Hardened `browse/` & Excel loading**: Added `> 2 MB` 500-line preview guard for large non-tabular text files, symlink-cycle protection in `_walk_dir()`, readable-vs-binary error separation, magic-bytes fallback (`OLE2` `.xls` vs `ZIP` `.xlsx`) in `ExcelReader._load()`, and surfaced real load errors instead of generic `"Binary file: ..."` messages.
+- **Removed `:watch` & stale-file tracking (`!`)**: Deleted `:watch`, `_poll_watched_tabs`, `tab_watched`, and stat-tracking overhead (`is_source_stale` / `record_source_stat`). Pressing `Enter` in `browse/` on a table file always reloads from disk (reusing its tab name), while `Enter` on an already-open editor tab focuses it.
+
 ## [4.1.0] - 2026-12-17
 
 ### Added

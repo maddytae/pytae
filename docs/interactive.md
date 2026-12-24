@@ -281,17 +281,17 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_color` / `:tab_banner_color` / `:active_tab_color`)
 
-Give the top tabs banner, middle terminal/`Items` banner, and active tab pill (`browse/`, tables, editors, `>`) personal accent colors directly from the terminal (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
+Personalize all 4 zone banners and tab pills directly from the terminal (persisted to `~/.pytae/config.json`, with automatic contrast when `:banner_text_color` is unset). Default palette is **Forest & Slate** with `#00B050` active accent:
 
 ```text
-pytae> :banner_color = '#54B949'
-pytae> :banner_text_color = '#FFFFFF'
-pytae> :active_color = '#2B5B84'
-pytae> :banner_color = default
-pytae> :banner_text_color = default
-pytae> :active_color = default
+pytae> :banner_color = '#2F3E46'      # inactive section banners (Tabs, Output, ~/repo, Session)
+pytae> :banner_text_color = '#F4F6F5' # banner text color
+pytae> :active_color = '#00B050'      # active section banner (and both Output + > on Ctrl+o)
+pytae> :tab_banner_color = '#E6EAE8'  # tab pills row background (does not affect Output)
+pytae> :active_tab_color = '#52796F'  # active tab pill inside Tabs
+pytae> :active_color = default        # reset any setting back to its built-in default
 ```
 
 ---
@@ -316,18 +316,19 @@ pytae> :active_color = default
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
-| **Tabs & Panes** | `Shift+Tab` | Cycle all upper-pane tabs left → right (`browse/` → tables/editors → `>` → `browse/`) |
-| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed) |
-| | `Ctrl+o` | Focus **`>`** output tab |
+| **Tabs & Panes** | `Shift+Tab` | Cycle tabs inside the **`Tabs`** zone (`browse/` → tables/editors; skips `>`) |
+| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed; auto-refreshes on focus) |
+| | `Ctrl+o` | Focus **`>`** output tab (highlights both `Output` and `>`) |
 | | `Ctrl+t` | Open & focus **Terminal** (`:` also works outside editor) |
-| | `Ctrl+l` | Focus **Items** HUD — instant switcher for open tabs & `%py` vars (`↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete; never reloads from disk) |
-| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Items → Terminal |
-| | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Item |
-| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM |
-| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or open file (reuses already-open tab: tables auto-reload in place only if changed on disk; editors keep unsaved edits; auto-sniffs `\|` / `;` / `\t` on `.csv`; `Ctrl+c` opens 500-line preview) |
+| | `Ctrl+l` | Focus **`Session`** HUD — 4-col sortable table (`Item \| Type \| Size \| Remarks`; `h`/`l` pick col, `s` sort `asc→desc→off`, `0` reset, `↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
+| | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Session item |
+| | `:drop [tab\|tables\|editors\|*]` | Clear `>` or close active, named, group, or all (`*`) tabs (keeps `browse/`) & release RAM |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or open file (table files always reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editor tabs focus without losing edits; `Ctrl+c` opens 500-line preview) |
 | | `Bksp` / `h` / `←` | Collapse folder / jump to parent |
 | | `0` / `.` | Collapse all folders / toggle dotfiles |
-| **Editor** | `Ctrl+s` / `Ctrl+d` | Save file / run `.py`, `.sql`, `.sh`, `.bat`, `.cmd` (`.py`/`.sh`/`.bat`/`.cmd` stream live to `>`) |
+| **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
+| | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.sql`, `.sh`, `.bat`, `.cmd` |
 | | `Ctrl+a` / `:y [a-b\|*]` | Copy all code / yank line range (no line numbers) |
 | | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
@@ -352,9 +353,9 @@ pytae> :active_color = default
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default shell mode with OS prompt; `:pytae` ↔ `:sh`) + **Items** HUD |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default shell mode with OS prompt; `:pytae` ↔ `:sh`) + **`Session`** HUD |
 | | `Enter` (`sh`) / `2xEnter` (`pytae>`) | Execute command (background streaming into `>`, `Running... Ns` timer) |
-| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Items → Terminal |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+r` | Reverse history search |
 | | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |
-| **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |
+| **Exit** | `qq` / `:q` | Press `q` twice in any non-typing pane (Table, `browse/`, `Session`, Editor `VIEW`), or run `:q` in Terminal |
