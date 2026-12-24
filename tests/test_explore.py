@@ -3984,6 +3984,42 @@ def test_editor_save_refreshes_browse_tab(tmp_path):
     assert all(p.name != "test.py" for _, p, _, _, _ in b.entries)
 
 
+def test_last_cmd_echo_above_live_prompt():
+    """Verify the last executed command is echoed dimmed right above the live prompt (max 2 lines)."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+
+    df = pl.DataFrame({"a": [1]})
+    st = _ExploreState(
+        tab_names=["t1", ">"],
+        tab_frames={"t1": df, ">": pl.DataFrame()},
+        title="t1",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        shell_mode=True,
+    )
+    _exec_cmd_expr(st, "echo FIRST_CMD")
+    assert st.last_cmd_echo == (True, "echo FIRST_CMD")
+    f1, *_ = render_frame(st, 120, 26)
+    assert "echo FIRST_CMD" in _strip_ansi(f1)
+
+    # New command replaces previous echoed command (at most 1 previous + 1 live prompt)
+    _exec_cmd_expr(st, "echo SECOND_CMD")
+    assert st.last_cmd_echo == (True, "echo SECOND_CMD")
+    f2, *_ = render_frame(st, 120, 26)
+    p2 = _strip_ansi(f2)
+    assert "echo SECOND_CMD" in p2
+    assert "echo FIRST_CMD" not in p2
+
+
+
 
 
 

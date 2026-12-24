@@ -90,6 +90,7 @@ class _ExploreState:
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)
+    last_cmd_echo: tuple[bool, str] | None = None
     render_cb: Any = None
     is_tty_input: bool = False
     cmd_running: bool = False

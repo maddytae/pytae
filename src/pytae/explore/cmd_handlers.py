@@ -353,6 +353,8 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:reload`, `:drop_derived`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
     flat_expr = _flatten_pipeline_cmd(expr)
+    if flat_expr and flat_expr not in (":q", ":sh", ":pytae", "exit"):
+        st.last_cmd_echo = (st.shell_mode, flat_expr)
     if st.shell_mode:
         if flat_expr in ("exit", ":pytae"):
             st.shell_mode = False
