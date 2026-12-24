@@ -59,6 +59,10 @@ def _decode_escape_seq(seq: str) -> str:
         return "left"
     if seq in ("[Z", "[1;2Z", "[9;2u"):
         return "shift_tab"
+    if seq in ("[1;2A", "[1;3A"):
+        return "shift_up"
+    if seq in ("[1;2B", "[1;3B"):
+        return "shift_down"
     if seq in ("[5~", "[I"):
         return "page_up"
     if seq in ("[6~", "[G"):

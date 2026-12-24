@@ -90,6 +90,8 @@ class _ExploreState:
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)
+    sh_log: list[str] = field(default_factory=list)
+    sh_scroll: int = 0
     render_cb: Any = None
     is_tty_input: bool = False
     cmd_running: bool = False

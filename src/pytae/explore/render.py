@@ -550,7 +550,7 @@ def render_frame(
                 ("Ctrl+l", "Session"),
             ])
             ribbon_tail = (
-                [(":pytae", "Pytae"), ("Esc", "100% Top"), ("exit", "Exit sh")]
+                [("Ctrl+p/n", "Scroll"), (":pytae", "Pytae"), ("Esc", "100% Top"), ("exit", "Exit sh")]
                 if st.shell_mode
                 else [(":sh", "Shell"), ("Esc", "100% Top")]
             )
@@ -853,6 +853,42 @@ def render_frame(
                 n_txt = f" {sn_ln}"[:left_w]
                 left_rendered.append((f"{n_style}{n_txt.ljust(left_w)}\x1b[0m", left_w))
             notice_rows = len(split_n_lines)
+        elif st.shell_mode and st.sh_log and prompt_extra >= 2:
+            reserve_for_prompt = max(1, min(len(c_lines), 2))
+            reserve_for_notice = 2 if show_notice_below else 0
+            avail_log_rows = max(0, prompt_extra - reserve_for_prompt - reserve_for_notice)
+            if avail_log_rows > 0:
+                log_total = len(st.sh_log)
+                max_sh_scroll = max(0, log_total - avail_log_rows)
+                st.sh_scroll = max(0, min(st.sh_scroll, max_sh_scroll))
+                log_end = log_total - st.sh_scroll
+                log_start = max(0, log_end - avail_log_rows)
+                sh_show_sb = log_total > avail_log_rows and left_w > 6
+                sh_content_w = (left_w - 1) if sh_show_sb else left_w
+                if sh_show_sb:
+                    sh_sb_h = max(1, round(avail_log_rows * avail_log_rows / log_total))
+                    sh_sb_top = round(
+                        (max_sh_scroll - st.sh_scroll)
+                        * (avail_log_rows - sh_sb_h)
+                        / max(1, max_sh_scroll)
+                    )
+                else:
+                    sh_sb_h = 0
+                    sh_sb_top = 0
+                for idx_l, l_ln in enumerate(st.sh_log[log_start:log_end]):
+                    clean_ln = "".join(ch for ch in l_ln.replace("\r", "").expandtabs(4) if ch.isprintable())
+                    l_txt = f" {clean_ln}"[:sh_content_w].ljust(sh_content_w)
+                    l_style = "\x1b[1m" if l_ln.startswith("$ ") else "\x1b[0m"
+                    if sh_show_sb:
+                        sb_ch = (
+                            f"{theme.header}┃\x1b[0m"
+                            if sh_sb_top <= idx_l < sh_sb_top + sh_sb_h
+                            else f"{theme.rule}│\x1b[0m"
+                        )
+                        left_rendered.append((f"{l_style}{l_txt}\x1b[0m{sb_ch}", left_w))
+                    else:
+                        left_rendered.append((f"{l_style}{l_txt}\x1b[0m", left_w))
+                notice_rows = len(left_rendered)
         elif prompt_extra >= 2:
             left_rendered.append(("", 0))
             notice_rows = 1

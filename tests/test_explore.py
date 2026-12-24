@@ -1897,8 +1897,9 @@ def test_decode_escape_seq_csi_ss3_and_sgr_mouse():
     assert _decode_escape_seq("[Z") == "shift_tab"
     assert _decode_escape_seq("[9;2u") == "shift_tab"
 
-    # Unknown escapes (Shift+Arrows, Ctrl+Arrows, SGR mouse, etc.) are safely ignored (never close `:`)
-    assert _decode_escape_seq("[1;2A") == ""
+    assert _decode_escape_seq("[1;2A") == "shift_up"
+    assert _decode_escape_seq("[1;2B") == "shift_down"
+    # Unknown escapes (Ctrl+Arrows, SGR mouse, etc.) are safely ignored (never close `:`)
     assert _decode_escape_seq("[<65;10;5M") == ""
     assert _decode_escape_seq("[999~") == ""
     assert _decode_escape_seq("[1;5D") == ""
@@ -3090,8 +3091,12 @@ def test_explore_load_dir_glob_opts_and_sh(tmp_path):
     assert st.notice_msg == ""
 
     _exec_cmd_expr(st, "echo HELLO_FROM_SH_MODE")
-    assert "HELLO_FROM_SH_MODE" in "\n".join(st.tab_frames[">"]["output"].to_list())
+    assert "HELLO_FROM_SH_MODE" in "\n".join(st.sh_log)
+    assert st.tab_frames[">"].is_empty()  # sh> output stays in terminal, never pollutes >
     assert st.shell_mode is True
+
+    _exec_cmd_expr(st, "clear")
+    assert st.sh_log == []
 
     _exec_cmd_expr(st, "exit")
     assert st.shell_mode is False
@@ -3145,12 +3150,13 @@ def test_explore_sh_mode_single_enter_and_backslash_continuation():
     assert "\n" in st.cmd_buf
     assert st.shell_mode is True
 
-    # Single Enter executes immediately
+    # Single Enter executes immediately into sh_log (not >)
     st.cmd_buf = "echo SINGLE_ENTER_OK"
     st.cmd_cursor = len(st.cmd_buf)
     handle_cmd_key(st, "enter", noop_copy)
     assert st.cmd_buf == ""
-    assert "SINGLE_ENTER_OK" in "\n".join(st.tab_frames[">"]["output"].to_list())
+    assert "SINGLE_ENTER_OK" in "\n".join(st.sh_log)
+    assert st.tab_frames[">"].is_empty()
 
     # Single Enter on `exit` leaves sh> mode immediately
     st.cmd_buf = "exit"
@@ -3982,6 +3988,49 @@ def test_editor_save_refreshes_browse_tab(tmp_path):
     new_f.unlink()
     st.activate_tab("browse/", restore_view=True, update_target=False, clear_selection=True)
     assert all(p.name != "test.py" for _, p, _, _, _ in b.entries)
+
+
+def test_sh_log_scroll_shift_arrows_and_scrollbar():
+    """Verify Shift+Up/Down decode cleanly, scroll sh_log with clamping, and show scrollbar + ribbon hint."""
+    from pytae.explore.cmd_handlers import handle_cmd_key
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.terminal import _decode_escape_seq
+
+    assert _decode_escape_seq("[1;2A") == "shift_up"
+    assert _decode_escape_seq("[1;2B") == "shift_down"
+
+    df = pl.DataFrame({"a": [1]})
+    st = _ExploreState(
+        tab_names=["t1", ">"],
+        tab_frames={"t1": df, ">": pl.DataFrame()},
+        title="t1",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        shell_mode=True,
+        sh_log=["$ ls"] + [f"f{i}" for i in range(25)],
+    )
+    frame0, *_ = render_frame(st, 120, 26)
+    plain0 = _strip_ansi(frame0)
+    assert "Ctrl+p/n Scroll" in plain0
+    assert "┃" in plain0
+    assert "f24" in plain0
+
+    handle_cmd_key(st, "\x10", lambda _t: True)  # Ctrl+p scrolls up
+    assert st.sh_scroll == 3
+    frame1, *_ = render_frame(st, 120, 26)
+    assert "f21" in _strip_ansi(frame1)
+    assert "f24" not in _strip_ansi(frame1)
+
+    handle_cmd_key(st, "\x0e", lambda _t: True)  # Ctrl+n scrolls down
+    assert st.sh_scroll == 0
+
 
 
 
