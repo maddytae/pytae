@@ -352,7 +352,7 @@ def render_frame(
                 browse_ansi = b_ansi
                 browse_w = b_w
                 if cycle_tabs:
-                    browse_ansi += "│"
+                    browse_ansi += "|"
                     browse_w += 1
             if cycle_tabs:
                 if st.title in cycle_tabs:
@@ -378,7 +378,7 @@ def render_frame(
                 tabs_w = browse_w
         else:
             tabs_ansi, tabs_w = "", 0
-        stats_right = f"│ {stats_tail.strip()} " if stats_tail.strip() else ""
+        stats_right = f"| {stats_tail.strip()} " if stats_tail.strip() else ""
         used_w = len(brand) + tabs_w + len(stats_right)
         if used_w > tabs_sec_w:
             trim_allow = max(0, tabs_sec_w - len(brand) - tabs_w)
