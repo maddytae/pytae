@@ -275,15 +275,8 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
     return False
 
 
-def _run_shell_streaming(
-    st: _ExploreState,
-    sh_cmd: str,
-    label: str,
-    *,
-    tmp_path: Any = None,
-    to_terminal: bool = False,
-) -> None:
-    """Run a shell command: non-blocking in interactive TTY (streams to `>` or `sh>` terminal log)."""
+def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path: Any = None) -> None:
+    """Run a shell command: non-blocking in interactive TTY so users can switch context freely."""
     if st.is_tty_input:
         if st.bg_job is not None:
             st.notice_msg = "A command is already running (Ctrl+c to cancel)"
@@ -292,28 +285,16 @@ def _run_shell_streaming(
         if handled:
             if not b_lines and not b_notice:
                 return
-            if to_terminal:
-                st.sh_log.extend(b_lines if b_lines else [b_notice])
-                if len(st.sh_log) > 2_000:
-                    st.sh_log = st.sh_log[-2_000:]
-                st.sh_scroll = 0
-                return
             sh_body = "\n".join(b_lines) if b_lines else b_notice
             st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
             return
         st.notice_msg = ""
         st.cmd_running = True
-        if not to_terminal and st.title != _OUTPUT_TAB:
+        if st.title != _OUTPUT_TAB:
             st.save_current_view()
             st.last_source_tab = st.title
             st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
-        st.bg_job = _start_bg_shell_job(
-            sh_cmd,
-            label,
-            tmp_path=tmp_path,
-            to_terminal=to_terminal,
-            log_base=len(st.sh_log),
-        )
+        st.bg_job = _start_bg_shell_job(sh_cmd, label, tmp_path=tmp_path)
         return
     on_update = None
     on_tick = None
@@ -352,15 +333,6 @@ def _run_shell_streaming(
             st.notice_msg = ""
     if not sh_lines and not sh_notice:
         return
-    if to_terminal:
-        add_lines = list(sh_lines) if sh_lines else [sh_notice]
-        if sh_lines and sh_notice:
-            add_lines.append(sh_notice)
-        st.sh_log.extend(add_lines)
-        if len(st.sh_log) > 2_000:
-            st.sh_log = st.sh_log[-2_000:]
-        st.sh_scroll = 0
-        return
     if sh_lines and sh_notice:
         sh_body = "\n".join(sh_lines)
         fin_df = _text_to_output_df(sh_body, col_name="output")
@@ -388,18 +360,10 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         if flat_expr.startswith(":"):
             if _exec_session_cmd(st, expr, flat_expr):
                 return
-        if flat_expr in ("clear", "cls"):
-            st.sh_log.clear()
-            st.sh_scroll = 0
-            return
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
-        st.sh_log.append(f"$ {flat_expr}")
-        if len(st.sh_log) > 2_000:
-            st.sh_log = st.sh_log[-2_000:]
-        st.sh_scroll = 0
         sh_cmd = flat_expr if flat_expr.startswith("!") else f"!{flat_expr}"
-        _run_shell_streaming(st, sh_cmd, flat_expr, to_terminal=True)
+        _run_shell_streaming(st, sh_cmd, flat_expr)
         return
     if _exec_session_cmd(st, expr, flat_expr):
         return
@@ -656,18 +620,10 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     return False
             st.cmd_buf = ""
             st.cmd_cursor = 0
-    elif key in ("page_up", "shift_up", "\x10"):  # PgUp / Shift+Up / Ctrl-P
-        if st.shell_mode:
-            step = 5 if key == "page_up" else 3
-            st.sh_scroll = min(max(0, len(st.sh_log) - 1), st.sh_scroll + step)
-        elif key == "page_up":
-            st.vars_scroll = max(0, st.vars_scroll - 5)
-    elif key in ("page_down", "shift_down", "\x0e"):  # PgDn / Shift+Down / Ctrl-N
-        if st.shell_mode:
-            step = 5 if key == "page_down" else 3
-            st.sh_scroll = max(0, st.sh_scroll - step)
-        elif key == "page_down":
-            st.vars_scroll += 5
+    elif key == "page_up":
+        st.vars_scroll = max(0, st.vars_scroll - 5)
+    elif key == "page_down":
+        st.vars_scroll += 5
     elif key == "up":
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
         if cur_li > 0:

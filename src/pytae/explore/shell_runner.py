@@ -228,11 +228,8 @@ def _collect_final_lines(lines: list[str], lock: threading.Lock, truncated: bool
     return final_lines
 
 
-_SH_LOG_MAX = 2_000
-
-
 class _BgShellJob:
-    """Non-blocking background shell process that streams into `>` or the `sh>` terminal log."""
+    """Non-blocking background shell process that streams into `>` while the TUI stays interactive."""
 
     def __init__(
         self,
@@ -240,16 +237,11 @@ class _BgShellJob:
         label: str,
         proc: subprocess.Popen[str],
         tmp_path: Any = None,
-        *,
-        to_terminal: bool = False,
-        log_base: int = 0,
     ) -> None:
         self.cmd = cmd
         self.label = label
         self.proc = proc
         self.tmp_path = tmp_path
-        self.to_terminal = to_terminal
-        self.log_base = log_base
         self.lock = threading.Lock()
         self.lines: list[str] = []
         self._truncated = [False]
@@ -268,17 +260,6 @@ class _BgShellJob:
             self.tmp_path = None
 
     def _write_output(self, st: Any, out_lines: list[str], *, notice: str = "") -> None:
-        if self.to_terminal:
-            add_lines = out_lines if out_lines else ([notice] if notice else [])
-            if add_lines:
-                merged = st.sh_log[: self.log_base] + add_lines
-                if len(merged) > _SH_LOG_MAX:
-                    drop = len(merged) - _SH_LOG_MAX
-                    merged = merged[drop:]
-                    self.log_base = max(0, self.log_base - drop)
-                st.sh_log = merged
-                st.sh_scroll = 0
-            return
         from .execution import _text_to_output_df
 
         body = "\n".join(out_lines) if out_lines else notice
@@ -342,24 +323,10 @@ class _BgShellJob:
         st.notice_msg = f"Cancelled: {self.cmd}"
 
 
-def _start_bg_shell_job(
-    raw_cmd: str,
-    label: str,
-    *,
-    tmp_path: Any = None,
-    to_terminal: bool = False,
-    log_base: int = 0,
-) -> _BgShellJob:
+def _start_bg_shell_job(raw_cmd: str, label: str, *, tmp_path: Any = None) -> _BgShellJob:
     """Spawn *raw_cmd* as a non-blocking streaming background shell job."""
     cmd = raw_cmd.lstrip("!").strip()
-    return _BgShellJob(
-        cmd=cmd,
-        label=label,
-        proc=_spawn_shell_proc(cmd),
-        tmp_path=tmp_path,
-        to_terminal=to_terminal,
-        log_base=log_base,
-    )
+    return _BgShellJob(cmd=cmd, label=label, proc=_spawn_shell_proc(cmd), tmp_path=tmp_path)
 
 
 def _run_shell_cmd(
