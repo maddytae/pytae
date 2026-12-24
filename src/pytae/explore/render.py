@@ -830,7 +830,12 @@ def render_frame(
         base_out_row = 1 + sum(seg.count("\n") for seg in out)
 
         notice_rows = 0
-        show_notice_below = st.cmd_mode and bool(st.notice_msg) and prompt_extra >= 3
+        show_notice_below = (
+            st.cmd_mode
+            and bool(st.notice_msg)
+            and not st.notice_msg.startswith(("-filter", "-arrange"))
+            and prompt_extra >= 3
+        )
         if (not st.cmd_mode) and st.notice_msg and prompt_extra >= 2:
             n_style = (
                 theme.error
