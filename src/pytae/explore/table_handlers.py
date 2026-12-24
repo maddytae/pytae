@@ -87,7 +87,7 @@ def handle_table_key(
         st.sel_kind = "block"
         return False
 
-    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
+    if key not in ("shift_tab", "\x0f", "\x02", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
         st.grid_cursor_visible = True
 
     if key in ("q", "Q"):
@@ -188,24 +188,15 @@ def handle_table_key(
     elif key == "[":
         if total_cols > 0:
             st.selected_col_idx = max(0, st.selected_col_idx - max(1, len(visible_cols)))
-    elif key in ("\t", "shift_tab") and real_tabs:
+    elif key == "\x04" and st.title == _OUTPUT_TAB and st.last_source_tab in st.tab_editors:
         st.save_current_view()
-        if st.title == _OUTPUT_TAB:
-            next_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
-        elif len(real_tabs) > 1:
-            r_idx_t = real_tabs.index(st.title)
-            delta = -1 if key == "shift_tab" else 1
-            next_real = real_tabs[(r_idx_t + delta) % len(real_tabs)]
-        else:
-            next_real = st.title
         st.activate_tab(
-            next_real,
+            st.last_source_tab,
             restore_view=True,
-            update_target=True,
-            hide_cursor=True,
+            update_target=False,
             clear_selection=True,
         )
-    elif key == "o":
+    elif key == "\x0f":  # Ctrl-O: switch to `>` output tab (kept for direct unit tests)
         if st.title == _OUTPUT_TAB:
             if real_tabs:
                 st.save_current_view()
@@ -631,14 +622,31 @@ def handle_table_key(
                     st.notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                 else:
                     st.notice_msg = "Clipboard unavailable"
-    elif key == "X" and st.title == _OUTPUT_TAB:
-        st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
-        st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
-        if real_tabs:
-            target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
-            st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
-        else:
-            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+    elif key == "\x18":  # Ctrl-X: close active table tab or clear `>` output tab
+        if st.title == _OUTPUT_TAB:
+            st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+            st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+            if real_tabs:
+                target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
+                st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
+            else:
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+        elif st.title in st.tab_frames:
+            closing = st.title
+            if closing in st.tab_names:
+                st.tab_names.remove(closing)
+            st.tab_frames.pop(closing, None)
+            st.py_ns.pop(closing, None)
+            st.clear_tab_meta(closing, include_formats=True, include_sources=True)
+            rem_real = st.real_tabs
+            if rem_real:
+                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+            else:
+                st.last_source_tab = _OUTPUT_TAB
+                st.cmd_target_tab = ""
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+                st.show_stats = False
         st.chunk = pl.DataFrame()
         _release_os_memory()
     if _undo_before is not None and st.snapshot_view_state(st.title) != _undo_before:

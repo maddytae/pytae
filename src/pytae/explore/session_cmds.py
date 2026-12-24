@@ -1,4 +1,4 @@
-"""Session `:` command handlers (`:tables`, `:refresh`, `:reload`, `:watch`, `:rename`, `:drop`, `:drop_derived`, `:clear_vars`, `:help`)."""
+"""Session `:` command handlers (`:tables`, `:refresh`, `:reload`, `:rename`, `:drop`, `:drop_derived`, `:clear_vars`, `:help`)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 import polars as pl
 
 from .execution import _reload_source_df, _text_to_output_df
-from .formatting import _apply_quick_filters_and_sort
+from .formatting import _apply_quick_filters_and_sort, _default_clipboard_copy
 from .state import _ExploreState
 from .terminal import _err_line, _release_os_memory
 from .themes import _OUTPUT_TAB
@@ -70,7 +70,6 @@ def _reload_one_tab(
         saved_pin_row = st.tab_pin_row.get(target_t)
         saved_view = dict(st.tab_views.get(target_t, {}))
 
-    was_watched = target_t in st.tab_watched
     st.set_tab_df(
         target_t,
         fresh_df,
@@ -81,8 +80,6 @@ def _reload_one_tab(
         activate=activate,
         clear_selection=True,
     )
-    if was_watched:
-        st.tab_watched.add(target_t)
     _sync_py_ns_table(st, target_t, fresh_df)
 
     dropped_filters = 0
@@ -148,27 +145,6 @@ def _reload_one_tab(
     dc = new_c - old_c
     keep_note = f", dropped {dropped_filters} filter(s)" if dropped_filters else ""
     return f"{prefix} '{target_t}' ({new_r:,}x{new_c}, {dr:+,}r/{dc:+,}c){keep_note}"
-
-
-def _poll_watched_tabs(st: _ExploreState, *, throttle_sec: float = 1.0) -> None:
-    """Auto-reload any watched file-linked tabs whose backing file changed on disk."""
-    for wt in list(st.tab_watched):
-        if wt not in st.tab_sources or wt not in st.tab_frames:
-            st.tab_watched.discard(wt)
-            continue
-        if not st.is_source_stale(wt, throttle_sec=throttle_sec):
-            continue
-        try:
-            st.notice_msg = _reload_one_tab(
-                st,
-                wt,
-                keep_view=True,
-                save_current=(st.title == wt),
-                activate=(st.title == wt),
-                prefix="Auto-reloaded",
-            )
-        except Exception as exc:
-            st.notice_msg = f"Reload error: '{wt}' ({_err_line(exc)})"
 
 
 def _clear_tab_view_state(st: _ExploreState, name: str) -> None:
@@ -254,7 +230,8 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
                     st.push_undo(snap, t)
             if st.title in st.tab_frames:
                 st.activate_tab(st.title, restore_view=False, update_target=False, clear_selection=True)
-            st.notice_msg = f"Reset all {len(st.real_tabs)} table(s) to original state"
+            n_tbls = len([t for t in st.real_tabs if t not in st.tab_browsers and t not in st.tab_editors])
+            st.notice_msg = f"Reset all {n_tbls} table(s) to original state"
             return True
         if arg:
             target_t = arg
@@ -274,7 +251,11 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         return True
 
     if flat_expr == ":drop_derived":
-        derived_tabs = [t for t in st.real_tabs if t not in st.tab_sources]
+        derived_tabs = [
+            t
+            for t in st.real_tabs
+            if t not in st.tab_sources and t not in st.tab_editors and t not in st.tab_browsers
+        ]
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         for d_tab in derived_tabs:
@@ -302,44 +283,6 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.notice_msg = f"Dropped {len(derived_tabs)} derived, cleared '>'"
         else:
             st.notice_msg = "No derived tables; cleared '>'"
-        return True
-
-    if flat_expr == ":watch" or flat_expr.startswith(":watch "):
-        arg = flat_expr[len(":watch") :].strip()
-        if not st.cmd_history or st.cmd_history[-1] != expr:
-            st.cmd_history.append(expr)
-        if arg == "off":
-            n_off = len(st.tab_watched)
-            st.tab_watched.clear()
-            st.notice_msg = f"Stopped watching {n_off} table(s)" if n_off else "No tables watched"
-            return True
-        if arg == "*":
-            linked_tabs = [t for t in st.real_tabs if t in st.tab_sources]
-            if not linked_tabs:
-                st.notice_msg = "No file-linked tables to watch"
-                return True
-            for t in linked_tabs:
-                st.tab_watched.add(t)
-                st.record_source_stat(t)
-            st.notice_msg = f"Watching {len(linked_tabs)} table(s)"
-            return True
-        if arg:
-            target_t = arg
-            if target_t == _OUTPUT_TAB or target_t not in st.tab_frames:
-                raise ValueError(f"Unknown table '{target_t}'")
-        else:
-            target_t = st.title if st.title != _OUTPUT_TAB else st.cmd_target_tab
-            if not target_t or target_t not in st.tab_frames:
-                raise ValueError("No table to watch")
-        if target_t not in st.tab_sources:
-            raise ValueError(f"'{target_t}' is not linked to a file (use :tables to see file-linked tables)")
-        if target_t in st.tab_watched:
-            st.tab_watched.discard(target_t)
-            st.notice_msg = f"Watch OFF for '{target_t}'"
-        else:
-            st.tab_watched.add(target_t)
-            st.record_source_stat(target_t)
-            st.notice_msg = f"Watch ON for '{target_t}'"
         return True
 
     if flat_expr == ":reload" or flat_expr.startswith(":reload "):
@@ -425,19 +368,17 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.tab_cmds,
             st.tab_sources,
             st.tab_source_opts,
-            st.tab_source_stats,
-            st.tab_source_stat_checked,
-            st.tab_source_stale,
             st.tab_undo,
+            st.tab_editors,
+            st.tab_browsers,
         )
         for mapping in tab_dicts:
             if old_t in mapping:
                 mapping[new_t] = mapping.pop(old_t)
         if old_t in st.py_ns:
             st.py_ns[new_t] = st.py_ns.pop(old_t)
-        if old_t in st.tab_watched:
-            st.tab_watched.discard(old_t)
-            st.tab_watched.add(new_t)
+        if st.last_editor_tab == old_t:
+            st.last_editor_tab = new_t
         if st.title == old_t:
             st.title = new_t
         if st.last_source_tab == old_t:
@@ -458,10 +399,30 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
                 if _OUTPUT_TAB not in seen_drop:
                     seen_drop.append(_OUTPUT_TAB)
                 continue
-            if t_arg not in st.tab_frames:
-                raise ValueError(f"Unknown table '{t_arg}'")
-            if t_arg not in seen_drop:
-                seen_drop.append(t_arg)
+            if t_arg in st.tab_frames:
+                if t_arg not in seen_drop:
+                    seen_drop.append(t_arg)
+                continue
+            if t_arg == "tables":
+                for t_k in [t for t in st.real_tabs if t not in st.tab_editors and t not in st.tab_browsers]:
+                    if t_k not in seen_drop:
+                        seen_drop.append(t_k)
+                if _OUTPUT_TAB not in seen_drop:
+                    seen_drop.append(_OUTPUT_TAB)
+                continue
+            if t_arg == "editors":
+                for t_k in [t for t in st.real_tabs if t in st.tab_editors]:
+                    if t_k not in seen_drop:
+                        seen_drop.append(t_k)
+                continue
+            if t_arg == "*":
+                for t_k in [t for t in st.real_tabs if t not in st.tab_browsers]:
+                    if t_k not in seen_drop:
+                        seen_drop.append(t_k)
+                if _OUTPUT_TAB not in seen_drop:
+                    seen_drop.append(_OUTPUT_TAB)
+                continue
+            raise ValueError(f"Unknown table '{t_arg}'")
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         for t_arg in seen_drop:
@@ -474,12 +435,21 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
                 st.tab_frames.pop(t_arg, None)
                 st.py_ns.pop(t_arg, None)
                 st.clear_tab_meta(t_arg, include_formats=True, include_sources=True)
+        n_dropped = len([t for t in seen_drop if t != _OUTPUT_TAB])
+        if raw_targets and any(t in ("tables", "editors", "*") for t in raw_targets):
+            st.notice_msg = f"Dropped {n_dropped} tab(s)" if n_dropped else "No matching tabs to drop"
         st.py_ns.pop("df", None)
         rem_real = st.real_tabs
+        rem_data = [t for t in rem_real if t not in st.tab_browsers]
         if st.title not in st.tab_names or (st.title == _OUTPUT_TAB and _OUTPUT_TAB in seen_drop and rem_real):
-            if rem_real:
-                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+            if rem_data:
+                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_data else rem_data[0]
                 st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+            elif rem_real:
+                st.last_source_tab = _OUTPUT_TAB
+                st.cmd_target_tab = ""
+                st.activate_tab(rem_real[0], restore_view=True, update_target=False, clear_selection=True)
+                st.show_stats = False
             else:
                 st.last_source_tab = _OUTPUT_TAB
                 st.cmd_target_tab = ""
@@ -562,6 +532,156 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.notice_msg = f"Failed to load {failed} file(s)"
         return True
 
+    if flat_expr == ":edit" or flat_expr.startswith(":edit "):
+        from .editor import EditorBuffer, _empty_editor_frame
+
+        raw_arg = flat_expr[len(":edit") :].strip().strip("\"'")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        if not raw_arg:
+            if st.last_editor_tab and st.last_editor_tab in st.tab_editors:
+                st.activate_tab(st.last_editor_tab, restore_view=False, update_target=False, clear_selection=True)
+                st.cmd_mode = False
+                st.vars_mode = False
+                st.grid_cursor_visible = True
+                return True
+            if st.tab_editors:
+                first_ed = next(iter(st.tab_editors))
+                st.activate_tab(first_ed, restore_view=False, update_target=False, clear_selection=True)
+                st.cmd_mode = False
+                st.vars_mode = False
+                st.grid_cursor_visible = True
+                return True
+            ed_buf = EditorBuffer.new_scratch("scratch.py")
+        elif raw_arg in st.tab_editors:
+            st.activate_tab(raw_arg, restore_view=False, update_target=False, clear_selection=True)
+            st.cmd_mode = False
+            st.vars_mode = False
+            st.grid_cursor_visible = True
+            return True
+        else:
+            p = Path(os.path.expandvars(os.path.expanduser(raw_arg)))
+            ed_name = p.name or "scratch.py"
+            idx = 2
+            orig_name = ed_name
+            while ed_name in st.tab_frames and (
+                ed_name not in st.tab_editors or st.tab_editors[ed_name].path != str(p.resolve())
+            ):
+                ed_name = f"{Path(orig_name).stem}_{idx}{Path(orig_name).suffix}"
+                idx += 1
+            ed_buf = EditorBuffer.from_file(p, name=ed_name)
+            ed_buf.editing = True
+        st.save_current_view()
+        st.tab_frames[ed_buf.name] = _empty_editor_frame()
+        st.tab_editors[ed_buf.name] = ed_buf
+        st.add_real_tab(ed_buf.name)
+        st.activate_tab(ed_buf.name, restore_view=False, update_target=False, clear_selection=True)
+        st.cmd_mode = False
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+        return True
+
+    if flat_expr == ":w" or flat_expr.startswith(":w "):
+        raw_arg = flat_expr[len(":w") :].strip().strip("\"'")
+        target_ed = st.title if st.title in st.tab_editors else st.last_editor_tab
+        if not target_ed or target_ed not in st.tab_editors:
+            raise ValueError("No open editor tab to save")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        saved_p = st.tab_editors[target_ed].save(raw_arg or None)
+        for b_st in st.tab_browsers.values():
+            b_st.refresh()
+        st.notice_msg = f"Saved '{Path(saved_p).name}'"
+        return True
+
+    if flat_expr == ":y" or flat_expr.startswith(":y "):
+        arg = flat_expr[len(":y") :].strip()
+        target_ed = st.title if st.title in st.tab_editors else st.last_editor_tab
+        if not target_ed or target_ed not in st.tab_editors:
+            raise ValueError("No open editor tab to copy from")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        buf = st.tab_editors[target_ed]
+        n_lines = len(buf.lines)
+        if not arg:
+            text_out = buf.lines[buf.cursor_row]
+            label = f"Copied line {buf.cursor_row + 1}"
+        elif arg == "*":
+            text_out = buf.text
+            label = f"Copied all ({n_lines} line(s))"
+        else:
+            m_rng = re.match(r"^(\d+)(?:\s*-\s*(\d+))?$", arg)
+            if m_rng is None:
+                raise ValueError("Usage: :y [line | start-end | *]")
+            a = int(m_rng.group(1))
+            b = int(m_rng.group(2)) if m_rng.group(2) is not None else a
+            if a > b:
+                a, b = b, a
+            lo = max(1, min(a, n_lines))
+            hi = max(1, min(b, n_lines))
+            text_out = "\n".join(buf.lines[lo - 1 : hi])
+            label = f"Copied line {lo}" if lo == hi else f"Copied lines {lo}-{hi}"
+        if _default_clipboard_copy(text_out):
+            st.notice_msg = label
+        else:
+            st.notice_msg = "Clipboard unavailable"
+        return True
+
+    if flat_expr == ":run" or flat_expr.startswith(":run "):
+        from .editor import EditorBuffer, run_editor_buffer
+
+        arg = flat_expr[len(":run") :].strip().strip("\"'")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        if not arg:
+            if st.title in st.tab_editors:
+                run_editor_buffer(st, st.tab_editors[st.title])
+                return True
+            raise ValueError("Usage: :run <tab|file.py|file.sql>")
+        if arg in st.tab_editors:
+            run_editor_buffer(st, st.tab_editors[arg])
+            return True
+        p = Path(os.path.expandvars(os.path.expanduser(arg)))
+        if p.is_file():
+            run_editor_buffer(st, EditorBuffer.from_file(p))
+            return True
+        raise ValueError(f"Unknown editor tab or file: '{arg}'")
+
+    if flat_expr == ":browse":
+        from .browser import BrowserState
+        from .editor import _empty_editor_frame
+
+        target_dir = Path.cwd().resolve()
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        b_name = "browse/"
+        if b_name in st.tab_browsers:
+            b_state = st.tab_browsers[b_name]
+            b_state.root_dir = target_dir
+            b_state.cwd = target_dir
+            b_state.selected_idx = 0
+            b_state.row_offset = 0
+            b_state.refresh()
+        else:
+            b_state = BrowserState(name=b_name, cwd=target_dir, root_dir=target_dir)
+            b_state.refresh()
+            st.tab_frames[b_name] = _empty_editor_frame()
+            st.tab_browsers[b_name] = b_state
+            if b_name not in st.tab_names:
+                st.tab_names.insert(0, b_name)
+        st.save_current_view()
+        st.activate_tab(b_name, restore_view=False, update_target=False, clear_selection=True)
+        st.cmd_mode = False
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+        return True
+
+    if flat_expr == ":pytae":
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.shell_mode = False
+        return True
+
     if flat_expr == ":sh":
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
@@ -576,5 +696,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :sh, :reload [tab|*] [-keep], :refresh [tab|*], :watch [tab|*|off], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_table_color, :output_color, :help, :q)"
+        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
     )

@@ -57,7 +57,7 @@ def _decode_escape_seq(seq: str) -> str:
         return "right"
     if seq in ("[D", "OD"):
         return "left"
-    if seq in ("[Z", "[9;2u"):
+    if seq in ("[Z", "[1;2Z", "[9;2u"):
         return "shift_tab"
     if seq in ("[5~", "[I"):
         return "page_up"
@@ -70,6 +70,26 @@ def _decode_escape_seq(seq: str) -> str:
     if seq == "[3~":
         return "delete"
     return ""
+
+
+def _has_terminal_input(timeout_s: float = 0.05) -> bool:
+    """Wait up to *timeout_s* seconds for a keypress without consuming it."""
+    if sys.platform == "win32":
+        import msvcrt
+        import time
+
+        deadline = time.monotonic() + timeout_s
+        while not msvcrt.kbhit():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.005)
+        return True
+    try:
+        import select
+
+        return bool(select.select([sys.stdin.fileno()], [], [], timeout_s)[0])
+    except Exception:
+        return True
 
 
 def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
@@ -93,14 +113,23 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
         fd = sys.stdin.fileno()
         old_termios = termios.tcgetattr(fd)
         tty.setcbreak(fd, when=termios.TCSADRAIN)
-        # Disable suspend (VSUSP=Ctrl+Z, VDSUSP=Ctrl+Y), quit (VQUIT=Ctrl+\), and IEXTEN
-        # so accidental Ctrl+z / Ctrl+\ never suspend or kill the TUI, and Ctrl+y reaches it.
+        # Disable suspend (VSUSP=Ctrl+Z, VDSUSP=Ctrl+Y), quit (VQUIT=Ctrl+\), IEXTEN,
+        # and XON/XOFF flow control (IXON) so Ctrl+s reaches the editor instead of freezing output.
         raw_attrs = termios.tcgetattr(fd)
+        raw_attrs[0] &= ~getattr(termios, "IXON", 0)
         raw_attrs[3] &= ~getattr(termios, "IEXTEN", 0)
-        for cc_name in ("VDSUSP", "VSUSP", "VQUIT"):
+        vdisable = b"\x00"
+        try:
+            vd_val = os.fpathconf(fd, "PC_VDISABLE")
+            if isinstance(vd_val, int) and 0 <= vd_val <= 255:
+                vdisable = bytes([vd_val])
+        except Exception:
+            if sys.platform == "darwin":
+                vdisable = b"\xff"
+        for cc_name in ("VDSUSP", "VSUSP", "VQUIT", "VDISCARD"):
             cc_idx = getattr(termios, cc_name, None)
             if isinstance(cc_idx, int) and cc_idx < len(raw_attrs[6]):
-                raw_attrs[6][cc_idx] = b"\x00"
+                raw_attrs[6][cc_idx] = vdisable
         termios.tcsetattr(fd, termios.TCSADRAIN, raw_attrs)
 
         def _read_key() -> str:
@@ -162,16 +191,28 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
         return _read_key, _restore
 
     import msvcrt
+    import time
+
+    def _win_wait_key(timeout_s: float = 0.05) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while not msvcrt.kbhit():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.002)
+        return True
 
     def _win_read_key() -> str:
         ch = msvcrt.getch()
         if ch in (b"\x00", b"\xe0"):
+            if ch == b"\x00" and not _win_wait_key(0.02):
+                return "\x00"
             ch2 = msvcrt.getch()
             mapping = {
                 b"H": "up",
                 b"P": "down",
                 b"M": "right",
                 b"K": "left",
+                b"\x0f": "shift_tab",  # Shift+Tab scan code (0x00 0x0F) on Windows console / Git Bash
                 b"I": "page_up",
                 b"Q": "page_down",
                 b"G": "home",
@@ -179,9 +220,36 @@ def _open_terminal_reader() -> tuple[Callable[[], str], Callable[[], None]]:
                 b"S": "delete",
             }
             return mapping.get(ch2, "")
+        if ch == b"\t":
+            try:
+                import ctypes
+
+                windll = getattr(ctypes, "windll", None)
+                if windll is not None and (windll.user32.GetKeyState(0x10) & 0x8000):
+                    return "shift_tab"
+            except Exception:
+                pass
+            return "\t"
         if ch in (b"\r", b"\n"):
             return "enter"
         if ch == b"\x1b":
+            if _win_wait_key(0.05):
+                first_b = msvcrt.getch().decode("latin1", "replace")
+                if first_b == "[":
+                    seq_chars = ["["]
+                    for _ in range(24):
+                        if not _win_wait_key(0.02):
+                            break
+                        nxt = msvcrt.getch().decode("latin1", "replace")
+                        seq_chars.append(nxt)
+                        if "@" <= nxt <= "~":
+                            break
+                    seq = "".join(seq_chars)
+                elif first_b == "O" and _win_wait_key(0.02):
+                    seq = "O" + msvcrt.getch().decode("latin1", "replace")
+                else:
+                    seq = first_b
+                return _decode_escape_seq(seq)
             return "esc"
         if ch == b"\x03":
             return "ctrl_c"

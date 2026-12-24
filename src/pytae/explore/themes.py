@@ -5,36 +5,50 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 _EXCEL_MAX_ROWS = 1_048_576
 _DEFAULT_HISTORY_LIMIT = 10_000
 _OUTPUT_TAB = ">"
-_TOP_BANNER_STYLE = "\x1b[97;40m"  # crisp white text on black background
-_TAB_ACTIVE_STYLE = "\x1b[1;97;100m"  # bold bright white on clean grey pill
+_DEFAULT_BANNER_COLOR = "#2F3E46"
+_DEFAULT_BANNER_TEXT_COLOR = "#F4F6F5"
+_DEFAULT_ACTIVE_COLOR = "#00B050"
+_DEFAULT_TAB_BANNER_COLOR = "#E6EAE8"
+_DEFAULT_ACTIVE_TAB_COLOR = "#52796F"
+
+_TOP_BANNER_STYLE = "\x1b[38;2;244;246;245;48;2;47;62;70m"        # Forest & Slate base (#F4F6F5 on #2F3E46)
+_BANNER_ACTIVE_STYLE = "\x1b[1;38;2;244;246;245;48;2;0;176;80m"    # Emerald active banner (#00B050)
+_TAB_ACTIVE_STYLE = "\x1b[1;38;2;244;246;245;48;2;82;121;111m"    # Muted sage active tab pill (#52796F)
 _HEX_COLOR_RE = re.compile(r"^#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})$")
+
+
+_DEFAULT_TAB_BANNER_STYLE = "\x1b[30;48;2;230;234;232m"           # Mist grey tab row (#E6EAE8)
+_DEFAULT_TAB_BOLD_STYLE = "\x1b[1;30;48;2;230;234;232m"
 
 
 @dataclass(frozen=True)
 class _BannerStyles:
-    """ANSI style bundle for the top table banner and middle terminal/Variables banner."""
+    """ANSI style bundle for the top table banner, tab row, and bottom terminal/Session banner."""
 
     base: str
+    banner_active: str
+    tab_base: str
     tab_active: str
     tab_target: str
     tab_inactive: str
     title_bold: str
-    output_active: str = _TAB_ACTIVE_STYLE
 
 
 _DEFAULT_BANNER_STYLES = _BannerStyles(
     base=_TOP_BANNER_STYLE,
+    banner_active=_BANNER_ACTIVE_STYLE,
+    tab_base=_DEFAULT_TAB_BANNER_STYLE,
     tab_active=_TAB_ACTIVE_STYLE,
     tab_target=_TAB_ACTIVE_STYLE,
-    tab_inactive=_TOP_BANNER_STYLE,
-    title_bold="\x1b[1;97;40m",
-    output_active=_TAB_ACTIVE_STYLE,
+    tab_inactive=_DEFAULT_TAB_BANNER_STYLE,
+    title_bold=_DEFAULT_TAB_BOLD_STYLE,
 )
 
 
@@ -53,15 +67,27 @@ def _parse_hex_color(value: str) -> tuple[str, tuple[int, int, int]] | None:
 def _build_banner_styles(
     banner_color: str | None,
     banner_text_color: str | None = None,
-    active_table_color: str | None = None,
-    output_color: str | None = None,
+    active_color: str | None = None,
+    active_tab_color: str | None = None,
+    tab_banner_color: str | None = None,
 ) -> _BannerStyles:
-    """Build ANSI banner styles for optional hex ``:banner_color``, ``:banner_text_color``, ``:active_table_color``, and ``:output_color``."""
-    parsed_bg = _parse_hex_color(banner_color) if banner_color else None
-    parsed_fg = _parse_hex_color(banner_text_color) if banner_text_color else None
-    parsed_act = _parse_hex_color(active_table_color) if active_table_color else None
-    parsed_out = _parse_hex_color(output_color) if output_color else None
-    if parsed_bg is None and parsed_fg is None and parsed_act is None and parsed_out is None:
+    """Build ANSI banner styles for ``:banner_color``, ``:banner_text_color``, ``:active_color``, ``:active_tab_color``, and ``:tab_banner_color``."""
+    parsed_bg = _parse_hex_color(banner_color or _DEFAULT_BANNER_COLOR)
+    parsed_fg = (
+        _parse_hex_color(banner_text_color)
+        if banner_text_color
+        else (_parse_hex_color(_DEFAULT_BANNER_TEXT_COLOR) if banner_color is None else None)
+    )
+    parsed_act = _parse_hex_color(active_color or _DEFAULT_ACTIVE_COLOR)
+    parsed_tab = _parse_hex_color(active_tab_color or _DEFAULT_ACTIVE_TAB_COLOR)
+    parsed_tbg = _parse_hex_color(tab_banner_color or _DEFAULT_TAB_BANNER_COLOR)
+    if (
+        banner_color is None
+        and banner_text_color is None
+        and active_color is None
+        and active_tab_color is None
+        and tab_banner_color is None
+    ):
         return _DEFAULT_BANNER_STYLES
 
     if parsed_bg is not None:
@@ -118,23 +144,37 @@ def _build_banner_styles(
         pill_bg = "100"
         pill_fg = fg
 
-    regular = f"\x1b[{fg};{bg}m"
-    bold = f"\x1b[1;{fg};{bg}m"
-    active_pill = f"\x1b[1;{pill_fg};{pill_bg}m"
-    if parsed_out is not None:
-        _, (or_, og, ob) = parsed_out
-        out_is_light = (0.2126 * or_ + 0.7152 * og + 0.0722 * ob) >= 140.0
-        out_fg = fg if parsed_fg is not None else ("30" if out_is_light else "97")
-        out_pill = f"\x1b[1;{out_fg};48;2;{or_};{og};{ob}m"
+    if parsed_tab is not None:
+        _, (tr2, tg2, tb2) = parsed_tab
+        tab_bg = f"48;2;{tr2};{tg2};{tb2}"
+        tab_is_light = (0.2126 * tr2 + 0.7152 * tg2 + 0.0722 * tb2) >= 140.0
+        tab_fg = fg if parsed_fg is not None else ("30" if tab_is_light else "97")
     else:
-        out_pill = active_pill
+        tab_bg = "100"
+        tab_fg = fg
+
+    if parsed_tbg is not None:
+        _, (br, bg_g, bb) = parsed_tbg
+        t_bg = f"48;2;{br};{bg_g};{bb}"
+        t_is_light = (0.2126 * br + 0.7152 * bg_g + 0.0722 * bb) >= 140.0
+        t_fg = "30" if t_is_light else "97"
+        tab_base = f"\x1b[{t_fg};{t_bg}m"
+        tab_bold = f"\x1b[1;{t_fg};{t_bg}m"
+    else:
+        tab_base = _DEFAULT_TAB_BANNER_STYLE
+        tab_bold = _DEFAULT_TAB_BOLD_STYLE
+
+    regular = f"\x1b[{fg};{bg}m"
+    active_banner = f"\x1b[1;{pill_fg};{pill_bg}m"
+    active_tab = f"\x1b[1;{tab_fg};{tab_bg}m"
     return _BannerStyles(
         base=regular,
-        tab_active=active_pill,
-        tab_target=active_pill,
-        tab_inactive=regular,
-        title_bold=bold,
-        output_active=out_pill,
+        banner_active=active_banner,
+        tab_base=tab_base,
+        tab_active=active_tab,
+        tab_target=active_tab,
+        tab_inactive=tab_base,
+        title_bold=tab_bold,
     )
 
 
@@ -171,7 +211,7 @@ _DEFAULT_THEME = _Theme(
     dtype_sel="\x1b[0m",
     idx="\x1b[90m",
     idx_sel="\x1b[1m",
-    row_sel="\x1b[1m",
+    row_sel="\x1b[1;30;48;2;242;242;242m" if sys.platform == "win32" else "\x1b[1m",
     block_sel="\x1b[30;48;5;250m",
     rule="\x1b[90m",
     ribbon_key="\x1b[1m",
@@ -223,14 +263,17 @@ def _default_config_path() -> Path:
     return base / "config.json"
 
 
-def _load_banner_config(path: Path | None) -> tuple[str | None, str | None, str | None, str | None]:
-    """Load persisted ``(banner_color, banner_text_color, active_table_color, output_color)`` from ``config.json``."""
+def _load_banner_config(
+    path: Path | None,
+) -> tuple[str | None, str | None, str | None, str | None, str | None]:
+    """Load persisted ``(banner_color, banner_text_color, active_color, active_tab_color, tab_banner_color)`` from ``config.json``."""
     if path is None or not path.is_file():
-        return None, None, None, None
+        return None, None, None, None, None
     bg_c: str | None = None
     fg_c: str | None = None
     act_c: str | None = None
-    out_c: str | None = None
+    tab_c: str | None = None
+    tbg_c: str | None = None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
@@ -244,29 +287,35 @@ def _load_banner_config(path: Path | None) -> tuple[str | None, str | None, str 
                 parsed = _parse_hex_color(raw_fg)
                 if parsed is not None:
                     fg_c = parsed[0]
-            raw_act = data.get("active_table_color")
+            raw_act = data.get("active_color")
             if isinstance(raw_act, str):
                 parsed = _parse_hex_color(raw_act)
                 if parsed is not None:
                     act_c = parsed[0]
-            raw_out = data.get("output_color")
-            if isinstance(raw_out, str):
-                parsed = _parse_hex_color(raw_out)
+            raw_tab = data.get("active_tab_color")
+            if isinstance(raw_tab, str):
+                parsed = _parse_hex_color(raw_tab)
                 if parsed is not None:
-                    out_c = parsed[0]
+                    tab_c = parsed[0]
+            raw_tbg = data.get("tab_banner_color")
+            if isinstance(raw_tbg, str):
+                parsed = _parse_hex_color(raw_tbg)
+                if parsed is not None:
+                    tbg_c = parsed[0]
     except Exception:
         pass
-    return bg_c, fg_c, act_c, out_c
+    return bg_c, fg_c, act_c, tab_c, tbg_c
 
 
 def _save_banner_config(
     banner_color: str | None,
     banner_text_color: str | None,
-    active_table_color: str | None,
+    active_color: str | None,
     path: Path | None,
-    output_color: str | None = None,
+    active_tab_color: str | None = None,
+    tab_banner_color: str | None = None,
 ) -> None:
-    """Persist ``banner_color``, ``banner_text_color``, ``active_table_color``, and ``output_color`` atomically."""
+    """Persist banner colors atomically."""
     if path is None:
         return
     try:
@@ -281,8 +330,9 @@ def _save_banner_config(
         for k_cfg, v_cfg in (
             ("banner_color", banner_color),
             ("banner_text_color", banner_text_color),
-            ("active_table_color", active_table_color),
-            ("output_color", output_color),
+            ("active_color", active_color),
+            ("active_tab_color", active_tab_color),
+            ("tab_banner_color", tab_banner_color),
         ):
             if v_cfg:
                 data[k_cfg] = v_cfg

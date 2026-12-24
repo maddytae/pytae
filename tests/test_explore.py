@@ -7,7 +7,13 @@ import re
 import polars as pl
 import pytest
 
-from pytae.explore import _TAB_ACTIVE_STYLE, explore_dataframe
+from pytae.explore import _TAB_ACTIVE_STYLE
+from pytae.explore import explore_dataframe as _raw_explore_dataframe
+
+
+def explore_dataframe(*args, shell_mode: bool = False, **kwargs):
+    """Test helper defaulting to `pytae>` mode for existing REPL tests."""
+    return _raw_explore_dataframe(*args, shell_mode=shell_mode, **kwargs)
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -31,8 +37,8 @@ def test_tui_browser_smoke_with_keys(capsys):
     explore_dataframe(df, title="test_table", input_fn=lambda: next(keys))
     captured = capsys.readouterr()
     assert " test_table " in _strip_ansi(captured.out)
-    assert "│ (col 1/3) │ > " in _strip_ansi(captured.out)
-    assert "\x1b[97;40m > \x1b[0m" in captured.out
+    assert "| (col 1/3)  │    >    " in _strip_ansi(captured.out)
+    assert "\x1b[38;2;244;246;245;48;2;47;62;70m   >    \x1b[0m" in captured.out
     assert "Press q again to exit" in captured.out
 
 
@@ -82,12 +88,12 @@ def test_tui_browser_live_command_and_reset(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert " cmd_test " in plain_out
-    assert "│ (col 1/3) │ > " in plain_out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "| (col 1/3)  │    >    " in plain_out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert "unknown column(s): 'nonexistent_col'" in out
     assert " cmd_test " in plain_out
-    assert "│ (col 1/3) │ > " in plain_out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "| (col 1/3)  │    >    " in plain_out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert "qq\x1b[0;90m Exit" in out
 
 
@@ -216,8 +222,8 @@ def test_tui_browser_command_cursor_editing(capsys):
     out = capsys.readouterr().out
     assert '-filter "val > 20"' in out
     assert " cursor_test " in _strip_ansi(out)
-    assert "│ (col 1/2) │ > " in _strip_ansi(out)
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert "| (col 1/2)  │    >    " in _strip_ansi(out)
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_tui_browser_copy_all_and_header_aware_row_limit(capsys):
@@ -293,9 +299,9 @@ def test_tui_browser_multi_table_tabs_and_cross_table_join(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert f"{_TAB_ACTIVE_STYLE} ord \x1b[0m" in out
-    assert " ord │ cust " in plain_out
+    assert " ord | cust " in plain_out
     assert f"{_TAB_ACTIVE_STYLE} cust \x1b[0m" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert copied == ["order_id\tcid\tamt\tname\n101\t1\t50\tAlice\n102\t2\t75\tBob"]
 
 
@@ -379,7 +385,7 @@ def test_explore_close_tab_with_drop(capsys):
     out = capsys.readouterr().out
     plain_out = _strip_ansi(out)
     assert " t2 " in plain_out
-    assert "(no tables loaded)" in plain_out
+    assert "browse/" in plain_out
 
 
 def test_explore_hist_and_freq_render_in_grid(capsys):
@@ -402,7 +408,7 @@ def test_explore_hist_and_freq_render_in_grid(capsys):
     out = capsys.readouterr().out
     assert "Distribution" in out
     assert "Adelie" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_shell_bang_commands(tmp_path, capsys, monkeypatch):
@@ -446,7 +452,7 @@ def test_explore_scatter_renders_in_bottom_drawer(capsys):
     explore_dataframe(df, title="penguins", input_fn=lambda: next(keys))
     out = capsys.readouterr().out
     assert "bill_depth_mm" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_retains_out_tab_across_tab_switches(capsys):
@@ -468,11 +474,13 @@ def test_explore_retains_out_tab_across_tab_switches(capsys):
         "enter",
         "enter",
         "esc",
-        "o",      # return from [output] to t1
+        "\x0f",   # jump to [output] (already on [output], stays)
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> t1
         "a",      # copy t1 (full 3 rows)
         "\t",     # Tab cycles real tables only (t1 -> t2, skipping [output]!)
         "\t",     # t2 -> t1
-        "o",      # jump back to [output] (still retained: 2 filtered rows!)
+        "\x0f",   # jump back to [output] (still retained: 2 filtered rows!)
         "a",      # copy [output]
         ":", *":drop", "\x04", "esc",  # clear [output] (frees RAM, stays pinned, returns to t1)
         "a",      # copy t1 (full 3 rows)
@@ -544,7 +552,7 @@ def test_explore_tab_completion_enter_peek_and_slash_find(capsys):
     assert "Cell 'note'[2]:" in out
     assert "_suffix" in out
     assert copied == ["S", "target_beta"]
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_find_column_cycles_substring_matches(capsys):
@@ -609,7 +617,7 @@ def test_explore_bare_empty_launch_help_overlay_and_ram_free(capsys):
     ])
     explore_dataframe(None, title="pytae", allow_empty=True, input_fn=lambda: next(keys))
     out = capsys.readouterr().out
-    assert "(no tables loaded)" in out
+    assert "browse/" in out
     assert "Arrows / h,j,k,l" in out
     assert " p " in _strip_ansi(out)
 
@@ -626,8 +634,8 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
 
     keys = iter([
         ":",          # opens on 'ord' (target: ord)
-        "\x17",       # Ctrl+w -> table focus
-        "\t",         # Tab -> switch to 'cust' (target automatically becomes 'cust')
+        "\x17",       # Ctrl+w -> Terminal -> table focus
+        "shift_tab",  # Shift+Tab -> switch to 'cust' (target automatically becomes 'cust')
         ":",          # : -> back to pytae> terminal
         *'-filter "name == \'Bob\'"',
         "enter",
@@ -661,7 +669,7 @@ def test_explore_persistent_cmd_history_and_cap(tmp_path, capsys, monkeypatch):
     keys2 = iter([":", "up", "\x04", "esc", "q", "q"])
     explore_dataframe(df, title="h2", input_fn=lambda: next(keys2), history_path=hist_file)
     out = capsys.readouterr().out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
     # Cap enforcement via PYTAE_HISTORY_SIZE
     monkeypatch.setenv("PYTAE_HISTORY_SIZE", "3")
@@ -769,7 +777,7 @@ def test_explore_ctrl_r_history_search_and_col_paging(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "History search> filt" in out
     assert "col 1/12)" in out
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
 
 
 def test_explore_comma_pct_bps_decimal_formatting_and_wysiwyg_copy(capsys):
@@ -844,11 +852,12 @@ def test_explore_per_tab_formats_isolated(tmp_path):
     keys = iter([
         "m",   # K
         "m",   # M -> 1.50M on sales
-        "c",   # copies '1.50M'
-        "\t",  # switch to 'fees' tab
-        "c",   # 'amt' in fees must stay raw '25.0'!
-        "\t",  # switch back to 'sales'
-        "c",   # 'amt' in sales still formatted '1.50M'!
+        "c",          # copies '1.50M'
+        "shift_tab",  # switch to 'fees' tab
+        "c",          # 'amt' in fees must stay raw '25.0'!
+        "shift_tab",  # fees -> browse/
+        "shift_tab",  # browse/ -> sales
+        "c",          # 'amt' in sales still formatted '1.50M'!
         "q", "q",
     ])
     explore_dataframe(
@@ -1049,7 +1058,8 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
         "a",      # copy '>' with headers
-        "o",      # return to main tab
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1241,8 +1251,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
         "s",
         "s",      # sort val desc (30, 10)
         "a",      # copy filtered+sorted table while split is open
-        "\x17",   # Ctrl+w in table mode is a no-op (stays in table!)
-        ":",      # : -> back to pytae> with exact draft preserved!
+        ":",      # : -> back to Terminal with exact draft preserved!
         *list("B'\""),  # finish typing the command!
         "\x04",   # execute -filter "grp == 'B'" -> [out] (1 row: B, 20)
         "esc",    # close cmd pane
@@ -1254,7 +1263,7 @@ def test_explore_ctrl_w_toggles_table_and_cmd_focus_preserving_draft(capsys):
     from pytae.explore import _format_cwd_compact
 
     cwd_lbl = _format_cwd_compact(56) or "~"
-    assert f"\x1b[1;97;40m {cwd_lbl} \x1b[0m" in out  # Folder stays dark/black background (bold white when active)
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m {cwd_lbl} " in out  # Whole terminal banner gets active_color when Terminal is active
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # Active table pill uses clean grey background
     assert "\x1b[1m pytae> " in out                    # pytae> bold (adaptive fg) when terminal is active
     assert "\x1b[90m pytae> " in out                   # pytae> greyed out when table is active (Ctrl+w)
@@ -1310,14 +1319,16 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
         "\x04",          # typo starting with -h gives helpful suggestion, not 'syntax error: 0'
         "\x15",
         "esc",           # collapse 50/50 split back to 100% table view
-        "o",             # toggle from [output] back to 'k'
+        "shift_tab",     # > -> browse/
+        "shift_tab",     # browse/ -> sales
+        "shift_tab",     # sales -> k
         "a",             # copy 'k' tab (2 rows: B/20, A/30)
         "q", "q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     out = capsys.readouterr().out
     plain = _strip_ansi(out)
-    assert f"{_TAB_ACTIVE_STYLE} > \x1b[0m" in out
+    assert f"\x1b[1;38;2;244;246;245;48;2;0;176;80m   >    \x1b[0m" in out
     assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in out  # target table keeps active pill while viewing `>`
     assert "target:" not in plain
     assert "column" in plain and "dtype" in plain
@@ -1352,13 +1363,15 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
-        "shift_tab",  # switch from 'sub' to 'at_res'
+        "shift_tab",  # sub -> browse/
+        "shift_tab",  # browse/ -> sales
+        "shift_tab",  # sales -> at_res
         "a",
         "q", "q",
     ])
     explore_dataframe(df, title="sales", input_fn=lambda: next(keys), clipboard_fn=_mock_copy)
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│  Variables" in plain
+    assert " Session " in plain
     assert "sales" in plain and "3x2" in plain
     assert "sub" in plain and "2x2" in plain
     assert "at_res" in plain and "1x2" in plain
@@ -1534,8 +1547,8 @@ def test_variables_pane_lines_and_tab_bar_ansi_rendering():
     bar_term_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 0, theme, max_chars=80, pane_focused=False
     )
-    assert f"{_TAB_ACTIVE_STYLE} sales \x1b[0m" in bar_term_focus
-    assert "\x1b[97;40m > \x1b[0m" in bar_table_focus
+    assert "\x1b[1;30;48;2;230;234;232m sales \x1b[0m" in bar_term_focus  # bold text without competing active pill when unfocused
+    assert "\x1b[30;48;2;230;234;232m > \x1b[0m" in bar_table_focus
     bar_out_focus, _ = _format_tab_bar_ansi(
         ["sales", _OUTPUT_TAB], 1, theme, max_chars=80, pane_focused=True
     )
@@ -1562,12 +1575,12 @@ def test_explore_py_del_variable_and_at_var_inspect_types(capsys):
         "\x04",
         *list("@x"),
         "\x04",
-        "\x17",  # Ctrl+w -> table focus on `>`
+        "\x0f",  # Ctrl+o -> focus `>` output tab
         "a",     # copy 'abc'
         ":",     # : -> back to terminal
         *list("@d"),
         "\x04",
-        "\x17",
+        "\x0f",
         "a",     # copy key/value table
         ":",     # : -> back to terminal
         *list("%py del x"),
@@ -1601,7 +1614,8 @@ def test_explore_i_two_tap_freq_and_hist_breakdown(capsys):
         "i",      # 1st tap: inline stats drawer on 'species'
         "i",      # 2nd tap: freq breakdown -> [output]
         "a",      # copy freq table
-        "o",      # toggle back to 'penguins'
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> penguins
         "right",  # move to numeric 'mass'
         "i",      # 1st tap: inline stats drawer on 'mass'
         "i",      # 2nd tap: hist breakdown -> [output]
@@ -1671,7 +1685,7 @@ def test_explore_drop_tabs_and_clear_output_tab(capsys):
         input_fn=lambda: next(keys),
     )
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "(no tables loaded)" in plain
+    assert "browse/" in plain
     assert "No table loaded yet" in plain
 
 
@@ -1689,13 +1703,16 @@ def test_explore_tab_view_state_persistence_across_switches():
         "f",          # on t1: filter grp == 'A' (2 rows: 10, 30)
         "down",       # row 1 ('A', 30)
         "right",      # col 1 ('val' = 30)
-        "\t",         # switch to t2
+        "shift_tab",  # switch to t2
         "down",       # row 1 ('LA')
         "down",       # row 2 ('CHI')
-        "o",          # switch to [output]
-        "o",          # toggle back to t2 (should still be at 'CHI'!)
+        "\x0f",       # switch to [output]
+        "shift_tab",  # > -> browse/
+        "shift_tab",  # browse/ -> t1
+        "shift_tab",  # t1 -> t2 (should still be at 'CHI'!)
         "c",          # copy focused cell on t2 -> 'CHI'
-        "shift_tab",  # switch back to t1 (should still be filtered & on '30'!)
+        "shift_tab",  # t2 -> browse/
+        "shift_tab",  # browse/ -> t1 (should still be filtered & on '30'!)
         "c",          # copy focused cell on t1 -> '30'
         "a",          # copy filtered t1 -> 2 rows only
         "q", "q",
@@ -1728,7 +1745,7 @@ def test_explore_narrow_terminal_hides_variables_pane_gracefully(capsys, monkeyp
     ])
     explore_dataframe(df, title="narrow", input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "│  Variables" not in plain
+    assert " Session " not in plain
     assert "42" in plain
 
 
@@ -1790,7 +1807,7 @@ def test_explore_batch1_bug_regressions(capsys):
         "\x15",
         *list('-sql "SELECT a FROM df WHERE a = \'world\'"'),
         "\x04",   # single-tab -sql sees 'df' by name!
-        "\x17",
+        "\x0f",
         "a",
         ":",
         *list("%py df = df.head(1)"),
@@ -2188,32 +2205,29 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     df = pl.DataFrame({"a": [1, 2, 3]})
     cfg = tmp_path / "config.json"
 
-    # 1. Set bright green '#54B949', override text color to '#FFFFFF', active pill '#2B5B84', output pill '#E07A5F'
+    # 1. Set bright green '#54B949', override text color to '#FFFFFF', active pill '#2B5B84'
     keys1 = iter([
         ":",
         *":banner_color='#54B949'", "enter", "enter",
         *":banner_text_color='#FFFFFF'", "enter", "enter",
-        *":active_table_color='#2B5B84'", "enter", "enter",
-        *":output_color='#E07A5F'", "enter", "enter",
+        *":active_color='#2B5B84'", "enter", "enter",
         "esc", "q", "q",
     ])
     explore_dataframe(df, title="t1", input_fn=lambda: next(keys1), config_path=cfg)
     out1 = capsys.readouterr().out
     assert "\x1b[30;48;2;84;185;73m" in out1
-    assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m t1 \x1b[0m" in out1  # active pill #2B5B84
-    assert "\x1b[1;38;2;255;255;255;48;2;224;122;95m > \x1b[0m" in out1  # output pill #E07A5F always active
+    assert "\x1b[1;38;2;255;255;255;48;2;43;91;132m" in out1  # active section banner #2B5B84
+    assert "\x1b[1;38;2;255;255;255;48;2;82;121;111m t1 \x1b[0m" in out1   # active tab pill default sage #52796F
     assert cfg.is_file()
     cfg_txt = cfg.read_text(encoding="utf-8")
     assert "#54B949" in cfg_txt
     assert "#FFFFFF" in cfg_txt
     assert "#2B5B84" in cfg_txt
-    assert "#E07A5F" in cfg_txt
 
-    # 2. Next session reloads all four automatically, then resets them
+    # 2. Next session reloads all three automatically, then resets them
     keys2 = iter([
         ":",
-        *":output_color = default", "enter", "enter",
-        *":active_table_color = default", "enter", "enter",
+        *":active_color = default", "enter", "enter",
         *":banner_text_color = default", "enter", "enter",
         *":banner_color = '#1E3A5F'", "enter", "enter",
         *":banner_color = 'nope'", "enter", "enter",
@@ -2227,14 +2241,14 @@ def test_explore_banner_color_set_persist_and_reset(capsys, tmp_path):
     out2 = capsys.readouterr().out
     assert "\x1b[38;2;255;255;255;48;2;84;185;73m" in out2  # loaded from config.json
     assert "\x1b[97;48;2;30;58;95m" in out2                 # dark bg -> auto bright white fg
-    assert "\x1b[38;2;84;185;73;40m" in out2                # text-only tint on default black bg
+    assert "\x1b[38;2;84;185;73;48;2;47;62;70m" in out2  # text-only tint on default Forest & Slate bg
     assert "Invalid banner_color" in _strip_ansi(out2)
-    assert "\x1b[97;40m" in out2                            # reverted to default black banner
+    assert "\x1b[38;2;244;246;245;48;2;47;62;70m" in out2  # reverted to default Forest & Slate banner
     assert "Banner color" not in _strip_ansi(out2)
     cfg_after = cfg.read_text(encoding="utf-8")
     assert "banner_color" not in cfg_after
     assert "banner_text_color" not in cfg_after
-    assert "active_table_color" not in cfg_after
+    assert "active_color" not in cfg_after
 
 
 def test_shell_history_command_reads_histfile(tmp_path, monkeypatch):
@@ -2259,7 +2273,7 @@ def test_output_tab_clears_stale_formats_on_new_command(capsys):
     keys = iter([
         ":",
         *"!echo hello_first", "enter", "enter",
-        "\x17",  # focus table (`>`)
+        "\x0f",  # focus output tab (`>`)
         "t",     # toggle UPPER on `output` col
         ":",
         *"!echo hello_second", "enter", "enter",
@@ -2297,8 +2311,10 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *f'sales = "{sales_csv}" -opts "sep=;"', "enter", "enter",
         *"df = sales -head 1", "enter", "enter",
         *"%py cutoff = 50", "enter", "enter",
-        "\x17",          # focus Table (`df`)
-        "shift_tab",     # switch to `sales`
+        "\x17",  # focus Table (`df`)
+        "shift_tab",     # df -> browse/
+        "shift_tab",     # browse/ -> pytae
+        "shift_tab",     # pytae -> sales
         "s",             # sort `sales` -> marks `sales*`
         ":",
         *":tables", "enter", "enter",
@@ -2357,7 +2373,7 @@ def test_explore_refresh_all_keeps_derived_and_output_without_reloading(capsys, 
         ":",
         *f'sales = "{sales_csv}"', "enter", "enter",
         *"derived = sales -head 1", "enter", "enter",
-        "\x17",       # focus Table (`derived`)
+        "\x17",  # focus Table (`derived`)
         "s",          # sort `derived`
         "shift_tab",  # switch to `sales`
         "s",          # sort `sales` -> marks `sales*`
@@ -2431,9 +2447,8 @@ def test_explore_rename_drop_and_help_commands(capsys, tmp_path):
     assert "file_path" in plain
     assert ":reload [tab|*] [-keep]" in plain
     assert ":refresh [tab|*] / 0" in plain
-    assert ":watch [tab|*|off]" in plain
     assert ":rename [old] <new>" in plain
-    assert ":drop [tab ...]" in plain
+    assert ":drop [tab|tables|editors|*]" in plain
 
 
 def test_explore_tables_full_width_and_left_truncate_on_narrow_term(capsys, tmp_path, monkeypatch):
@@ -2476,17 +2491,18 @@ def test_explore_X_clears_output_only_and_elastic_variables_width(capsys, monkey
         lambda fallback=(80, 24): os.terminal_size((180, 30)),
     )
     keys = iter([
-        "X",                        # on real table -> must NOT close `long_name`!
         ":", *"-head 1", "\x04",    # populate `>`
         "esc",                      # focus `>` in table mode
-        "X",                        # on `>` -> clears `>` and returns to `long_name`
+        "\x18",                     # on `>` -> clears `>` and returns to `long_name`
         ":",                        # reopen split to render Variables pane
-        "esc", "q", "q",
+        "esc",
+        "\x18",                     # on `long_name` -> closes `long_name`
+        "q", "q",
     ])
     explore_dataframe({long_name: df_long}, input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
+    assert "browse/" in plain
     assert long_name in plain
-    assert "(no tables loaded)" not in plain
 
 
 def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
@@ -2496,7 +2512,7 @@ def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
     from pytae.explore.execution import _complete_cmd_token
 
     # 1. `:` Tab completion (commands + file-linked arg filtering for :reload vs :drop)
-    buf, cur, _ = _complete_cmd_token(":tab", 4, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
+    buf, cur, _ = _complete_cmd_token(":tabl", 5, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
     assert (buf, cur) == (":tables", 7)
     buf2, cur2, _ = _complete_cmd_token(":reload s", 9, ["a"], ["sales", "derived", ">"], file_linked_tabs=["sales"])
     assert (buf2, cur2) == (":reload sales", 13)
@@ -2515,7 +2531,7 @@ def test_colon_tab_completion_clip_import_and_P_pin(capsys, monkeypatch):
         "pytae.explore.execution._read_clipboard_df",
         lambda: pl.DataFrame({"k": [1, 2], "v": [10, 20]}),
     )
-    keys_clip = iter([*"pasted = clip", "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
+    keys_clip = iter([":", *"pasted = clip", "enter", "enter", *":tables", "enter", "enter", "esc", "q", "q"])
     explore_dataframe(None, allow_empty=True, input_fn=lambda: next(keys_clip))
     plain_clip = _strip_ansi(capsys.readouterr().out)
     assert "pasted" in plain_clip
@@ -2616,14 +2632,14 @@ def test_explore_variables_pane_scrolls_with_pgup_pgdn(capsys, monkeypatch):
     many_tables = {f"tbl_{i:02d}": pl.DataFrame({"a": [i]}) for i in range(1, 16)}
     keys = iter([
         ":",
-        "page_down", "page_down",  # scroll Variables down to reveal tbl_15
-        "page_up",                 # scroll back up
+        "page_down", "page_down", "page_down",  # scroll Variables down to reveal tbl_15
+        "page_up",                              # scroll back up
         "esc", "q", "q",
     ])
     explore_dataframe(many_tables, input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
-    assert "Variables (1-" in plain
-    assert "/15)" in plain
+    assert "Session (1-" in plain
+    assert "/17)" in plain
     assert "tbl_15" in plain
 
 
@@ -2643,8 +2659,8 @@ def test_explore_ctrl_l_variables_focus_scroll_and_enter(capsys, monkeypatch):
         "end",         # jump to last entry (`secret`)
         "enter",       # inspect `secret` in `>`
         "\x0c",        # Ctrl+l -> back to Variables
-        "home",        # jump to `tbl_01`
-        "down", "down",  # move to `tbl_03`
+        "home",        # jump to `browse/`
+        "down", "down", "down",  # move to `tbl_03`
         "enter",       # open `tbl_03` (val == 300)
         "esc", "q", "q",
     ])
@@ -2701,7 +2717,7 @@ def test_multiline_filter_sort_notice_and_left_truncated_ctrl_y(capsys, monkeypa
         "right",
         "s", "s", # sort body_mass_grams desc -> spills onto 2+ lines at 60 cols
         ":",      # open split
-        "\x17",   # Ctrl+w -> table focus with split open (should also spill cleanly!)
+        "\x17",  # Ctrl+w -> table focus with split open (should also spill cleanly!)
         "\x19",   # Ctrl+y copies FULL command, shows 1-line left-truncated notice
         "esc",    # close split
         "q", "q",
@@ -2790,7 +2806,7 @@ def test_explore_reload_delta_keep_view_and_drop_derived(capsys, tmp_path):
         *f'sales = "{sales_csv}"', "enter", "enter",
         *"derived = sales -head 1", "enter", "enter",
         *"%py cutoff = 99", "enter", "enter",
-        "\x17",       # focus table (`derived`)
+        "\x17",  # focus table (`derived`)
         "shift_tab",  # switch to `sales`
         "s",          # sort `sales` (marks `sales*`)
         ":",
@@ -2829,46 +2845,6 @@ def test_explore_reload_delta_keep_view_and_drop_derived(capsys, tmp_path):
     assert "Reloaded 1 (+1r/+0c)" in plain
 
 
-def test_explore_stale_file_indicator(tmp_path):
-    """Verify is_source_stale() flags changed backing files and tab_marker() returns '!', '*', or '*!'."""
-    from pytae.explore.state import _ExploreState
-
-    csv_f = tmp_path / "sales.csv"
-    csv_f.write_text("a,b\n1,2\n", encoding="utf-8")
-    df = pl.read_csv(csv_f)
-    st = _ExploreState(
-        tab_names=["sales", ">"],
-        tab_frames={"sales": df, ">": pl.DataFrame()},
-        title="sales",
-        active_tab_idx=0,
-        raw_df=df,
-        display_df=df,
-        last_source_tab="sales",
-        cmd_target_tab="sales",
-        cmd_mode=False,
-        cmd_pane_open=False,
-        cmd_history=[],
-        tab_sources={"sales": str(csv_f)},
-    )
-    st.record_source_stat("sales")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
-    assert st.tab_marker("sales") == ""
-
-    # Mutate file size/mtime on disk
-    csv_f.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is True
-    assert st.tab_marker("sales") == "!"
-
-    # Add a view modification -> `*!`
-    st.tab_sorts["sales"] = [("a", False)]
-    assert st.tab_marker("sales") == "*!"
-
-    # Re-record after reload -> clears `!`, keeps `*`
-    st.record_source_stat("sales")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
-    assert st.tab_marker("sales") == "*"
-
-
 def test_explore_reload_keep_drops_removed_col_filter(capsys, tmp_path):
     """Verify :reload -keep drops filters on removed columns while keeping surviving sorts/formats."""
     csv_f = tmp_path / "t.csv"
@@ -2904,19 +2880,17 @@ def test_explore_reload_keep_drops_removed_col_filter(capsys, tmp_path):
     assert "Reloaded 't' (2x2, +0r/+0c), dropped 1 filter(s)" in plain
 
 
-def test_explore_watch_toggle_and_auto_reload(tmp_path):
-    """Verify :watch enables/disables auto-reload, preserves view/sorts on change, and rejects derived tables."""
+def test_explore_refresh_resets_view_state(tmp_path):
+    """Verify :refresh resets active table view state without reloading."""
     from pytae.explore.cmd_handlers import _exec_cmd_expr
-    from pytae.explore.session_cmds import _poll_watched_tabs
     from pytae.explore.state import _ExploreState
 
     csv_f = tmp_path / "sales.csv"
     csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
     df = pl.read_csv(csv_f)
-    derived_df = df.head(1)
     st = _ExploreState(
-        tab_names=["sales", "d", ">"],
-        tab_frames={"sales": df, "d": derived_df, ">": pl.DataFrame()},
+        tab_names=["sales", ">"],
+        tab_frames={"sales": df, ">": pl.DataFrame()},
         title="sales",
         active_tab_idx=0,
         raw_df=df,
@@ -2928,41 +2902,11 @@ def test_explore_watch_toggle_and_auto_reload(tmp_path):
         cmd_history=[],
         tab_sources={"sales": str(csv_f)},
     )
-    st.record_source_stat("sales")
     st.tab_sorts["sales"] = [("amt", True)]
-
-    _exec_cmd_expr(st, ":watch sales")
-    assert "sales" in st.tab_watched
-    assert st.notice_msg == "Watch ON for 'sales'"
-
-    # Modify file on disk -> poll auto-reloads with -keep
-    csv_f.write_text("id,amt\n1,10\n2,20\n3,30\n", encoding="utf-8")
-    _poll_watched_tabs(st, throttle_sec=0.0)
-    assert st.tab_frames["sales"].shape == (3, 2)
-    assert st.tab_sorts["sales"] == [("amt", True)]
-    assert "Auto-reloaded 'sales' (3x2, +1r/+0c)" in st.notice_msg
-    assert "sales" in st.tab_watched
-
-    # Derived table rejected
-    import pytest
-
-    with pytest.raises(ValueError, match="not linked to a file"):
-        _exec_cmd_expr(st, ":watch d")
-
-    # :watch off clears all watches
-    _exec_cmd_expr(st, ":watch off")
-    assert not st.tab_watched
-    assert st.notice_msg == "Stopped watching 1 table(s)"
-
-    # :watch * watches all file-linked tables (not derived)
-    _exec_cmd_expr(st, ":watch *")
-    assert st.tab_watched == {"sales"}
-    assert st.notice_msg == "Watching 1 table(s)"
-
-    # :refresh resets active table view state without reloading
-    st.tab_sorts["sales"] = [("amt", True)]
+    assert st.tab_marker("sales") == "*"
     _exec_cmd_expr(st, ":refresh")
     assert not st.tab_sorts.get("sales")
+    assert st.tab_marker("sales") == ""
     assert "Reset 'sales' to original state" in st.notice_msg
 
 
@@ -3065,8 +3009,8 @@ def test_explore_multitable_cli_parity_matrix():
     assert st.tab_frames[">"]["bv"].to_list() == [10, 25]
 
 
-def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
-    """Verify file paths with spaces work cleanly across :tables, :reload, and stale detection."""
+def test_explore_spaced_path_tables_and_reload(tmp_path):
+    """Verify file paths with spaces work cleanly across :tables and :reload."""
     from pytae.explore.cmd_handlers import _exec_cmd_expr
     from pytae.explore.state import _ExploreState
 
@@ -3089,17 +3033,13 @@ def test_explore_spaced_path_tables_reload_and_stale(tmp_path):
         cmd_history=[],
         tab_sources={"sales": str(csv_f)},
     )
-    st.record_source_stat("sales")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
 
     _exec_cmd_expr(st, ":tables")
     assert str(csv_f) in st.tab_frames[">"]["file_path"].to_list()
 
     csv_f.write_text("id,amt\n1,10\n2,20\n", encoding="utf-8")
-    assert st.is_source_stale("sales", throttle_sec=0.0) is True
     _exec_cmd_expr(st, ":reload sales")
     assert st.tab_frames["sales"].shape == (2, 2)
-    assert st.is_source_stale("sales", throttle_sec=0.0) is False
 
 
 def test_explore_load_dir_glob_opts_and_sh(tmp_path):
@@ -3276,6 +3216,776 @@ def test_explore_table_undo_u_and_UD_paging():
     assert not st.tab_sorts.get("sales")
     handle_table_key(st, "u", **kw)
     assert st.tab_sorts["sales"] == [("grp", False)]
+
+
+def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
+    """Verify :edit opens a script tab with line numbers, auto-indent, Ctrl+s save, F5/:run, and * dirty marker."""
+    from pytae.explore.editor import handle_editor_key, render_editor_viewport
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    sales = pl.DataFrame({"id": [1, 2], "amt": [10, 20]})
+    st = _ExploreState(
+        tab_names=["sales", ">"],
+        tab_frames={"sales": sales, ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=sales,
+        display_df=sales,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+    )
+
+    script_p = tmp_path / "calc.py"
+    _exec_session_cmd(st, f':edit "{script_p}"', f':edit "{script_p}"')
+    assert st.title == "calc.py"
+    assert st.is_editor_tab("calc.py")
+    assert st.cmd_mode is False
+    assert st.cmd_target_tab == "sales"  # stays pointing at data table
+
+    buf = st.tab_editors["calc.py"]
+    for ch in "def f():":
+        handle_editor_key(st, buf, ch, 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.lines == ["def f():", "    "]
+    assert buf.cursor_col == 4
+    assert st.tab_marker("calc.py") == "*"
+
+    for ch in "return 1":
+        handle_editor_key(st, buf, ch, 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.lines[2] == ""  # dedented after return
+
+    # Ctrl+s saves and clears dirty marker
+    handle_editor_key(st, buf, "\x13", 10)
+    assert script_p.exists()
+    assert st.tab_marker("calc.py") == ""
+
+    # Ctrl+a copies all pure code without line numbers or │ gutter
+    copied_ed: list[str] = []
+    handle_editor_key(st, buf, "\x01", 10, copy_fn=lambda txt: (copied_ed.append(txt), True)[1])
+    assert copied_ed == [buf.text]
+    assert "│" not in copied_ed[0]
+
+    # Render shows line numbers & syntax highlighting (ON by default)
+    ed_lines, cur_seq = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True, show_line_numbers=True)
+    plain = _strip_ansi("\n".join(ed_lines))
+    assert "  1 │ def f():" in plain
+    assert "  2 │     return 1" in plain
+    assert "\x1b[" in cur_seq
+
+    # Ctrl+n toggles gutter off/on so OS mouse drag grabs pure code
+    handle_editor_key(st, buf, "\x0e", 10)
+    assert st.editor_line_numbers is False
+    ed_no_num, _ = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True, show_line_numbers=False)
+    plain_no_num = _strip_ansi("\n".join(ed_no_num))
+    assert "│" not in plain_no_num
+    assert plain_no_num.startswith("def f():")
+    handle_editor_key(st, buf, "\x0e", 10)
+    assert st.editor_line_numbers is True
+
+    # :y [line | start-end | *] copies pure code lines
+    yanked: list[str] = []
+    import pytae.explore.session_cmds as _sc
+
+    orig_copy = _sc._default_clipboard_copy
+    _sc._default_clipboard_copy = lambda txt: (yanked.append(txt), True)[1]
+    try:
+        buf.lines = ["line1", "line2", "line3"]
+        buf.cursor_row = 1
+        _exec_session_cmd(st, ":y", ":y")
+        assert yanked[-1] == "line2"
+        _exec_session_cmd(st, ":y 1-2", ":y 1-2")
+        assert yanked[-1] == "line1\nline2"
+        _exec_session_cmd(st, ":y 3", ":y 3")
+        assert yanked[-1] == "line3"
+        _exec_session_cmd(st, ":y *", ":y *")
+        assert yanked[-1] == "line1\nline2\nline3"
+    finally:
+        _sc._default_clipboard_copy = orig_copy
+
+    # Execute `.py` via subprocess runner: handles `if __name__ == '__main__'`, `argparse`, `sys.exit(0)`, no `py_ns` leak
+    buf.lines = [
+        "import argparse, sys",
+        "if __name__ == '__main__':",
+        "    argparse.ArgumentParser().parse_args()",
+        "    for i in range(3):",
+        "        print(f'row_{i}')",
+        "    sys.exit(0)",
+    ]
+    buf.dirty = True
+    handle_editor_key(st, buf, "f5", 10)
+    assert st.title == ">"
+    assert st.tab_frames[">"]["output"].to_list() == ["row_0", "row_1", "row_2"]
+    assert "i" not in st.py_ns
+
+    # Ctrl+o from editor -> `>` -> Ctrl+o returns to the exact editor tab
+    from pytae.explore.table_handlers import handle_table_key
+
+    handle_editor_key(st, buf, "\x0f", 10)
+    assert st.title == ">"
+    handle_table_key(
+        st, "\x0f",
+        visible_data_rows=5, visible_cols=2, max_row_offset=0, max_notice_lines=1,
+        term_w=100, term_h=24, copy_fn=lambda _: True, max_copy_rows=100,
+    )
+    assert st.title == "calc.py"
+
+    # Ctrl+d in `>` also jumps right back to the editor tab it was run from
+    handle_editor_key(st, buf, "\x0f", 10)
+    assert st.title == ">"
+    handle_table_key(
+        st, "\x04",
+        visible_data_rows=5, visible_cols=2, max_row_offset=0, max_notice_lines=1,
+        term_w=100, term_h=24, copy_fn=lambda _: True, max_copy_rows=100,
+    )
+    assert st.title == "calc.py"
+
+    # :run also works directly by tab name
+    _exec_session_cmd(st, ":run calc.py", ":run calc.py")
+    assert st.title == ">"
+    assert st.tab_frames[">"]["output"].to_list() == ["row_0", "row_1", "row_2"]
+
+    # :drop removes the editor tab cleanly
+    _exec_session_cmd(st, ":drop calc.py", ":drop calc.py")
+    assert not st.is_editor_tab("calc.py")
+    assert "calc.py" not in st.tab_frames
+
+    # Bare :edit creates scratch.py when none open, returns to last_editor_tab when open, and :w saves it
+    _exec_session_cmd(st, ":edit", ":edit")
+    assert st.title == "scratch.py"
+    st.tab_editors["scratch.py"].lines = ["x = 42"]
+    st.tab_editors["scratch.py"].dirty = True
+    st.activate_tab("sales", restore_view=True, update_target=True)
+    _exec_session_cmd(st, ":edit", ":edit")
+    assert st.title == "scratch.py"
+    saved_out = tmp_path / "saved_scratch.py"
+    _exec_session_cmd(st, f':w "{saved_out}"', f':w "{saved_out}"')
+    assert saved_out.exists() and saved_out.read_text(encoding="utf-8").strip() == "x = 42"
+    assert st.tab_marker("scratch.py") == ""
+
+
+def test_explore_browse_folder_browser_tab(tmp_path, monkeypatch):
+    """Verify :browse renders inline expandable tree jailed to cwd, supports collapse/0/dotfiles/open/Ctrl+b/Ctrl+x."""
+    from pytae.explore.browser import handle_browser_key, render_browser_viewport, toggle_browse_tab
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    sub = tmp_path / "sub"
+    deep = sub / "deep"
+    deep.mkdir(parents=True)
+    (sub / "data.csv").write_text("k,v\n1,10\n2,20\n", encoding="utf-8")
+    (tmp_path / "script.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".secret").write_text("hidden\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    st = _ExploreState(
+        tab_names=[">"],
+        tab_frames={">": pl.DataFrame()},
+        title=">",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=">",
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+    )
+    _exec_session_cmd(st, ":browse", ":browse")
+    assert st.title == "browse/"
+    assert st.is_browser_tab("browse/")
+    b = st.tab_browsers["browse/"]
+    labels = [e[0] for e in b.entries]
+    assert "▸ sub/" in labels and "  script.py" in labels
+    assert not any(".secret" in lbl for lbl in labels)
+
+    # `.` toggles hidden dotfiles
+    handle_browser_key(st, b, ".", 10)
+    assert any(".secret" in e[0] for e in b.entries)
+    handle_browser_key(st, b, ".", 10)
+    assert not any(".secret" in e[0] for e in b.entries)
+
+    # Expand sub/ inline with Enter
+    b.selected_idx = [e[0] for e in b.entries].index("▸ sub/")
+    handle_browser_key(st, b, "enter", 10)
+    labels = [e[0] for e in b.entries]
+    assert "▾ sub/" in labels
+    assert "▸ deep/" in labels
+    assert "  data.csv" in labels
+
+    # Render shows expanded tree
+    rendered = _strip_ansi("\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True)))
+    assert "▾ sub/" in rendered and "data.csv" in rendered
+
+    # Open script.py -> opens as new editor tab; browse/ stays open
+    b.selected_idx = [e[0] for e in b.entries].index("  script.py")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "script.py" and st.is_editor_tab("script.py")
+    assert "browse/" in st.tab_browsers
+
+    # Return to browse/ -> open data.csv inside expanded sub/ as file-linked table tab
+    st.activate_tab("browse/", restore_view=True, update_target=False)
+    b.selected_idx = [e[0] for e in b.entries].index("  data.csv")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "data" and "data" in st.tab_sources
+    assert st.tab_frames["data"].shape == (2, 2)
+
+    # `0` collapses all expanded folders
+    st.activate_tab("browse/", restore_view=True, update_target=False)
+    handle_browser_key(st, b, "0", 10)
+    assert not b.expanded
+    assert "▸ sub/" in [e[0] for e in b.entries]
+
+    # Expand then collapse with `left`
+    b.selected_idx = [e[0] for e in b.entries].index("▸ sub/")
+    handle_browser_key(st, b, "right", 10)
+    assert sub.resolve() in b.expanded
+    handle_browser_key(st, b, "left", 10)
+    assert sub.resolve() not in b.expanded
+
+    # Ctrl+x closes browse/ cleanly; Ctrl+b re-opens it at index 0 and toggles back
+    handle_browser_key(st, b, "\x18", 10)
+    assert not st.is_browser_tab("browse/")
+    assert "browse/" not in st.tab_names
+    toggle_browse_tab(st)
+    assert st.title == "browse/" and st.tab_names[0] == "browse/"
+    toggle_browse_tab(st)
+    assert st.title == "browse/"  # stays on browse/ (no toggling away)
+
+    # Any text file (e.g. .sh) opens in editor and runs via Ctrl+d; binary files are skipped cleanly
+    sh_f = tmp_path / "hello.sh"
+    sh_f.write_text("echo HELLO_SH_RUN\n", encoding="utf-8")
+    bin_f = tmp_path / "blob.bin"
+    bin_f.write_bytes(b"\x89PNG\x00\x00\x00")
+    toggle_browse_tab(st)
+    b = st.tab_browsers["browse/"]
+    b.refresh()
+    b.selected_idx = [e[0] for e in b.entries].index("  hello.sh")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == "hello.sh" and st.tab_editors["hello.sh"].lang == "sh"
+    from pytae.explore.editor import run_editor_buffer
+
+    run_editor_buffer(st, st.tab_editors["hello.sh"])
+    assert st.title == ">"
+    assert "HELLO_SH_RUN" in "\n".join(st.tab_frames[">"]["output"].to_list())
+
+    toggle_browse_tab(st)
+    b = st.tab_browsers["browse/"]
+    b.selected_idx = [e[0] for e in b.entries].index("  blob.bin")
+    handle_browser_key(st, b, "enter", 10)
+    assert st.title == ">" and "Binary file:" in st.notice_msg
+
+
+def test_explore_default_shell_mode_and_dynamic_prompt(capsys, tmp_path, monkeypatch):
+    """Verify default launch enters shell mode with dynamic prompt, 1x Enter runs shell, and :pytae switches."""
+    monkeypatch.chdir(tmp_path)
+    keys = iter([
+        ":",
+        *"echo SHELL_DEFAULT_OK", "enter",
+        *":pytae", "enter",
+        "esc", "q", "q",
+    ])
+    _raw_explore_dataframe(pl.DataFrame({"a": [1]}), title="t", input_fn=lambda: next(keys))
+    plain = _strip_ansi(capsys.readouterr().out)
+    assert tmp_path.name in plain
+    assert "SHELL_DEFAULT_OK" in plain
+    assert "pytae>" in plain
+
+
+def test_shell_streaming_ansi_strip_and_guards():
+    """Verify streaming updates, ANSI stripping, Ctrl+c cancel, venv guard, and interactive cmd guard."""
+    import sys
+
+    from pytae.explore.execution import _run_shell_cmd
+
+    # Venv switch guard notice
+    lines_v, notice_v = _run_shell_cmd("!deactivate")
+    assert lines_v == [] and "Switch virtualenvs before launching" in notice_v
+
+    # Interactive command guardrails
+    lines_i, notice_i = _run_shell_cmd("!vim test.py")
+    assert lines_i == [] and "Interactive command" in notice_i
+    lines_g, notice_g = _run_shell_cmd("!git commit")
+    assert lines_g == [] and "Interactive command" in notice_g
+    lines_p, notice_p = _run_shell_cmd("!python")
+    assert lines_p == [] and "Interactive command" in notice_p
+
+    # ANSI escape stripping + streaming callback
+    py_exe = sys.executable
+    seen_updates: list[list[str]] = []
+    cmd = f'!{py_exe} -c "import time; print(\'\\x1b[32mline1\\x1b[0m\'); time.sleep(0.15); print(\'line2\')"'
+    out_lines, notice_ok = _run_shell_cmd(cmd, on_update=lambda snap: seen_updates.append(snap))
+    assert notice_ok == ""
+    assert out_lines == ["line1", "line2"]
+    assert all("\x1b[" not in ln for ln in out_lines)
+
+    # Ctrl+c cancellation terminates running command cleanly
+    cancel_calls = 0
+
+    def _cancel_after_tick() -> bool:
+        nonlocal cancel_calls
+        cancel_calls += 1
+        return cancel_calls >= 3
+
+    _, notice_c = _run_shell_cmd(f'!{py_exe} -c "import time; time.sleep(10)"', check_cancel=_cancel_after_tick)
+    assert notice_c.startswith("Cancelled:")
+
+
+def test_active_color_applies_to_browse_and_output(capsys, tmp_path):
+    """Verify :active_color styles active browse/ and > tabs the same as tables and editors."""
+    cfg = tmp_path / "config.json"
+    keys = iter([
+        ":",
+        *":active_color='#2B5B84'", "enter", "enter",
+        "\x02",  # focus browse/
+        "\x0f",  # focus >
+        "q", "q",
+    ])
+    explore_dataframe(pl.DataFrame({"a": [1]}), title="t1", input_fn=lambda: next(keys), config_path=cfg)
+    out = capsys.readouterr().out
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m" in out  # active section banner #2B5B84
+    assert "\x1b[1;38;2;244;246;245;48;2;82;121;111m browse/ \x1b[0m" in out  # active tab pill default sage #52796F
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m Output \x1b[0m" in out  # active Output banner #2B5B84
+    assert "\x1b[1;38;2;244;246;245;48;2;43;91;132m   >    \x1b[0m" in out  # > cell shares Output active banner color #2B5B84
+    assert "#2B5B84" in cfg.read_text(encoding="utf-8")
+
+
+def test_sql_magic_supports_disk_file_paths_and_joins(tmp_path):
+    """Verify _run_sql_magic resolves unquoted/quoted disk file paths and joins them with open tabs."""
+    from pytae.explore.execution import _run_sql_magic
+
+    csv_f = tmp_path / "extra.csv"
+    csv_f.write_text("id,label\n1,alpha\n2,beta\n", encoding="utf-8")
+    pq_dir = tmp_path / "sub dir"
+    pq_dir.mkdir()
+    pq_f = pq_dir / "vals.parquet"
+    pl.DataFrame({"id": [1, 2], "val": [10, 20]}).write_parquet(pq_f)
+
+    # Unquoted CSV path joined with open tab + quoted parquet path with spaces
+    open_tabs = {"left_t": pl.DataFrame({"id": [1, 2], "score": [100, 200]})}
+    q_join = f"SELECT l.id, e.label, l.score FROM left_t l JOIN {csv_f} e ON l.id = e.id ORDER BY l.id"
+    res1 = _run_sql_magic(q_join, open_tabs, "left_t")
+    assert res1["label"].to_list() == ["alpha", "beta"]
+    assert res1["score"].to_list() == [100, 200]
+
+    q_pq = f"SELECT id, val FROM '{pq_f}' WHERE val > 10"
+    res2 = _run_sql_magic(q_pq, open_tabs, "left_t")
+    assert res2.to_dict(as_series=False) == {"id": [2], "val": [20]}
+
+
+def test_sniff_delimited_sep_pipe_csv_quoted_commas_and_dat(tmp_path):
+    """Verify sniff_delimited_sep detects pipe/semicolon/tab in .csv and .dat files even with quoted commas."""
+    from pytae.explore.browser import _TABULAR_EXTS
+    from pytae.readers import get_reader, sniff_delimited_sep
+
+    assert ".dat" in _TABULAR_EXTS
+
+    # .dat renamed to .csv with pipe separator and quoted commas inside values
+    p_csv = tmp_path / "renamed.csv"
+    p_csv.write_text(
+        'id|name|amt\n1|"Smith, John"|10\n2|"Doe, Jane"|20\n',
+        encoding="utf-8",
+    )
+    assert sniff_delimited_sep(p_csv) == "|"
+    df_csv = get_reader(p_csv).to_polars()
+    assert df_csv.columns == ["id", "name", "amt"]
+    assert df_csv["name"].to_list() == ["Smith, John", "Doe, Jane"]
+
+    # Real .dat file with semicolon separator
+    p_dat = tmp_path / "export.dat"
+    p_dat.write_text("a;b;c\n1;2;3\n4;5;6\n", encoding="utf-8")
+    assert sniff_delimited_sep(p_dat) == ";"
+    df_dat = get_reader(p_dat).to_polars()
+    assert df_dat.columns == ["a", "b", "c"]
+    assert df_dat.shape == (2, 3)
+
+    # Leading comment/banner line before pipe rows in .csv
+    p_hdr = tmp_path / "commented.csv"
+    p_hdr.write_text("# exported 2026-01-01, raw dump\nid|val\n1|100\n2|200\n", encoding="utf-8")
+    assert sniff_delimited_sep(p_hdr) == "|"
+
+
+def test_browser_robustness_symlink_cycle_and_refresh_preserves_selection(tmp_path):
+    """Verify BrowserState survives symlink cycles and keeps cursor on the same file across refresh()."""
+    from pytae.explore.browser import BrowserState
+
+    (tmp_path / "a.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "b.csv").write_text("x\n2\n", encoding="utf-8")
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    loop_link = sub / "back_to_root"
+    try:
+        loop_link.symlink_to(tmp_path)
+    except OSError:
+        loop_link = None
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.expanded.add(sub.resolve())
+    if loop_link is not None:
+        b.expanded.add(loop_link.resolve())
+    b.refresh()
+
+    # Select b.csv, then reveal hidden file `.hidden.csv` above it -> cursor must stay on b.csv
+    b_idx = next(i for i, (_, p, _, _, _) in enumerate(b.entries) if p.name == "b.csv")
+    b.selected_idx = b_idx
+    (tmp_path / ".hidden.csv").write_text("x\n0\n", encoding="utf-8")
+    b.show_hidden = True
+    b.refresh()
+    assert b.entries[b.selected_idx][1].name == "b.csv"
+
+
+def test_explore_drop_groups_and_wildcard(tmp_path):
+    """Verify :drop tables, :drop editors, :drop *, and exact-name-wins collision."""
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame
+    from pytae.explore.state import _ExploreState
+
+    df = pl.DataFrame({"a": [1, 2]})
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    ed = EditorBuffer(name="notes.py", path=None, lines=["x = 1"], lang="py")
+    st = _ExploreState(
+        tab_names=["browse/", "t1", "t2", "notes.py", ">"],
+        tab_frames={
+            "browse/": _empty_editor_frame(),
+            "t1": df,
+            "t2": df,
+            "notes.py": _empty_editor_frame(),
+            ">": df,
+        },
+        title="t1",
+        active_tab_idx=1,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+        tab_editors={"notes.py": ed},
+    )
+
+    # :drop tables drops t1, t2 and clears >, keeps browse/ and notes.py
+    _exec_cmd_expr(st, ":drop tables")
+    assert st.tab_names == ["browse/", "notes.py", ">"]
+    assert st.tab_frames[">"].is_empty()
+    assert st.notice_msg == "Dropped 2 tab(s)"
+
+    # :drop editors drops notes.py, keeps browse/
+    _exec_cmd_expr(st, ":drop editors")
+    assert st.tab_names == ["browse/", ">"]
+    assert st.notice_msg == "Dropped 1 tab(s)"
+
+    # :drop * drops both table and editor tabs, clears >, keeps browse/
+    st.tab_names = ["browse/", "tables", "app.py", ">"]
+    st.tab_frames["tables"] = df
+    st.tab_frames["app.py"] = _empty_editor_frame()
+    st.tab_frames[">"] = df
+    st.tab_editors["app.py"] = EditorBuffer(name="app.py", path=None, lines=["pass"], lang="py")
+
+    # Exact tab name wins over group keyword
+    _exec_cmd_expr(st, ":drop tables")
+    assert st.tab_names == ["browse/", "app.py", ">"]
+
+    # :drop * drops remaining app.py and clears >, keeps browse/
+    _exec_cmd_expr(st, ":drop *")
+    assert st.tab_names == ["browse/", ">"]
+    assert st.tab_frames[">"].is_empty()
+    assert st.notice_msg == "Dropped 1 tab(s)"
+
+
+def test_variables_pane_vertical_scrollbar_only_when_overflowing():
+    """Verify the Items/Variables pane shows a vertical scrollbar only when rows overflow the pane height."""
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+
+    df = pl.DataFrame({"a": [1]})
+    # Few items -> fits cleanly -> no scrollbar thumb '┃'
+    st_short = _ExploreState(
+        tab_names=["t1", ">"],
+        tab_frames={"t1": df, ">": pl.DataFrame()},
+        title="t1",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        vars_mode=True,
+    )
+    frame_short, *_ = render_frame(st_short, 120, 30)
+    assert "┃" not in _strip_ansi(frame_short)
+
+    # Many items -> overflows -> scrollbar thumb '┃' and track '│' appear
+    many_names = [f"t{i}" for i in range(25)]
+    st_long = _ExploreState(
+        tab_names=[*many_names, ">"],
+        tab_frames={**{n: df for n in many_names}, ">": pl.DataFrame()},
+        title="t0",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t0",
+        cmd_target_tab="t0",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        vars_mode=True,
+    )
+    frame_long, *_ = render_frame(st_long, 120, 24)
+    plain_long = _strip_ansi(frame_long)
+    assert "┃" in plain_long
+
+
+def test_editor_view_mode_from_browse_and_edit_via_i_or_colon_edit(tmp_path):
+    """Verify browse/ opens editors in safe VIEW mode (unlock with `i`, Esc back to VIEW), while :edit starts in EDIT."""
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.session_cmds import _exec_session_cmd
+    from pytae.explore.state import _ExploreState
+
+    script = tmp_path / "demo.py"
+    script.write_text("line1 = 1\nline2 = 2\n", encoding="utf-8")
+    buf = EditorBuffer.from_file(script)
+    assert buf.editing is False
+
+    st = _ExploreState(
+        tab_names=["demo.py", ">"],
+        tab_frames={"demo.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="demo.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="demo.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_editors={"demo.py": buf},
+    )
+
+    # VIEW mode: j moves cursor down safely without editing; x/backspace/enter ignored
+    handle_editor_key(st, buf, "j", 10)
+    assert buf.cursor_row == 1
+    handle_editor_key(st, buf, "x", 10)
+    handle_editor_key(st, buf, "backspace", 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.dirty is False
+    assert buf.lines == ["line1 = 1", "line2 = 2"]
+
+    # `i` enters EDIT mode -> typing mutates buffer
+    handle_editor_key(st, buf, "i", 10)
+    assert buf.editing is True
+    handle_editor_key(st, buf, "#", 10)
+    assert buf.dirty is True
+    assert buf.lines[1].startswith("#")
+
+    # Esc in EDIT returns to VIEW mode (does not jump to terminal)
+    handle_editor_key(st, buf, "esc", 10)
+    assert buf.editing is False
+    assert st.cmd_mode is False
+
+    # Esc or : in VIEW focuses terminal
+    handle_editor_key(st, buf, ":", 10)
+    assert st.cmd_mode is True
+
+    # VIEW mode uses steady bar cursor (\x1b[6 q) with syntax highlighting intact; EDIT uses blinking bar (\x1b[5 q)
+    from pytae.explore.editor import render_editor_viewport
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    buf.editing = False
+    view_lines, cur_view = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
+    assert cur_view.endswith("\x1b[6 q\x1b[?25h")
+    assert _DEFAULT_THEME.header_sel not in view_lines[buf.cursor_row]
+    buf.editing = True
+    edit_lines, cur_edit = render_editor_viewport(buf, 80, 10, _DEFAULT_THEME, base_row=1, focused=True)
+    assert cur_edit.endswith("\x1b[5 q\x1b[?25h")
+    assert _DEFAULT_THEME.header_sel not in edit_lines[buf.cursor_row]
+
+
+def test_qq_exits_from_vars_and_editor_view_mode(tmp_path):
+    """Verify qq exits from Items/Variables pane and editor VIEW mode, while q still types in EDIT mode."""
+    from pytae.explore.cmd_handlers import handle_vars_key
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.state import _ExploreState
+
+    script = tmp_path / "demo.py"
+    script.write_text("x = 1\n", encoding="utf-8")
+    buf = EditorBuffer.from_file(script)
+    st = _ExploreState(
+        tab_names=["demo.py", ">"],
+        tab_frames={"demo.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="demo.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="demo.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_editors={"demo.py": buf},
+    )
+
+    # Items/Variables pane: q then q exits
+    st.vars_mode = True
+    assert handle_vars_key(st, "q") is False
+    assert st.quit_confirm is True
+    assert handle_vars_key(st, "q") is True
+
+    # Editor VIEW mode: q then q exits
+    st.vars_mode = False
+    buf.editing = False
+    assert handle_editor_key(st, buf, "q", 10) is False
+    assert st.quit_confirm is True
+    assert handle_editor_key(st, buf, "q", 10) is True
+
+    # Editor EDIT mode: q types literal 'q'
+    buf.editing = True
+    assert handle_editor_key(st, buf, "q", 10) is False
+    assert st.quit_confirm is False
+    assert buf.lines[0].startswith("q")
+
+
+def test_items_pane_4col_header_and_hl_s_0_sorting(tmp_path):
+    """Verify Items pane has Item/Type/Size/Remarks header, compact type codes, numeric Size sort, and h/l+s+0 keys."""
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.cmd_handlers import handle_vars_key
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.ui import _collect_variables_items
+
+    df_big = pl.DataFrame({"x": list(range(1000))})
+    df_small = pl.DataFrame({"x": [1]})
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    ed = EditorBuffer(name="a.py", path=None, lines=["print(1)"], lang="py")
+
+    st = _ExploreState(
+        tab_names=["browse/", "small", "big", "a.py", ">"],
+        tab_frames={
+            "browse/": _empty_editor_frame(),
+            "small": df_small,
+            "big": df_big,
+            "a.py": _empty_editor_frame(),
+            ">": pl.DataFrame(),
+        },
+        title="small",
+        active_tab_idx=1,
+        raw_df=df_small,
+        display_df=df_small,
+        last_source_tab="small",
+        cmd_target_tab="small",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        vars_mode=True,
+        tab_browsers={"browse/": b},
+        tab_editors={"a.py": ed},
+        py_ns={"k": 42},
+    )
+
+    items = _collect_variables_items(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        editor_tabs=st.tab_editors,
+        browser_tabs=st.tab_browsers,
+    )
+    by_name = {it[0]: it for it in items}
+    assert by_name["browse/"][3] == "dir"
+    assert by_name["small"][3] == "df"
+    assert by_name["a.py"][3] == "editor"
+    assert by_name[">"][3] == "output"
+    assert by_name["k"][3] == "var"
+
+    # Pinned header shows Item, Type, Size, Remarks
+    frame, *_ = render_frame(st, 140, 26)
+    plain = _strip_ansi(frame)
+    for col in ("Item", "Type", "Size", "Remarks"):
+        assert col in plain
+
+    # Move right twice (Item -> Type -> Size), press s -> Size asc, s -> Size desc (big first), s -> off, 0 -> reset
+    handle_vars_key(st, "l")
+    handle_vars_key(st, "l")
+    assert st.vars_col_idx == 2
+    handle_vars_key(st, "s")
+    assert st.vars_sort == (2, False)
+    handle_vars_key(st, "s")
+    assert st.vars_sort == (2, True)
+    sorted_items = _collect_variables_items(
+        st.tab_names,
+        st.tab_frames,
+        st.py_ns,
+        editor_tabs=st.tab_editors,
+        browser_tabs=st.tab_browsers,
+        sort=st.vars_sort,
+    )
+    assert sorted_items[0][0] == "big"
+    frame_sorted, *_ = render_frame(st, 140, 26)
+    assert "Size▼" in _strip_ansi(frame_sorted)
+    handle_vars_key(st, "s")
+    assert st.vars_sort is None
+    st.vars_sort = (0, True)
+    handle_vars_key(st, "0")
+    assert st.vars_sort is None
+
+
+    # :edit <existing_file> starts immediately in EDIT mode
+    from pytae.explore.session_cmds import _exec_session_cmd
+
+    other = tmp_path / "other.py"
+    other.write_text("z = 9\n", encoding="utf-8")
+    _exec_session_cmd(st, f':edit "{other}"', f':edit "{other}"')
+    assert st.tab_editors["other.py"].editing is True
+
+
+def test_editor_save_refreshes_browse_tab(tmp_path):
+    """Verify Ctrl+s in an editor tab refreshes open browse/ tabs so new files appear immediately."""
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.state import _ExploreState
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    new_f = tmp_path / "test.py"
+    ed = EditorBuffer(name="test.py", path=str(new_f), lines=["print(1)"], editing=True, lang="py")
+    st = _ExploreState(
+        tab_names=["browse/", "test.py", ">"],
+        tab_frames={"browse/": _empty_editor_frame(), "test.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="test.py",
+        active_tab_idx=1,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="test.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+        tab_editors={"test.py": ed},
+    )
+    assert all(p.name != "test.py" for _, p, _, _, _ in b.entries)
+    handle_editor_key(st, ed, "\x13", 10)  # Ctrl+s
+    assert new_f.is_file()
+    assert any(p.name == "test.py" for _, p, _, _, _ in b.entries)
+
+    # Removing the file externally and switching back to browse/ via activate_tab refreshes it automatically
+    new_f.unlink()
+    st.activate_tab("browse/", restore_view=True, update_target=False, clear_selection=True)
+    assert all(p.name != "test.py" for _, p, _, _, _ in b.entries)
+
+
+
+
 
 
 

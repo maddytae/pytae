@@ -7,13 +7,37 @@ import contextlib
 import io
 import os
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 
+from .shell_runner import (
+    _ANSI_ESCAPE_RE,
+    _MAX_SHELL_OUTPUT_LINES,
+    _BgShellJob,
+    _check_shell_builtin_or_guard,
+    _is_interactive_shell_cmd,
+    _poll_ctrl_c,
+    _read_shell_history,
+    _run_shell_cmd,
+    _start_bg_shell_job,
+    _terminate_proc_tree,
+)
 from .themes import _OUTPUT_TAB
+
+__all__ = [
+    "_ANSI_ESCAPE_RE",
+    "_MAX_SHELL_OUTPUT_LINES",
+    "_BgShellJob",
+    "_check_shell_builtin_or_guard",
+    "_is_interactive_shell_cmd",
+    "_poll_ctrl_c",
+    "_read_shell_history",
+    "_run_shell_cmd",
+    "_start_bg_shell_job",
+    "_terminate_proc_tree",
+]
 
 
 def _cursor_line_col(buf: str, cursor: int) -> tuple[list[str], int, int]:
@@ -35,75 +59,6 @@ def _line_col_to_cursor(lines: list[str], line_idx: int, col_idx: int) -> int:
     col_idx = max(0, min(col_idx, len(lines[line_idx])))
     return sum(len(lines[i]) + 1 for i in range(line_idx)) + col_idx
 
-
-_ZSH_HIST_PREFIX_RE = re.compile(r"^:\s*\d+:\d+;")
-
-
-def _read_shell_history(limit: int = 12) -> list[str]:
-    """Read recent OS shell history entries from $HISTFILE, ~/.zsh_history, or ~/.bash_history."""
-    candidates: list[Path] = []
-    histfile = os.environ.get("HISTFILE", "").strip()
-    if histfile:
-        candidates.append(Path(histfile).expanduser())
-    shell_name = os.path.basename(os.environ.get("SHELL", "")).lower()
-    if "bash" in shell_name:
-        candidates.extend([Path.home() / ".bash_history", Path.home() / ".zsh_history"])
-    else:
-        candidates.extend([Path.home() / ".zsh_history", Path.home() / ".bash_history"])
-    candidates.append(Path.home() / ".history")
-
-    hist_path = next((p for p in candidates if p.is_file()), None)
-    if hist_path is None:
-        return []
-    raw_lines = hist_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    entries: list[str] = []
-    for ln in raw_lines:
-        s = ln.strip()
-        if not s or (s.startswith("#") and s[1:].isdigit()):
-            continue
-        s = _ZSH_HIST_PREFIX_RE.sub("", s)
-        if s:
-            entries.append(s)
-    total = len(entries)
-    start = max(0, total - max(1, limit))
-    return [f"{idx:>5}  {cmd_s}" for idx, cmd_s in enumerate(entries[start:], start=start + 1)]
-
-
-_MAX_SHELL_OUTPUT_LINES = 10_000
-
-
-def _run_shell_cmd(raw_cmd: str) -> tuple[list[str], str]:
-    """Run a `!shell` command inside `-i`; returns ``(output_lines, notice_msg)`` for the ``>`` tab."""
-    cmd = raw_cmd.lstrip("!").strip()
-    if not cmd:
-        return [], "Empty shell command"
-    if cmd == "cd" or cmd.startswith("cd "):
-        from pytae.cli_parsing import resolve_input_path
-
-        target = cmd[2:].strip() or "~"
-        target_path = resolve_input_path(target.strip("\"'"))
-        os.chdir(target_path)
-        return [], ""
-    m_hist = re.fullmatch(r"history(?:\s+-?(\d+))?", cmd)
-    if m_hist:
-        limit = min(max(1, int(m_hist.group(1))), 5_000) if m_hist.group(1) else 50
-        h_lines = _read_shell_history(limit=limit)
-        if not h_lines:
-            return [], "No shell history found"
-        return h_lines, ""
-    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
-    combined = (proc.stdout or "") + (proc.stderr or "")
-    lines = [ln.rstrip() for ln in combined.splitlines() if ln.rstrip()]
-    if not lines:
-        return [], f"!{cmd} (exit {proc.returncode})"
-    if len(lines) == 1:
-        return [], lines[0]
-    if len(lines) > _MAX_SHELL_OUTPUT_LINES:
-        extra = len(lines) - _MAX_SHELL_OUTPUT_LINES
-        lines = [*lines[:_MAX_SHELL_OUTPUT_LINES], f"... ({extra:,} more lines truncated)"]
-    return lines, ""
-
-
 def _flatten_pipeline_cmd(cmd: str) -> str:
     """Collapse a multi-line pipeline command (and optional trailing '\\') into a single CLI string."""
     return " ".join(line.rstrip("\\").strip() for line in cmd.splitlines() if line.strip())
@@ -111,8 +66,9 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
-    ":active_table_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived", ":help",
-    ":load", ":output_color", ":q", ":refresh", ":reload", ":rename", ":sh", ":tables", ":watch",
+    ":active_color", ":active_tab_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived",
+    ":browse", ":edit", ":help", ":load", ":pytae", ":q", ":refresh", ":reload", ":rename", ":run", ":sh",
+    ":tables", ":tab_banner_color", ":w", ":y",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
     "-agg", "-alias", "-arrange", "-assert", "-bar", "-by", "-clean_columns",
@@ -217,9 +173,9 @@ def _complete_cmd_token(
             preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
         cmd_head = stripped_before.split(None, 1)[0].lower()
-        if cmd_head == ":load":
+        if cmd_head in (":load", ":edit", ":run", ":w"):
             return _complete_shell_path(buf, cursor)
-        if cmd_head in (":reload", ":refresh", ":watch", ":drop", ":rename"):
+        if cmd_head in (":reload", ":refresh", ":drop", ":rename"):
             arg_start = cursor
             while arg_start > 0 and buf[arg_start - 1] not in " \t\n,":
                 arg_start -= 1
@@ -227,7 +183,7 @@ def _complete_cmd_token(
             real_pool = [t for t in tab_names if t != _OUTPUT_TAB]
             arg_pool = (
                 [t for t in (file_linked_tabs or []) if t in real_pool]
-                if cmd_head in (":reload", ":watch")
+                if cmd_head == ":reload"
                 else real_pool
             )
             a_matches = [t for t in arg_pool if t.startswith(arg_prefix)]
@@ -500,11 +456,13 @@ def _run_pipeline_cmd(
         full_cmd = f"{active_key} {flat_cmd}"
     else:
         _meta_hints = {
+            "browse": ":browse",
             "load": ":load",
+            "edit": ":edit",
+            "run": ":run",
             "sh": ":sh",
             "reload": ":reload",
             "refresh": ":refresh",
-            "watch": ":watch",
             "drop_derived": ":drop_derived",
             "tables": ":tables",
             "quit": ":q",
@@ -643,15 +601,19 @@ def _run_py_magic(
 
     buf = io.StringIO()
     last_val: Any = None
-    with contextlib.redirect_stdout(buf):
-        if tree.body and isinstance(tree.body[-1], ast.Expr):
-            last_expr = ast.Expression(body=tree.body[-1].value)
-            exec_mod = ast.Module(body=tree.body[:-1], type_ignores=[])
-            if exec_mod.body:
-                exec(compile(exec_mod, "<%py>", "exec"), py_ns)
-            last_val = eval(compile(last_expr, "<%py>", "eval"), py_ns)
-        else:
-            exec(compile(tree, "<%py>", "exec"), py_ns)
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            if tree.body and isinstance(tree.body[-1], ast.Expr):
+                last_expr = ast.Expression(body=tree.body[-1].value)
+                exec_mod = ast.Module(body=tree.body[:-1], type_ignores=[])
+                if exec_mod.body:
+                    exec(compile(exec_mod, "<%py>", "exec"), py_ns)
+                last_val = eval(compile(last_expr, "<%py>", "eval"), py_ns)
+            else:
+                exec(compile(tree, "<%py>", "exec"), py_ns)
+        except SystemExit as exc:
+            if exc.code not in (None, 0):
+                print(f"[exit {exc.code}]")
 
     skip_names = {"pt", "pl", "__builtins__"}
     if "df" not in tab_frames:
@@ -677,21 +639,92 @@ def _run_py_magic(
     return assigned_tabs, out_df, text_out
 
 
+_SQL_FILE_REF_RE = re.compile(
+    r"(\b(?:FROM|JOIN)\s+)"
+    r"""(?:'([^']+\.(?:parquet|pq|csv|tsv|ipc|feather|jsonl|ndjson|xlsx|xlsm|xls|sas7bdat))'"""
+    r"""|"([^"]+\.(?:parquet|pq|csv|tsv|ipc|feather|jsonl|ndjson|xlsx|xlsm|xls|sas7bdat))\""""
+    r"""|([^\s,;()]+\.(?:parquet|pq|csv|tsv|ipc|feather|jsonl|ndjson|xlsx|xlsm|xls|sas7bdat)))""",
+    re.IGNORECASE,
+)
+
+
+def _register_sql_file_refs(
+    sql_body: str,
+    ctx: pl.SQLContext,
+    tab_frames: dict[str, Any],
+    *,
+    csv_infer_schema: bool = True,
+) -> str:
+    """Resolve quoted/unquoted file paths after `FROM`/`JOIN` and register them lazily in *ctx*."""
+    registered: dict[str, str] = {}
+
+    def _replace(m: re.Match[str]) -> str:
+        prefix = m.group(1)
+        raw_p = m.group(2) or m.group(3) or m.group(4) or ""
+        if raw_p in tab_frames:
+            return m.group(0)
+        from pytae.cli_parsing import resolve_input_path
+
+        resolved = Path(resolve_input_path(raw_p))
+        key = str(resolved)
+        if key in registered:
+            return f"{prefix}{registered[key]}"
+        if not resolved.exists():
+            return m.group(0)
+        alias = f"__pytae_file_{len(registered)}"
+        ext = resolved.suffix.lower()
+        if ext in (".parquet", ".pq"):
+            ctx.register(alias, pl.scan_parquet(resolved))
+        elif ext == ".csv":
+            if csv_infer_schema:
+                ctx.register(alias, pl.scan_csv(resolved, infer_schema_length=10_000))
+            else:
+                ctx.register(alias, pl.scan_csv(resolved, infer_schema=False))
+        elif ext == ".tsv":
+            if csv_infer_schema:
+                ctx.register(alias, pl.scan_csv(resolved, separator="\t", infer_schema_length=10_000))
+            else:
+                ctx.register(alias, pl.scan_csv(resolved, separator="\t", infer_schema=False))
+        elif ext in (".ipc", ".feather"):
+            ctx.register(alias, pl.scan_ipc(resolved))
+        elif ext in (".jsonl", ".ndjson"):
+            ctx.register(alias, pl.scan_ndjson(resolved))
+        else:
+            ctx.register(alias, _reload_source_df(str(resolved), None))
+        registered[key] = alias
+        return f"{prefix}{alias}"
+
+    return _SQL_FILE_REF_RE.sub(_replace, sql_body)
+
+
 def _run_sql_magic(
     sql_body: str,
     tab_frames: dict[str, pl.DataFrame],
     active_tab: str,
 ) -> pl.DataFrame:
-    """Execute multi-line SQL (`%sql`) across all loaded tabs via Polars SQLContext."""
+    """Execute multi-line SQL (`%sql` / `.sql`) across loaded tabs and disk file paths via Polars SQLContext."""
     if not sql_body.strip():
         raise ValueError("Empty %sql query")
-    ctx = pl.SQLContext()
-    for t_k, t_df in tab_frames.items():
-        if t_k != _OUTPUT_TAB and t_k.isidentifier():
-            ctx.register(t_k, t_df)
-    if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
-        ctx.register("df", tab_frames[active_tab])
-    res = ctx.execute(sql_body, eager=True)
+
+    def _build_ctx() -> pl.SQLContext:
+        c = pl.SQLContext()
+        for t_k, t_df in tab_frames.items():
+            if t_k != _OUTPUT_TAB and t_k.isidentifier():
+                c.register(t_k, t_df)
+        if active_tab and active_tab in tab_frames and active_tab != _OUTPUT_TAB and "df" not in tab_frames:
+            c.register("df", tab_frames[active_tab])
+        return c
+
+    ctx = _build_ctx()
+    resolved_sql = _register_sql_file_refs(sql_body, ctx, tab_frames, csv_infer_schema=True)
+    try:
+        res = ctx.execute(resolved_sql, eager=True)
+    except pl.exceptions.ComputeError as exc:
+        if "could not parse" not in str(exc).lower():
+            raise
+        ctx = _build_ctx()
+        resolved_sql = _register_sql_file_refs(sql_body, ctx, tab_frames, csv_infer_schema=False)
+        res = ctx.execute(resolved_sql, eager=True)
     return res if isinstance(res, pl.DataFrame) else res.collect()
 
 

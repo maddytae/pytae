@@ -78,7 +78,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
 - **`T`**: Open `Jump to table> ` to jump directly to any open table by name (substring, `"exact"`, or `~regex`).
-- **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
+- **`Ctrl+o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
 - **`X` (on `>` only):** Clears the `>` output tab, releases its RAM, and returns to your active table (does nothing on real tables so you can't close data tabs by accident).
 - **`:drop [tab ...]`** (in `:` terminal):
   - Bare **`:drop`** clears **`>`** if you're viewing `>`, or closes the active real table tab and releases its OS RAM (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
@@ -260,16 +260,15 @@ Track and reload file-linked tables with `-i` session commands:
 | `:sh` | Switches the bottom prompt from `pytae>` to `sh>` mode (run shell commands without `!`; output streams into `>`; `exit` returns to `pytae>`) |
 | `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
 | `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
-| `:watch [tab\|*\|off]` | Toggles opt-in auto-reload (`-keep`) on a file-linked table, watches all (`*`), or stops all (`off`) |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
-| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:drop [tab\|tables\|editors\|*]` | Closes active, named, all table (`tables`), all editor (`editors`), or all (`*`) tabs (keeps `browse/`; clears `>`) and releases OS RAM |
 | `:drop_derived` | Closes all derived tables and clears `>` to release OS RAM without reloading file-linked tables |
 | `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
 | `:help` | Displays all `:` terminal commands and syntax in `>` |
 | `:q` | Exits `pytae -i` (not saved to command history) |
 
 Visual cues for file-linked vs. derived tables:
-- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active, **`sales!`** when the backing file changed on disk, or **`sales*!`** for both; `*` clears on `0` / `:refresh` / `:reload`, and `!` clears on `:reload`.
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` / `:refresh` / `:reload`.
 - **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:drop_derived`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
@@ -282,19 +281,17 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color` / `:output_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_color` / `:tab_banner_color` / `:active_tab_color`)
 
-Give the top table-tabs banner, middle terminal/`Variables` banner, active table pill, and `>` output pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
+Personalize all 4 zone banners and tab pills directly from the terminal (persisted to `~/.pytae/config.json`, with automatic contrast when `:banner_text_color` is unset). Default palette is **Forest & Slate** with `#00B050` active accent:
 
 ```text
-pytae> :banner_color = '#54B949'
-pytae> :banner_text_color = '#FFFFFF'
-pytae> :active_table_color = '#2B5B84'
-pytae> :output_color = '#E07A5F'
-pytae> :banner_color = default
-pytae> :banner_text_color = default
-pytae> :active_table_color = default
-pytae> :output_color = default
+pytae> :banner_color = '#2F3E46'      # inactive section banners (Tabs, Output, ~/repo, Session)
+pytae> :banner_text_color = '#F4F6F5' # banner text color
+pytae> :active_color = '#00B050'      # active section banner (and both Output + > on Ctrl+o)
+pytae> :tab_banner_color = '#E6EAE8'  # tab pills row background (does not affect Output)
+pytae> :active_tab_color = '#52796F'  # active tab pill inside Tabs
+pytae> :active_color = default        # reset any setting back to its built-in default
 ```
 
 ---
@@ -319,11 +316,21 @@ pytae> :output_color = default
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
-| **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
-| | `T` | Jump directly to an open table by name |
-| | `o` | Toggle `>` output tab |
-| | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
-| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
+| **Tabs & Panes** | `Shift+Tab` | Cycle tabs inside the **`Tabs`** zone (`browse/` → tables/editors; skips `>`) |
+| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed; auto-refreshes on focus) |
+| | `Ctrl+o` | Focus **`>`** output tab (highlights both `Output` and `>`) |
+| | `Ctrl+t` | Open & focus **Terminal** (`:` also works outside editor) |
+| | `Ctrl+l` | Focus **`Session`** HUD — 4-col sortable table (`Item \| Type \| Size \| Remarks`; `h`/`l` pick col, `s` sort `asc→desc→off`, `0` reset, `↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
+| | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Session item |
+| | `:drop [tab\|tables\|editors\|*]` | Clear `>` or close active, named, group, or all (`*`) tabs (keeps `browse/`) & release RAM |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or open file (table files always reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editor tabs focus without losing edits; `Ctrl+c` opens 500-line preview) |
+| | `Bksp` / `h` / `←` | Collapse folder / jump to parent |
+| | `0` / `.` | Collapse all folders / toggle dotfiles |
+| **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
+| | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.sql`, `.sh`, `.bat`, `.cmd` |
+| | `Ctrl+a` / `:y [a-b\|*]` | Copy all code / yank line range (no line numbers) |
+| | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
@@ -346,9 +353,9 @@ pytae> :output_color = default
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `:` | Open / focus `pytae>` Terminal + `Variables` HUD |
-| | `2xEnter` / `Ctrl+d` | Execute command |
-| | `Ctrl+w` | Focus Table (keep split & draft open) |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default shell mode with OS prompt; `:pytae` ↔ `:sh`) + **`Session`** HUD |
+| | `Enter` (`sh`) / `2xEnter` (`pytae>`) | Execute command (background streaming into `>`, `Running... Ns` timer) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+r` | Reverse history search |
-| | `Ctrl+c` | Clear draft / cancel submode (never exits) |
-| **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |
+| | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |
+| **Exit** | `qq` / `:q` | Press `q` twice in any non-typing pane (Table, `browse/`, `Session`, Editor `VIEW`), or run `:q` in Terminal |

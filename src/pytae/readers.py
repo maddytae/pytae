@@ -330,21 +330,20 @@ class CsvReader:
                     skip_rows=skip_rows,
                 )
             except pl.exceptions.ComputeError:
-                if infer_schema_length is not None:
-                    try:
-                        return pl.read_csv(
-                            self.path,
-                            separator=self.sep,
-                            columns=columns,
-                            n_rows=nrows,
-                            encoding=self.encoding or "utf8",
-                            null_values=null_vals,
-                            truncate_ragged_lines=True,
-                            infer_schema_length=None,
-                            skip_rows=skip_rows,
-                        )
-                    except Exception:
-                        pass
+                try:
+                    return pl.read_csv(
+                        self.path,
+                        separator=self.sep,
+                        columns=columns,
+                        n_rows=nrows,
+                        encoding=self.encoding or "utf8",
+                        null_values=null_vals,
+                        truncate_ragged_lines=True,
+                        infer_schema=False,
+                        skip_rows=skip_rows,
+                    )
+                except Exception:
+                    pass
                 return pl.from_pandas(self.to_dataframe(columns=columns, nrows=nrows))
             except Exception:
                 return pl.from_pandas(self.to_dataframe(columns=columns, nrows=nrows))
@@ -487,7 +486,28 @@ class ExcelReader:
 
             opts = dict(self.reader_kwargs)
             opts.setdefault("sheet_name", self.sheet_name)
-            self._cached_df = pd.read_excel(self.path, **opts)
+            try:
+                self._cached_df = pd.read_excel(self.path, **opts)
+            except Exception as orig_exc:
+                if "engine" in opts:
+                    raise
+                try:
+                    with self.path.open("rb") as fh:
+                        magic = fh.read(8)
+                except OSError:
+                    raise orig_exc from None
+                if magic == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+                    try:
+                        self._cached_df = pd.read_excel(self.path, engine="xlrd", **opts)
+                    except ImportError as imp_exc:
+                        raise ImportError(
+                            f"'{self.path.name}' is a legacy .xls (OLE2) workbook — "
+                            "install 'xlrd' (pip install xlrd) to read it."
+                        ) from imp_exc
+                elif magic.startswith(b"PK\x03\x04"):
+                    self._cached_df = pd.read_excel(self.path, engine="openpyxl", **opts)
+                else:
+                    raise
         return self._cached_df
 
     def shape(self) -> tuple[int, int]:
@@ -1090,6 +1110,48 @@ _TXT_DEFAULT_SEP = {".txt": "\t", ".dat": "|"}
 _TXT_DEFAULT_ENCODING = {".dat": "latin-1"}
 
 
+def sniff_delimited_sep(
+    path: Path,
+    *,
+    encoding: str | None = None,
+    max_bytes: int = 16384,
+    max_lines: int = 20,
+) -> str | None:
+    """Detect the most consistent delimiter (``,``, ``|``, ``;``, ``\\t``) across the first non-empty lines."""
+    import csv
+    from collections import Counter
+
+    try:
+        with path.open("r", encoding=encoding or "utf-8", errors="replace") as fh:
+            sample = fh.read(max_bytes)
+    except OSError:
+        return None
+    lines = [ln for ln in sample.splitlines() if ln.strip()][:max_lines]
+    if not lines:
+        return None
+    if len(sample) >= max_bytes and len(lines) > 2:
+        lines = lines[:-1]
+    candidates = (",", "|", ";", "\t")
+    best_sep: str | None = None
+    best_score: tuple[float, int, int] = (0.0, 0, 0)
+    for idx, cand in enumerate(candidates):
+        try:
+            widths = [len(row) for row in csv.reader(lines, delimiter=cand)]
+        except csv.Error:
+            continue
+        if not widths:
+            continue
+        mode_w, mode_n = Counter(widths).most_common(1)[0]
+        if mode_w <= 1:
+            continue
+        consistency = mode_n / len(widths)
+        score = (consistency, mode_w, -idx)
+        if score > best_score:
+            best_score = score
+            best_sep = cand
+    return best_sep
+
+
 from pytae.readers_uri import (  # noqa: E402,F401
     _normalize_source,
     _normalize_uri,
@@ -1157,19 +1219,26 @@ def get_reader(
         )
         raise ValueError(f"unsupported file type '{path.suffix or path.name}'; supported: {supported}") from None
     if cls is CsvReader:
+        eff_sep = sep
+        if eff_sep is None and compression is None and path.is_file():
+            eff_sep = sniff_delimited_sep(path, encoding=encoding)
         return CsvReader(
             path,
-            sep=sep or ",",
+            sep=eff_sep or ",",
             encoding=encoding,
             chunk_size=chunk_size,
             compression=compression,
             **reader_kwargs,
         )
     if cls is TxtReader:
+        eff_enc = encoding or _TXT_DEFAULT_ENCODING.get(suffix)
+        eff_sep = sep
+        if eff_sep is None and compression is None and path.is_file():
+            eff_sep = sniff_delimited_sep(path, encoding=eff_enc)
         return TxtReader(
             path,
-            sep=sep or _TXT_DEFAULT_SEP[suffix],
-            encoding=encoding or _TXT_DEFAULT_ENCODING.get(suffix),
+            sep=eff_sep or _TXT_DEFAULT_SEP[suffix],
+            encoding=eff_enc,
             chunk_size=chunk_size,
             compression=compression,
             **reader_kwargs,
@@ -1656,16 +1725,10 @@ def scan(source: Any, *args: Any, **kwargs: Any) -> Any:
     elif suffix in (".csv", ".tsv", ".txt", ".dat"):
         if suffix == ".tsv" and "separator" not in kwargs and "sep" not in kwargs:
             kwargs["separator"] = "\t"
-        if suffix in (".txt", ".dat") and "separator" not in kwargs and "sep" not in kwargs and p and p.exists():
-            try:
-                with p.open("r", encoding="utf-8", errors="ignore") as fh:
-                    first_line = fh.readline(4096)
-                if "\t" in first_line and "," not in first_line:
-                    kwargs["separator"] = "\t"
-                elif "|" in first_line and "," not in first_line:
-                    kwargs["separator"] = "|"
-            except Exception:
-                pass
+        elif suffix in (".csv", ".txt", ".dat") and "separator" not in kwargs and "sep" not in kwargs and p and p.is_file():
+            sniffed = sniff_delimited_sep(p)
+            if sniffed:
+                kwargs["separator"] = sniffed
         if "sep" in kwargs and "separator" not in kwargs:
             kwargs["separator"] = kwargs.pop("sep")
         kwargs.setdefault("infer_schema_length", 10000)
@@ -1712,16 +1775,10 @@ def _read_csv_impl(source: Any, *args: Any, **kwargs: Any) -> Any:
         suf, _ = _split_path_suffixes(p)
         if suf == ".tsv":
             kwargs["separator"] = "\t"
-        elif suf in (".txt", ".dat") and p.exists():
-            try:
-                with p.open("r", encoding="utf-8", errors="ignore") as fh:
-                    first_line = fh.readline(4096)
-                if "\t" in first_line and "," not in first_line:
-                    kwargs["separator"] = "\t"
-                elif "|" in first_line and "," not in first_line:
-                    kwargs["separator"] = "|"
-            except Exception:
-                pass
+        elif suf in (".csv", ".txt", ".dat") and p.is_file():
+            sniffed = sniff_delimited_sep(p)
+            if sniffed:
+                kwargs["separator"] = sniffed
     kwargs.setdefault("infer_schema_length", 10000)
     try:
         return DataFrame(pl.read_csv(source, *args, **kwargs))
