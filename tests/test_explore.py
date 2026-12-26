@@ -635,7 +635,7 @@ def test_explore_ctrl_w_tab_switches_target_table(capsys):
     keys = iter([
         ":",          # opens on 'ord' (target: ord)
         "\x17",       # Ctrl+w -> Terminal -> table focus
-        "shift_tab",  # Shift+Tab -> switch to 'cust' (target automatically becomes 'cust')
+        "tab",        # Tab -> switch to 'cust' (target automatically becomes 'cust')
         ":",          # : -> back to pytae> terminal
         *'-filter "name == \'Bob\'"',
         "enter",
@@ -853,10 +853,10 @@ def test_explore_per_tab_formats_isolated(tmp_path):
         "m",   # K
         "m",   # M -> 1.50M on sales
         "c",          # copies '1.50M'
-        "shift_tab",  # switch to 'fees' tab
+        "tab",        # switch to 'fees' tab
         "c",          # 'amt' in fees must stay raw '25.0'!
-        "shift_tab",  # fees -> browse/
-        "shift_tab",  # browse/ -> sales
+        "tab",        # fees -> browse/
+        "tab",        # browse/ -> sales
         "c",          # 'amt' in sales still formatted '1.50M'!
         "q", "q",
     ])
@@ -967,7 +967,8 @@ def test_explore_quick_filter_f_cycle_stack_nulls_and_clear_F(capsys):
         "a",      # copy (1 row: None, Biscoe, 4200)
         "\t",     # switch to tab 2 ('other'): must NOT be filtered
         "a",      # copy tab 2 (1 row: Chinstrap)
-        "\t",     # back to tab 1: filters must still be active
+        "\t",     # other -> browse/
+        "\t",     # browse/ -> back to tab 1: filters must still be active
         "F",      # clear all quick filters (back to 4 rows)
         "a",      # copy all 4 rows
         "down",
@@ -1058,8 +1059,8 @@ def test_explore_i_stats_and_second_tap_freq_or_hist(capsys):
         "i",      # 1st tap on 'grp' -> inline stats drawer
         "i",      # 2nd tap on 'grp' -> full freq in 'result' tab
         "a",      # copy '>' with headers
-        "shift_tab",  # > -> browse/
-        "shift_tab",  # browse/ -> main tab
+        "tab",    # > -> browse/
+        "tab",    # browse/ -> main tab
         "right",  # focus 'score' (numeric)
         "i",      # 1st tap on 'score' -> inline stats drawer
         "i",      # 2nd tap on 'score' -> full 10-bin hist in 'result' tab
@@ -1319,9 +1320,9 @@ def test_explore_table_first_and_50_50_terminal_output_routing(capsys):
         "\x04",          # typo starting with -h gives helpful suggestion, not 'syntax error: 0'
         "\x15",
         "esc",           # collapse 50/50 split back to 100% table view
-        "shift_tab",     # > -> browse/
-        "shift_tab",     # browse/ -> sales
-        "shift_tab",     # sales -> k
+        "tab",           # > -> browse/
+        "tab",           # browse/ -> sales
+        "tab",           # sales -> k
         "a",             # copy 'k' tab (2 rows: B/20, A/30)
         "q", "q",
     ])
@@ -1363,9 +1364,9 @@ def test_explore_variables_sidebar_75_25_split(capsys, monkeypatch):
         *list("sub = %sql SELECT * FROM sales WHERE val >= 20"),
         "\x04",
         "esc",
-        "shift_tab",  # sub -> browse/
-        "shift_tab",  # browse/ -> sales
-        "shift_tab",  # sales -> at_res
+        "tab",        # sub -> browse/
+        "tab",        # browse/ -> sales
+        "tab",        # sales -> at_res
         "a",
         "q", "q",
     ])
@@ -1614,8 +1615,8 @@ def test_explore_i_two_tap_freq_and_hist_breakdown(capsys):
         "i",      # 1st tap: inline stats drawer on 'species'
         "i",      # 2nd tap: freq breakdown -> [output]
         "a",      # copy freq table
-        "shift_tab",  # > -> browse/
-        "shift_tab",  # browse/ -> penguins
+        "tab",        # > -> browse/
+        "tab",        # browse/ -> penguins
         "right",  # move to numeric 'mass'
         "i",      # 1st tap: inline stats drawer on 'mass'
         "i",      # 2nd tap: hist breakdown -> [output]
@@ -1703,16 +1704,16 @@ def test_explore_tab_view_state_persistence_across_switches():
         "f",          # on t1: filter grp == 'A' (2 rows: 10, 30)
         "down",       # row 1 ('A', 30)
         "right",      # col 1 ('val' = 30)
-        "shift_tab",  # switch to t2
+        "tab",        # switch to t2
         "down",       # row 1 ('LA')
         "down",       # row 2 ('CHI')
         "\x0f",       # switch to [output]
-        "shift_tab",  # > -> browse/
-        "shift_tab",  # browse/ -> t1
-        "shift_tab",  # t1 -> t2 (should still be at 'CHI'!)
+        "tab",        # > -> browse/
+        "tab",        # browse/ -> t1
+        "tab",        # t1 -> t2 (should still be at 'CHI'!)
         "c",          # copy focused cell on t2 -> 'CHI'
-        "shift_tab",  # t2 -> browse/
-        "shift_tab",  # browse/ -> t1 (should still be filtered & on '30'!)
+        "tab",        # t2 -> browse/
+        "tab",        # browse/ -> t1 (should still be filtered & on '30'!)
         "c",          # copy focused cell on t1 -> '30'
         "a",          # copy filtered t1 -> 2 rows only
         "q", "q",
@@ -2312,9 +2313,9 @@ def test_explore_refresh_tables_marker_and_refresh_all(capsys, tmp_path, monkeyp
         *"df = sales -head 1", "enter", "enter",
         *"%py cutoff = 50", "enter", "enter",
         "\x17",  # focus Table (`df`)
-        "shift_tab",     # df -> browse/
-        "shift_tab",     # browse/ -> pytae
-        "shift_tab",     # pytae -> sales
+        "tab",           # df -> browse/
+        "tab",           # browse/ -> pytae
+        "tab",           # pytae -> sales
         "s",             # sort `sales` -> marks `sales*`
         ":",
         *":tables", "enter", "enter",
@@ -4017,6 +4018,52 @@ def test_last_cmd_echo_above_live_prompt():
     p2 = _strip_ansi(f2)
     assert "echo SECOND_CMD" in p2
     assert "echo FIRST_CMD" not in p2
+
+
+def test_terminal_mode_persists_for_pytae_and_sh_not_exit(tmp_path):
+    """Verify :pytae and :sh persist terminal_mode to config.json, while exit is session-only."""
+    import json
+
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _load_terminal_mode
+
+    cfg = tmp_path / "config.json"
+    assert _load_terminal_mode(cfg) is True  # default fresh install -> shell
+
+    df = pl.DataFrame({"a": [1]})
+    st = _ExploreState(
+        tab_names=["t1", ">"],
+        tab_frames={"t1": df, ">": pl.DataFrame()},
+        title="t1",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        shell_mode=True,
+        config_path=cfg,
+    )
+
+    # `exit` leaves sh> for this session only (does not persist pytae)
+    _exec_cmd_expr(st, "exit")
+    assert st.shell_mode is False
+    assert _load_terminal_mode(cfg) is True
+
+    # `:sh` persists "shell"
+    _exec_cmd_expr(st, ":sh")
+    assert st.shell_mode is True
+    assert json.loads(cfg.read_text(encoding="utf-8"))["terminal_mode"] == "shell"
+
+    # `:pytae` from sh> persists "pytae"
+    _exec_cmd_expr(st, ":pytae")
+    assert st.shell_mode is False
+    assert json.loads(cfg.read_text(encoding="utf-8"))["terminal_mode"] == "pytae"
+    assert _load_terminal_mode(cfg) is False
+
 
 
 

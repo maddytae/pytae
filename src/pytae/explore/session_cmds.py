@@ -677,15 +677,21 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         return True
 
     if flat_expr == ":pytae":
+        from .themes import _save_terminal_mode
+
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         st.shell_mode = False
+        _save_terminal_mode(False, st.config_path)
         return True
 
     if flat_expr == ":sh":
+        from .themes import _save_terminal_mode
+
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         st.shell_mode = True
+        _save_terminal_mode(True, st.config_path)
         return True
 
     if flat_expr == ":help":

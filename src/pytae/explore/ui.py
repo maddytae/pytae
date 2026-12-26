@@ -483,7 +483,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("PgUp/PgDn (U/D)", "Page rows up / down"),
         ("[ / ]", "Page columns left / right"),
         ("Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
-        ("Shift+Tab", "Cycle real tabs (left -> right)"),
+        ("Tab / Shift+Tab", "Cycle tabs inside Tabs zone (next / prev)"),
         ("T", "Jump directly to an open table by name"),
         ("Ctrl+o", "Toggle > output tab"),
         ("Ctrl+b", "Toggle browse/ folder browser tab (re-opens at left if closed)"),

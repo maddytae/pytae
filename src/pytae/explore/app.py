@@ -26,6 +26,7 @@ from .themes import (
     _default_history_path,
     _load_banner_config,
     _load_cmd_history,
+    _load_terminal_mode,
     _save_cmd_history,
 )
 
@@ -47,7 +48,7 @@ def explore_dataframe(
     table_sources: dict[str, str] | None = None,
     table_source_opts: dict[str, dict[str, Any]] | None = None,
     start_in_cmd: bool = False,
-    shell_mode: bool = True,
+    shell_mode: bool | None = None,
     consume_input: bool = False,
 ) -> None:
     """Launch full-screen alternate-screen interactive terminal data explorer (`pytae -i`)."""
@@ -155,6 +156,9 @@ def explore_dataframe(
     cmd_mode = start_in_cmd or (not real_tab_names)
     last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
 
+    resolved_shell_mode = (
+        shell_mode if shell_mode is not None else _load_terminal_mode(resolved_config_path)
+    )
     st = _ExploreState(
         tab_names=tab_names,
         tab_frames=tab_frames,
@@ -177,7 +181,7 @@ def explore_dataframe(
         tab_banner_color=initial_tab_banner_color,
         config_path=resolved_config_path,
         grid_cursor_visible=not cmd_mode,
-        shell_mode=shell_mode,
+        shell_mode=resolved_shell_mode,
     )
     # Drop local refs so tab_frames owns the sole reference to initial DataFrames
     del raw_df, tab_frames, tab_names
@@ -339,12 +343,26 @@ def explore_dataframe(
                 st.vars_mode = False
                 st.grid_cursor_visible = False
                 continue
-            if key == "shift_tab":  # Shift+Tab: cycle tabs inside the Tabs zone only (browse/ -> tables/editors)
+            in_editor_edit = st.is_editor_tab(st.title) and bool(
+                getattr(st.tab_editors[st.title], "editing", False)
+            )
+            in_tab_nav_mode = (
+                not st.cmd_mode
+                and not st.vars_mode
+                and not in_editor_edit
+                and not (st.find_mode or st.jump_mode or st.save_mode)
+            )
+            if key == "shift_tab" or (key in ("\t", "tab") and in_tab_nav_mode):
+                # Tab -> next tab (+1), Shift+Tab -> prev tab (-1) inside the Tabs zone only
                 all_tabs = list(st.real_tabs)
                 if all_tabs and (len(all_tabs) > 1 or st.title not in all_tabs):
                     st.save_current_view()
-                    cur_idx = all_tabs.index(st.title) if st.title in all_tabs else -1
-                    next_tab = all_tabs[(cur_idx + 1) % len(all_tabs)]
+                    if key == "shift_tab":
+                        cur_idx = all_tabs.index(st.title) if st.title in all_tabs else 0
+                        next_tab = all_tabs[(cur_idx - 1) % len(all_tabs)]
+                    else:
+                        cur_idx = all_tabs.index(st.title) if st.title in all_tabs else -1
+                        next_tab = all_tabs[(cur_idx + 1) % len(all_tabs)]
                     if st.title != _OUTPUT_TAB:
                         st.last_source_tab = st.title
                     st.activate_tab(

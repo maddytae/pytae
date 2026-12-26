@@ -505,7 +505,7 @@ def render_frame(
         elif st.title == _OUTPUT_TAB and total_rows == 0 and total_cols == 0:
             empty_hints = [
                 " > is empty — run a command in ':' or press 'i' twice for freq/hist.",
-                " Press Ctrl+o (or Shift+Tab) to return to your table.",
+                " Press Ctrl+o (or Tab) to return to your table.",
             ]
         elif cur_filters and total_rows == 0:
             empty_hints = [
@@ -617,12 +617,12 @@ def render_frame(
             ("Ctrl+l", "Session"),
             ("Ctrl+t", "Terminal"),
         ])
-        ribbon_tail = [("Shift+Tab", "Switch Tab")] if len(st.cycle_tabs) > 1 else [("Ctrl+b", "Browse")]
+        ribbon_tail = [("Tab/Shift+Tab", "Switch")] if len(st.cycle_tabs) > 1 else [("Ctrl+b", "Browse")]
     elif st.title == _OUTPUT_TAB:
         if st.last_source_tab in st.tab_editors:
             ribbon_items.append(("Ctrl+d", "Editor"))
         if st.cycle_tabs:
-            ribbon_items.append(("Shift+Tab", "Back"))
+            ribbon_items.append(("Tab/Shift+Tab", "Switch"))
         ribbon_items.extend([
             ("Ctrl+b", "Browse"),
             ("Ctrl+w", "Next Pane"),
@@ -636,7 +636,7 @@ def render_frame(
         ribbon_tail = [("Ctrl+x", "Clear")]
     else:
         if len(st.cycle_tabs) > 1:
-            ribbon_items.append(("Shift+Tab", "Switch"))
+            ribbon_items.append(("Tab/Shift+Tab", "Switch"))
         ribbon_items.extend([
             ("Ctrl+b", "Browse"),
             ("Ctrl+o", "Output"),

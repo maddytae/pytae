@@ -36,7 +36,7 @@ from .formatting import (
 from .session_cmds import _exec_session_cmd
 from .state import _ExploreState
 from .terminal import _err_line
-from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
+from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config, _save_terminal_mode
 from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
@@ -358,6 +358,8 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     if st.shell_mode:
         if flat_expr in ("exit", ":pytae"):
             st.shell_mode = False
+            if flat_expr == ":pytae":
+                _save_terminal_mode(False, st.config_path)
             return
         if flat_expr.startswith(":"):
             if _exec_session_cmd(st, expr, flat_expr):
