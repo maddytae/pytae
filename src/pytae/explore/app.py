@@ -352,7 +352,7 @@ def explore_dataframe(
                 and not in_editor_edit
                 and not (st.find_mode or st.jump_mode or st.save_mode)
             )
-            if key == "shift_tab" or (key in ("\t", "tab") and in_tab_nav_mode):
+            if key in ("shift_tab", "\t", "tab") and in_tab_nav_mode:
                 # Tab -> next tab (+1), Shift+Tab -> prev tab (-1) inside the Tabs zone only
                 all_tabs = list(st.real_tabs)
                 if all_tabs and (len(all_tabs) > 1 or st.title not in all_tabs):
