@@ -4074,10 +4074,13 @@ def test_browse_slash_filter(tmp_path):
     (tmp_path / "sales_2025.csv").write_text("a\n1\n", encoding="utf-8")
     (tmp_path / "sales_2026.csv").write_text("a\n2\n", encoding="utf-8")
     (tmp_path / "costs.csv").write_text("a\n3\n", encoding="utf-8")
+    sub = tmp_path / "archive"
+    sub.mkdir()
+    (sub / "sales_old.csv").write_text("a\n0\n", encoding="utf-8")
 
     b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
     b.refresh()
-    assert len(b.entries) == 3
+    assert len(b.entries) == 4
     st = _ExploreState(
         tab_names=["browse/", ">"],
         tab_frames={"browse/": pl.DataFrame(), ">": pl.DataFrame()},
@@ -4093,21 +4096,30 @@ def test_browse_slash_filter(tmp_path):
         tab_browsers={"browse/": b},
     )
 
+    # Start on a file -> searches recursively from root_dir, including collapsed archive/
+    b.selected_idx = next(i for i, (_, p, _, _, _) in enumerate(b.entries) if p.name == "costs.csv")
     handle_browser_key(st, b, "/", 10)
     assert b.filter_mode is True
     for ch in "sales":
         handle_browser_key(st, b, ch, 10)
-    assert [p.name for _, p, _, _, _ in b.entries] == ["sales_2025.csv", "sales_2026.csv"]
+    assert [it[0].strip() for it in b.entries] == ["sales_2025.csv", "sales_2026.csv", "archive/sales_old.csv"]
     rendered = "\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True))
     assert "[/sales_]" in _strip_ansi(rendered)
 
     handle_browser_key(st, b, "enter", 10)
     assert b.filter_mode is False
-    assert len(b.entries) == 2
+    assert len(b.entries) == 3
 
     handle_browser_key(st, b, "esc", 10)
     assert b.filter_query == ""
-    assert len(b.entries) == 3
+    assert len(b.entries) == 4
+
+    # Start on a folder (archive/) -> searches recursively inside archive/ only
+    b.selected_idx = next(i for i, (_, p, d, _, _) in enumerate(b.entries) if d and p.name == "archive")
+    handle_browser_key(st, b, "/", 10)
+    for ch in "sales":
+        handle_browser_key(st, b, ch, 10)
+    assert [it[0].strip() for it in b.entries] == ["sales_old.csv"]
 
 
 def test_browse_excel_sheet_picker(tmp_path):

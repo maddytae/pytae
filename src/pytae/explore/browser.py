@@ -38,9 +38,11 @@ class BrowserState:
     row_offset: int = 0
     show_hidden: bool = False
     expanded: set[Path] = field(default_factory=set)
-    # Live `/` substring filter
+    # Live `/` recursive substring search
     filter_query: str = ""
     filter_mode: bool = False
+    filter_root: Path | None = None
+    _filter_cache: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
     # Inline multi-sheet Excel picker
     sheet_picker_path: Path | None = None
     sheet_picker_names: list[str] = field(default_factory=list)
@@ -94,6 +96,36 @@ class BrowserState:
         for name, p, sz in files:
             out.append((f"  {name}", p, False, sz, depth))
 
+    def _build_filter_cache(self, base: Path, *, limit: int = 5_000) -> list[tuple[str, Path, bool, int, int]]:
+        import os
+
+        skip_dirs = frozenset({".git", "__pycache__", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+        results: list[tuple[str, Path, bool, int, int]] = []
+        base_r = base.resolve()
+        for cur_dir, dir_names, file_names in os.walk(base_r, followlinks=False):
+            dir_names[:] = sorted(
+                d
+                for d in dir_names
+                if d not in skip_dirs and (self.show_hidden or not d.startswith("."))
+            )
+            cur_p = Path(cur_dir)
+            for fn in sorted(file_names, key=str.lower):
+                if not self.show_hidden and fn.startswith("."):
+                    continue
+                fp = cur_p / fn
+                try:
+                    sz = fp.stat().st_size
+                except OSError:
+                    sz = 0
+                try:
+                    rel = fp.relative_to(base_r).as_posix()
+                except ValueError:
+                    rel = fn
+                results.append((f"  {rel}", fp, False, sz, 0))
+                if len(results) >= limit:
+                    return results
+        return results
+
     def refresh(self) -> None:
         prev_path: Path | None = None
         if 0 <= self.selected_idx < len(self.entries):
@@ -101,11 +133,14 @@ class BrowserState:
                 prev_path = self.entries[self.selected_idx][1].resolve()
             except OSError:
                 prev_path = self.entries[self.selected_idx][1]
-        items: list[tuple[str, Path, bool, int, int]] = []
-        self._walk_dir(self.root_dir.resolve(), 0, items)
-        if self.filter_query:
+        if self.filter_query and self.filter_root is not None:
+            if not self._filter_cache:
+                self._filter_cache = self._build_filter_cache(self.filter_root)
             q_low = self.filter_query.lower()
-            items = [it for it in items if q_low in it[1].name.lower()]
+            items = [it for it in self._filter_cache if q_low in it[0].lower()]
+        else:
+            items = []
+            self._walk_dir(self.root_dir.resolve(), 0, items)
         self.entries = items
         if not self.entries:
             self.selected_idx = 0
@@ -166,10 +201,11 @@ def render_browser_viewport(
         b.row_offset = b.selected_idx - body_rows + 1
     b.row_offset = max(0, min(b.row_offset, max(0, total - body_rows)))
 
+    hdr_dir = b.filter_root if (b.filter_query or b.filter_mode) and b.filter_root is not None else b.root_dir
     if b.filter_mode:
-        header = f" [/{b.filter_query}_]  {b.root_dir}"[: term_w - 1]
+        header = f" [/{b.filter_query}_]  {hdr_dir}"[: term_w - 1]
     elif b.filter_query:
-        header = f" [/{b.filter_query}] ({total})  {b.root_dir}"[: term_w - 1]
+        header = f" [/{b.filter_query}] ({total})  {hdr_dir}"[: term_w - 1]
     else:
         header = f" {b.root_dir}"[: term_w - 1]
     out: list[str] = [
@@ -508,6 +544,8 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
         elif key == "esc":
             b.filter_mode = False
             b.filter_query = ""
+            b.filter_root = None
+            b._filter_cache = []
             b.refresh()
         elif key in ("backspace", "\x7f", "\b"):
             b.filter_query = b.filter_query[:-1]
@@ -574,9 +612,19 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
     elif key in ("enter", "right", "l"):
         _open_selected_entry(st, b)
     elif key == "/":
+        if b.entries and b.entries[b.selected_idx][2]:
+            try:
+                b.filter_root = b.entries[b.selected_idx][1].resolve()
+            except OSError:
+                b.filter_root = b.root_dir.resolve()
+        else:
+            b.filter_root = b.root_dir.resolve()
+        b._filter_cache = b._build_filter_cache(b.filter_root)
         b.filter_mode = True
     elif key == "esc" and b.filter_query:
         b.filter_query = ""
+        b.filter_root = None
+        b._filter_cache = []
         b.refresh()
     elif key in (":", "esc"):
         st.cmd_mode = True
