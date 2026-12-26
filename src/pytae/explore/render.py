@@ -556,7 +556,9 @@ def render_frame(
             )
     elif st.vars_mode:
         ribbon_items.extend([
-            ("↑/↓", "Navigate"),
+            ("↑/↓", "Row"),
+            ("h/l", "Col"),
+            ("s/0", "Sort/Reset"),
             ("Enter", "Open/Inspect"),
             ("Ctrl+x", "Close/Del"),
             ("Ctrl+w", "Next Pane"),
@@ -636,7 +638,7 @@ def render_frame(
         ribbon_tail = [("Ctrl+x", "Clear")]
     else:
         if len(st.cycle_tabs) > 1:
-            ribbon_items.append(("Tab/Shift+Tab", "Switch"))
+            ribbon_items.extend([("Tab/Shift+Tab", "Switch"), ("Shift+T", "Jump")])
         ribbon_items.extend([
             ("Ctrl+b", "Browse"),
             ("Ctrl+o", "Output"),

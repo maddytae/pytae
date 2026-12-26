@@ -451,7 +451,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("Files", ":drop [tab|tables|editors|*] / Ctrl+x", "Close active, named, group, or all (*) tabs (keeps browse/; > cleared)"),
             ("Files", ":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
             ("Files", ":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
-            ("Editor", ":edit [file.py|query.sql]", "Open a file or scratch script in an editor tab (Ctrl+s save, F5/Ctrl+d run)"),
+            ("Editor", ":edit [file.py|query.sql]", "Open file/scratch in EDIT mode (browse/ opens VIEW; i Edit, Esc View, Ctrl+s save, F5/Ctrl+d run)"),
             ("Editor", ":run [tab|file]", "Run an editor tab or .py/.sql script against live session tables"),
             ("Editor", ":w [path]", "Save active editor tab (default: current path or ./scratch.py)"),
             ("Editor", ":y [line|a-b|*]", "Copy line, line range, or all (*) pure code from active editor tab"),
@@ -462,7 +462,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("pytae>", "%py <python>  (@var)", "Persistent Python (DataFrames -> tabs; del x removes var; @var inspects/expands)"),
             ("pytae>", "%sql <query>", "Quote-free multi-line Polars SQL across all open tabs"),
             ("pytae>", "!<shell>", "Run shell command from pytae> (!cd updates cwd; !history reads shell history)"),
-            ("Theme", ":banner_color = '#HEX'", "Set top & middle banner background color ('default' to reset)"),
+            ("Theme", ":banner_color = '#HEX'", "Set inactive section banner background color ('default' for auto)"),
             ("Theme", ":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             ("Theme", ":active_color = '#HEX'", "Set active section banner background color ('default' for auto)"),
             ("Theme", ":active_tab_color = '#HEX'", "Set active tab pill background color ('default' for grey)"),
@@ -484,7 +484,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("[ / ]", "Page columns left / right"),
         ("Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
         ("Tab / Shift+Tab", "Cycle tabs inside Tabs zone (next / prev)"),
-        ("T", "Jump directly to an open table by name"),
+        ("Shift+T", "Jump directly to an open table by name"),
         ("Ctrl+o", "Toggle > output tab"),
         ("Ctrl+b", "Toggle browse/ folder browser tab (re-opens at left if closed)"),
         ("Ctrl+x", "Close active table/editor/browse tab (or clear > output tab) & release RAM"),
@@ -501,7 +501,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
         ("c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
         ("Ctrl+w / Ctrl+l / Ctrl+t", "Cycle: Terminal -> Top -> > -> Session (Ctrl+w) | Session (Ctrl+l) | Terminal (Ctrl+t)"),
-        ("? / qq", "Toggle this table help (?) / press q twice to exit (qq)"),
+        ("? / qq", "Toggle this table help (?) / qq exits from any non-typing pane"),
     ]
     return pl.DataFrame(
         {
