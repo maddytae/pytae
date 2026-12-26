@@ -67,7 +67,8 @@ def _flatten_pipeline_cmd(cmd: str) -> str:
 _TAB_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
 _COLON_CMDS_FOR_COMPLETION: tuple[str, ...] = (
     ":active_color", ":active_tab_color", ":banner_color", ":banner_text_color", ":clear_vars", ":drop", ":drop_derived",
-    ":browse", ":edit", ":help", ":load", ":pytae", ":q", ":refresh", ":reload", ":rename", ":run", ":sh",
+    ":browse", ":edit", ":help", ":load", ":load_session", ":pytae", ":q", ":refresh", ":reload", ":rename", ":run",
+    ":save_session", ":sh",
     ":tables", ":tab_banner_color", ":w", ":y",
 )
 _CLI_FLAGS_FOR_COMPLETION: tuple[str, ...] = (
@@ -173,7 +174,7 @@ def _complete_cmd_token(
             preview = ", ".join(c_matches[:6]) + (", ..." if len(c_matches) > 6 else "")
             return new_buf, new_cur, f"Matches: {preview}"
         cmd_head = stripped_before.split(None, 1)[0].lower()
-        if cmd_head in (":load", ":edit", ":run", ":w"):
+        if cmd_head in (":load", ":load_session", ":edit", ":run", ":save_session", ":w"):
             return _complete_shell_path(buf, cursor)
         if cmd_head in (":reload", ":refresh", ":drop", ":rename"):
             arg_start = cursor

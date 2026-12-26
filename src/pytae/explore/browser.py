@@ -12,10 +12,11 @@ from .formatting import _format_mem_size
 from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _Theme
 
+_EXCEL_EXTS = frozenset({".xlsx", ".xls", ".xlsm", ".xlsb"})
 _TABULAR_EXTS = frozenset(
     {
         ".csv", ".tsv", ".dat", ".parquet", ".pq", ".ipc", ".feather",
-        ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls", ".sas7bdat",
+        ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls", ".xlsb", ".sas7bdat",
     }
 )
 
@@ -37,6 +38,13 @@ class BrowserState:
     row_offset: int = 0
     show_hidden: bool = False
     expanded: set[Path] = field(default_factory=set)
+    # Live `/` substring filter
+    filter_query: str = ""
+    filter_mode: bool = False
+    # Inline multi-sheet Excel picker
+    sheet_picker_path: Path | None = None
+    sheet_picker_names: list[str] = field(default_factory=list)
+    sheet_picker_idx: int = 0
     # (label, path, is_dir, size, depth)
     entries: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
 
@@ -95,6 +103,9 @@ class BrowserState:
                 prev_path = self.entries[self.selected_idx][1]
         items: list[tuple[str, Path, bool, int, int]] = []
         self._walk_dir(self.root_dir.resolve(), 0, items)
+        if self.filter_query:
+            q_low = self.filter_query.lower()
+            items = [it for it in items if q_low in it[1].name.lower()]
         self.entries = items
         if not self.entries:
             self.selected_idx = 0
@@ -120,8 +131,31 @@ def render_browser_viewport(
     *,
     focused: bool,
 ) -> list[str]:
-    """Render visible tree entries with header, indentation, and clean size column."""
-    if not b.entries:
+    """Render visible tree entries (or active Excel sheet picker) with header and size column."""
+    if b.sheet_picker_path is not None:
+        sheets = b.sheet_picker_names
+        total_s = len(sheets)
+        body_rows = max(1, avail_rows - 2)
+        b.sheet_picker_idx = max(0, min(b.sheet_picker_idx, max(0, total_s - 1)))
+        hdr = f" Select sheet: {b.sheet_picker_path.name}  (Enter open | a all | Esc cancel)"[: term_w - 1]
+        out_s: list[str] = [
+            f"\x1b[2K{theme.header}{hdr.ljust(term_w - 1)}\x1b[0m",
+            f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m",
+        ]
+        s_off = max(0, b.sheet_picker_idx - body_rows + 1) if b.sheet_picker_idx >= body_rows else 0
+        for i in range(body_rows):
+            s_i = s_off + i
+            if s_i >= total_s:
+                out_s.append("\x1b[2K")
+                continue
+            line_s = f"  {s_i + 1}. {sheets[s_i]}"[: term_w - 1]
+            if focused and s_i == b.sheet_picker_idx:
+                out_s.append(f"\x1b[2K{theme.block_sel}{line_s.ljust(term_w - 1)}\x1b[0m")
+            else:
+                out_s.append(f"\x1b[2K{line_s}")
+        return out_s
+
+    if not b.entries and not b.filter_query:
         b.refresh()
     total = len(b.entries)
     body_rows = max(1, avail_rows - 2)
@@ -132,7 +166,12 @@ def render_browser_viewport(
         b.row_offset = b.selected_idx - body_rows + 1
     b.row_offset = max(0, min(b.row_offset, max(0, total - body_rows)))
 
-    header = f" {b.root_dir}"[: term_w - 1]
+    if b.filter_mode:
+        header = f" [/{b.filter_query}_]  {b.root_dir}"[: term_w - 1]
+    elif b.filter_query:
+        header = f" [/{b.filter_query}] ({total})  {b.root_dir}"[: term_w - 1]
+    else:
+        header = f" {b.root_dir}"[: term_w - 1]
     out: list[str] = [
         f"\x1b[2K{theme.header}{header.ljust(term_w - 1)}\x1b[0m",
         f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m",
@@ -161,10 +200,30 @@ def render_browser_viewport(
     return out
 
 
-def _open_selected_entry(st: Any, b: BrowserState) -> None:
-    if not b.entries:
-        return
-    _, target, is_dir, _, _ = b.entries[b.selected_idx]
+def _list_excel_sheets(path: Path) -> list[str]:
+    """Return sheet names for an Excel workbook, or ``[]`` on error."""
+    try:
+        from pytae.readers import ExcelReader
+
+        return ExcelReader(path).sheet_names()
+    except Exception:
+        return []
+
+
+def _open_selected_entry(
+    st: Any,
+    b: BrowserState,
+    *,
+    forced_target: Path | None = None,
+    forced_sheet: str | None = None,
+) -> None:
+    if forced_target is not None:
+        target = forced_target
+        is_dir = False
+    else:
+        if not b.entries:
+            return
+        _, target, is_dir, _, _ = b.entries[b.selected_idx]
     if is_dir:
         resolved = target.resolve()
         if resolved in b.expanded:
@@ -175,6 +234,15 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
         return
     resolved_path = target.resolve()
     resolved_str = str(resolved_path)
+    # Auto-load *.pytae.json session files on Enter.
+    if target.name.lower().endswith(".pytae.json"):
+        from .session_cmds import _load_session_file
+
+        try:
+            st.notice_msg = _load_session_file(st, resolved_path)
+        except Exception as exc:
+            st.notice_msg = f"Session error: {_err_line(exc)}"
+        return
     # Reuse already-open editor tab instead of creating a duplicate or clobbering unsaved edits.
     for ed_k, ed_v in st.tab_editors.items():
         if ed_v.path == resolved_str:
@@ -183,17 +251,26 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             st.vars_mode = False
             st.grid_cursor_visible = True
             return
+    ext = target.suffix.lower()
+    # Multi-sheet Excel picker for .xlsx / .xls / .xlsm / .xlsb when no sheet is specified yet.
+    if ext in _EXCEL_EXTS and forced_sheet is None:
+        sheets = _list_excel_sheets(resolved_path)
+        if len(sheets) > 1:
+            b.sheet_picker_path = resolved_path
+            b.sheet_picker_names = sheets
+            b.sheet_picker_idx = 0
+            return
     # Check if this file is already open as a table tab.
     existing_tbl: str | None = None
     for t_k, src_p in st.tab_sources.items():
         if src_p and not src_p.startswith("sample:") and "://" not in src_p:
             try:
                 if Path(src_p).resolve() == resolved_path:
-                    existing_tbl = t_k
-                    break
+                    if forced_sheet is None or st.tab_source_opts.get(t_k, {}).get("sheet_name") == forced_sheet:
+                        existing_tbl = t_k
+                        break
             except OSError:
                 continue
-    ext = target.suffix.lower()
     fallback_notice = ""
     preview_only = False
     file_size = 0
@@ -206,6 +283,8 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
 
         df = None
         source_opts: dict[str, Any] = {}
+        if forced_sheet is not None:
+            source_opts["sheet_name"] = forced_sheet
         import threading
         import time
 
@@ -298,7 +377,8 @@ def _open_selected_entry(st: Any, b: BrowserState) -> None:
             if existing_tbl is not None:
                 tab_n = existing_tbl
             else:
-                base = re.sub(r"[^A-Za-z0-9_]+", "_", target.stem).strip("_") or "tbl"
+                raw_stem = f"{target.stem}_{forced_sheet}" if forced_sheet else target.stem
+                base = re.sub(r"[^A-Za-z0-9_]+", "_", raw_stem).strip("_") or "tbl"
                 if base[0].isdigit():
                     base = f"t_{base}"
                 tab_n = base
@@ -391,6 +471,51 @@ def toggle_browse_tab(st: Any) -> None:
 def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) -> bool:
     """Handle one keypress while the `browse/` tree browser tab is focused. Returns True to exit."""
     st.notice_msg = ""
+    if b.sheet_picker_path is not None:
+        sheets = b.sheet_picker_names
+        total_s = len(sheets)
+        if key in ("down", "j") and total_s > 0:
+            b.sheet_picker_idx = min(total_s - 1, b.sheet_picker_idx + 1)
+        elif key in ("up", "k") and total_s > 0:
+            b.sheet_picker_idx = max(0, b.sheet_picker_idx - 1)
+        elif key == "home":
+            b.sheet_picker_idx = 0
+        elif key == "end" and total_s > 0:
+            b.sheet_picker_idx = total_s - 1
+        elif key in ("esc", "backspace", "h", "left"):
+            b.sheet_picker_path = None
+            b.sheet_picker_names = []
+            b.sheet_picker_idx = 0
+        elif key in ("enter", "right", "l") and total_s > 0:
+            wb_path = b.sheet_picker_path
+            chosen = sheets[b.sheet_picker_idx]
+            b.sheet_picker_path = None
+            b.sheet_picker_names = []
+            b.sheet_picker_idx = 0
+            _open_selected_entry(st, b, forced_target=wb_path, forced_sheet=chosen)
+        elif key == "a" and total_s > 0:
+            wb_path = b.sheet_picker_path
+            all_sheets = list(sheets)
+            b.sheet_picker_path = None
+            b.sheet_picker_names = []
+            b.sheet_picker_idx = 0
+            for sh_name in all_sheets:
+                _open_selected_entry(st, b, forced_target=wb_path, forced_sheet=sh_name)
+        return False
+    if b.filter_mode:
+        if key == "enter":
+            b.filter_mode = False
+        elif key == "esc":
+            b.filter_mode = False
+            b.filter_query = ""
+            b.refresh()
+        elif key in ("backspace", "\x7f", "\b"):
+            b.filter_query = b.filter_query[:-1]
+            b.refresh()
+        elif len(key) == 1 and key.isprintable():
+            b.filter_query += key
+            b.refresh()
+        return False
     if st.quit_confirm:
         st.quit_confirm = False
         if key in ("q", "Q"):
@@ -448,6 +573,11 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
         b.refresh()
     elif key in ("enter", "right", "l"):
         _open_selected_entry(st, b)
+    elif key == "/":
+        b.filter_mode = True
+    elif key == "esc" and b.filter_query:
+        b.filter_query = ""
+        b.refresh()
     elif key in (":", "esc"):
         st.cmd_mode = True
         st.cmd_pane_open = True

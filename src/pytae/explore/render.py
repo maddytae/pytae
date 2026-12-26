@@ -580,6 +580,7 @@ def render_frame(
         ribbon_items.extend([
             ("↑/↓/j,k", "Move"),
             ("Enter/l", "Expand/Open"),
+            ("/", "Filter"),
             ("←/h/Bksp", "Collapse"),
             ("0", "Collapse All"),
             (".", "Hidden"),

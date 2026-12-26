@@ -197,6 +197,138 @@ def _resolve_load_targets(raw_spec: str) -> list[Path]:
     raise ValueError(f"No matching files or directory: '{raw_spec}'")
 
 
+def _resolve_session_path(raw_spec: str) -> Path:
+    expanded = os.path.expandvars(os.path.expanduser(raw_spec.strip().strip("\"'")))
+    if not expanded:
+        raise ValueError("Usage: :save_session <path>  (auto-appends .pytae.json)")
+    if not expanded.lower().endswith(".pytae.json"):
+        expanded = f"{expanded}.pytae.json"
+    return Path(expanded).resolve()
+
+
+def _is_json_safe(val: Any) -> bool:
+    if val is None or isinstance(val, (bool, int, float, str)):
+        return True
+    if isinstance(val, list):
+        return all(_is_json_safe(x) for x in val)
+    if isinstance(val, dict):
+        return all(isinstance(k, str) and _is_json_safe(v) for k, v in val.items())
+    return False
+
+
+def _save_session_file(st: _ExploreState, raw_spec: str) -> str:
+    import json
+
+    dest = _resolve_session_path(raw_spec)
+    tables_out: list[dict[str, Any]] = []
+    for t_name in st.real_tabs:
+        if t_name in st.tab_sources:
+            tables_out.append(
+                {
+                    "name": t_name,
+                    "path": st.tab_sources[t_name],
+                    "opts": dict(st.tab_source_opts.get(t_name, {})),
+                }
+            )
+    editors_out: list[dict[str, str]] = []
+    for ed_name in st.real_tabs:
+        ed_buf = st.tab_editors.get(ed_name)
+        if ed_buf is not None and getattr(ed_buf, "path", None):
+            editors_out.append({"name": ed_name, "path": str(ed_buf.path)})
+    skip_keys = {"pt", "pl", "df", "__builtins__"} | set(st.tab_frames)
+    vars_out: dict[str, Any] = {
+        k: v
+        for k, v in st.py_ns.items()
+        if k not in skip_keys and not k.startswith("_") and _is_json_safe(v)
+    }
+    payload = {
+        "version": 1,
+        "tables": tables_out,
+        "editors": editors_out,
+        "vars": vars_out,
+        "active_tab": st.title if st.title != _OUTPUT_TAB else "",
+    }
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, dest)
+    for b_st in st.tab_browsers.values():
+        b_st.refresh()
+    return f"Saved '{dest.name}' ({len(tables_out)} table(s), {len(editors_out)} editor(s), {len(vars_out)} var(s))"
+
+
+def _load_session_file(st: _ExploreState, raw_spec: str | Path) -> str:
+    import json
+
+    from .editor import EditorBuffer, _empty_editor_frame
+
+    src = Path(raw_spec).resolve() if isinstance(raw_spec, Path) else _resolve_session_path(raw_spec)
+    if not src.is_file():
+        raise ValueError(f"Session file not found: '{src}'")
+    data = json.loads(src.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Invalid session file: '{src.name}'")
+
+    n_tbl = 0
+    n_ed = 0
+    n_miss = 0
+    for entry in data.get("tables", []) or []:
+        if not isinstance(entry, dict) or not entry.get("path"):
+            continue
+        t_name = str(entry.get("name") or Path(str(entry["path"])).stem)
+        t_path = str(entry["path"])
+        t_opts = entry.get("opts") if isinstance(entry.get("opts"), dict) else {}
+        try:
+            loaded_df = _reload_source_df(t_path, t_opts)
+        except Exception:
+            n_miss += 1
+            continue
+        st.set_tab_df(
+            t_name,
+            loaded_df,
+            source_path=t_path,
+            source_opts=dict(t_opts),
+            clear_formats=True,
+            save_current=False,
+            activate=False,
+            clear_selection=True,
+        )
+        n_tbl += 1
+
+    for entry in data.get("editors", []) or []:
+        if not isinstance(entry, dict) or not entry.get("path"):
+            continue
+        ed_path = Path(str(entry["path"]))
+        if not ed_path.is_file():
+            n_miss += 1
+            continue
+        ed_name = str(entry.get("name") or ed_path.name)
+        ed_buf = EditorBuffer.from_file(ed_path, name=ed_name)
+        st.tab_frames[ed_buf.name] = _empty_editor_frame()
+        st.tab_editors[ed_buf.name] = ed_buf
+        st.add_real_tab(ed_buf.name)
+        n_ed += 1
+
+    vars_data = data.get("vars")
+    n_vars = 0
+    if isinstance(vars_data, dict):
+        for k, v in vars_data.items():
+            if isinstance(k, str) and not k.startswith("_") and _is_json_safe(v):
+                st.py_ns[k] = v
+                n_vars += 1
+
+    act = str(data.get("active_tab") or "")
+    if act and act in st.tab_frames:
+        st.activate_tab(act, restore_view=False, update_target=(act in st.cycle_tabs), clear_selection=True)
+    elif st.cycle_tabs:
+        st.activate_tab(st.cycle_tabs[0], restore_view=False, update_target=True, clear_selection=True)
+    st.cmd_mode = False
+    st.vars_mode = False
+    st.grid_cursor_visible = True
+    miss_note = f", missing {n_miss}" if n_miss else ""
+    return f"Loaded '{src.name}' ({n_tbl} table(s), {n_ed} editor(s), {n_vars} var(s){miss_note})"
+
+
 def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
     """Handle `:` session commands; return True if handled, False to fall through."""
     if not flat_expr.startswith(":"):
@@ -692,6 +824,26 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.cmd_history.append(expr)
         st.shell_mode = True
         _save_terminal_mode(True, st.config_path)
+        return True
+
+    if flat_expr == ":save_session" or flat_expr.startswith(":save_session "):
+        raw_arg = flat_expr[len(":save_session") :].strip()
+        if not raw_arg:
+            raise ValueError("Usage: :save_session <path>  (auto-appends .pytae.json)")
+        msg = _save_session_file(st, raw_arg)
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.notice_msg = msg
+        return True
+
+    if flat_expr == ":load_session" or flat_expr.startswith(":load_session "):
+        raw_arg = flat_expr[len(":load_session") :].strip()
+        if not raw_arg:
+            raise ValueError("Usage: :load_session <path>  (auto-appends .pytae.json)")
+        msg = _load_session_file(st, raw_arg)
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        st.notice_msg = msg
         return True
 
     if flat_expr == ":help":

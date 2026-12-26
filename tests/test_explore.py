@@ -4065,6 +4065,182 @@ def test_terminal_mode_persists_for_pytae_and_sh_not_exit(tmp_path):
     assert _load_terminal_mode(cfg) is False
 
 
+def test_browse_slash_filter(tmp_path):
+    """Verify `/` in browse/ filters live, Enter locks, and Esc clears filter back to full tree."""
+    from pytae.explore.browser import BrowserState, handle_browser_key, render_browser_viewport
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    (tmp_path / "sales_2025.csv").write_text("a\n1\n", encoding="utf-8")
+    (tmp_path / "sales_2026.csv").write_text("a\n2\n", encoding="utf-8")
+    (tmp_path / "costs.csv").write_text("a\n3\n", encoding="utf-8")
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    assert len(b.entries) == 3
+    st = _ExploreState(
+        tab_names=["browse/", ">"],
+        tab_frames={"browse/": pl.DataFrame(), ">": pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+    )
+
+    handle_browser_key(st, b, "/", 10)
+    assert b.filter_mode is True
+    for ch in "sales":
+        handle_browser_key(st, b, ch, 10)
+    assert [p.name for _, p, _, _, _ in b.entries] == ["sales_2025.csv", "sales_2026.csv"]
+    rendered = "\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True))
+    assert "[/sales_]" in _strip_ansi(rendered)
+
+    handle_browser_key(st, b, "enter", 10)
+    assert b.filter_mode is False
+    assert len(b.entries) == 2
+
+    handle_browser_key(st, b, "esc", 10)
+    assert b.filter_query == ""
+    assert len(b.entries) == 3
+
+
+def test_browse_excel_sheet_picker(tmp_path):
+    """Verify multi-sheet Excel workbooks open the inline sheet picker and support Enter / a."""
+    import pandas as pd
+
+    from pytae.explore.browser import BrowserState, handle_browser_key, render_browser_viewport
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _DEFAULT_THEME
+
+    wb = tmp_path / "report.xlsx"
+    with pd.ExcelWriter(wb, engine="openpyxl") as writer:
+        pd.DataFrame({"x": [1, 2]}).to_excel(writer, sheet_name="Jan", index=False)
+        pd.DataFrame({"x": [3, 4]}).to_excel(writer, sheet_name="Feb", index=False)
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    st = _ExploreState(
+        tab_names=["browse/", ">"],
+        tab_frames={"browse/": pl.DataFrame(), ">": pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+    )
+
+    handle_browser_key(st, b, "enter", 10)
+    assert b.sheet_picker_path == wb.resolve()
+    assert b.sheet_picker_names == ["Jan", "Feb"]
+    picker_out = "\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True))
+    assert "Select sheet: report.xlsx" in _strip_ansi(picker_out)
+
+    # `a` loads all sheets as separate tabs
+    handle_browser_key(st, b, "a", 10)
+    assert b.sheet_picker_path is None
+    assert "report_Jan" in st.tab_frames
+    assert "report_Feb" in st.tab_frames
+    assert st.tab_source_opts["report_Jan"]["sheet_name"] == "Jan"
+    assert st.tab_source_opts["report_Feb"]["sheet_name"] == "Feb"
+
+
+def test_save_and_load_session_pytae_json(tmp_path):
+    """Verify :save_session / :load_session auto-append .pytae.json, save tables/editors/JSON-safe vars, and load in browse/."""
+    import math
+
+    from pytae.explore.browser import BrowserState, _open_selected_entry
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame
+    from pytae.explore.state import _ExploreState
+
+    csv_f = tmp_path / "sales.csv"
+    csv_f.write_text("id|amt\n1|10\n2|20\n", encoding="utf-8")
+    ed_f = tmp_path / "notes.py"
+    ed_f.write_text("x = 1\n", encoding="utf-8")
+    sess_base = tmp_path / "q4"
+    sess_file = tmp_path / "q4.pytae.json"
+
+    df = pl.read_csv(csv_f, separator="|")
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    ed = EditorBuffer.from_file(ed_f)
+    st = _ExploreState(
+        tab_names=["browse/", "sales", "notes.py", ">"],
+        tab_frames={"browse/": _empty_editor_frame(), "sales": df, "notes.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="sales",
+        active_tab_idx=1,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        tab_sources={"sales": str(csv_f)},
+        tab_source_opts={"sales": {"sep": "|"}},
+        tab_browsers={"browse/": b},
+        tab_editors={"notes.py": ed},
+        py_ns={"cutoff": 50, "tags": ["a", "b"], "math": math},
+    )
+
+    _exec_cmd_expr(st, f':save_session "{sess_base}"')
+    assert sess_file.is_file()
+    assert "Saved 'q4.pytae.json'" in st.notice_msg
+
+    # Load into a fresh state via :load_session (without extension)
+    st2 = _ExploreState(
+        tab_names=["browse/", ">"],
+        tab_frames={"browse/": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        tab_browsers={"browse/": BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)},
+    )
+    _exec_cmd_expr(st2, f':load_session "{sess_base}"')
+    assert "sales" in st2.tab_frames and st2.tab_frames["sales"].shape == (2, 2)
+    assert "notes.py" in st2.tab_editors
+    assert st2.py_ns["cutoff"] == 50
+    assert st2.py_ns["tags"] == ["a", "b"]
+    assert "math" not in st2.py_ns  # non-JSON module skipped cleanly
+    assert st2.title == "sales"
+
+    # Also auto-loads on Enter in browse/
+    st3 = _ExploreState(
+        tab_names=["browse/", ">"],
+        tab_frames={"browse/": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)},
+    )
+    _open_selected_entry(st3, st3.tab_browsers["browse/"], forced_target=sess_file)
+    assert "sales" in st3.tab_frames
+    assert st3.py_ns["cutoff"] == 50
+
+
+
 
 
 
