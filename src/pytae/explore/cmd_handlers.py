@@ -284,16 +284,25 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
         handled, b_lines, b_notice = _check_shell_builtin_or_guard(sh_cmd)
         if handled:
             if not b_lines and not b_notice:
+                new_cwd = Path.cwd().resolve()
+                for b_st in st.tab_browsers.values():
+                    if b_st.root_dir.resolve() != new_cwd:
+                        b_st.root_dir = new_cwd
+                        b_st.cwd = new_cwd
+                        b_st.expanded.clear()
+                        b_st.filter_query = ""
+                        b_st.filter_mode = False
+                        b_st.filter_root = None
+                        b_st._filter_cache = []
+                        b_st.selected_idx = 0
+                        b_st.row_offset = 0
+                        b_st.refresh()
                 return
             sh_body = "\n".join(b_lines) if b_lines else b_notice
             st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)
             return
         st.notice_msg = ""
         st.cmd_running = True
-        if st.title != _OUTPUT_TAB:
-            st.save_current_view()
-            st.last_source_tab = st.title
-            st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
         st.bg_job = _start_bg_shell_job(sh_cmd, label, tmp_path=tmp_path)
         return
     on_update = None

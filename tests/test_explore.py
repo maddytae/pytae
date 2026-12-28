@@ -4122,6 +4122,68 @@ def test_browse_slash_filter(tmp_path):
     assert [it[0].strip() for it in b.entries] == ["sales_old.csv"]
 
 
+def test_cd_syncs_browse_and_silent_bg_job_keeps_top_tab(tmp_path, monkeypatch):
+    """Verify cd updates browse/ root_dir immediately, and silent exit-0 bg jobs do not switch to >."""
+    import time
+
+    from pytae.explore.browser import BrowserState
+    from pytae.explore.cmd_handlers import _run_shell_streaming
+    from pytae.explore.state import _ExploreState
+
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "inner.csv").write_text("x\n1\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    df = pl.DataFrame({"a": [1]})
+    st = _ExploreState(
+        tab_names=["browse/", "t1", ">"],
+        tab_frames={"browse/": pl.DataFrame(), "t1": df, ">": pl.DataFrame()},
+        title="t1",
+        active_tab_idx=1,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t1",
+        cmd_target_tab="t1",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        shell_mode=True,
+        is_tty_input=True,
+        tab_browsers={"browse/": b},
+    )
+
+    # cd updates browse/ root_dir and contents immediately
+    _run_shell_streaming(st, "cd sub", "cd sub")
+    assert b.root_dir == sub.resolve()
+    assert any(p.name == "inner.csv" for _, p, _, _, _ in b.entries)
+
+    # Silent exit-0 command stays on t1 (never switches top pane to >)
+    _run_shell_streaming(st, "true", "true")
+    assert st.title == "t1"
+    deadline = time.monotonic() + 3.0
+    while st.bg_job is not None and time.monotonic() < deadline:
+        if st.bg_job.poll(st):
+            st.bg_job = None
+            break
+        time.sleep(0.02)
+    assert st.title == "t1"
+
+    # Command with output switches top pane to >
+    _run_shell_streaming(st, "echo HI_OUT", "echo HI_OUT")
+    deadline = time.monotonic() + 3.0
+    while st.bg_job is not None and time.monotonic() < deadline:
+        if st.bg_job.poll(st):
+            st.bg_job = None
+            break
+        time.sleep(0.02)
+    assert st.title == ">"
+    assert "HI_OUT" in "\n".join(st.tab_frames[">"]["output"].to_list())
+
+
+
 def test_browse_excel_sheet_picker(tmp_path):
     """Verify multi-sheet Excel workbooks open the inline sheet picker and support Enter / a."""
     import pandas as pd

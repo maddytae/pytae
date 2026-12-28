@@ -259,7 +259,14 @@ class _BgShellJob:
                 pass
             self.tmp_path = None
 
-    def _write_output(self, st: Any, out_lines: list[str], *, notice: str = "") -> None:
+    def _write_output(
+        self,
+        st: Any,
+        out_lines: list[str],
+        *,
+        notice: str = "",
+        activate: bool = False,
+    ) -> None:
         from .execution import _text_to_output_df
 
         body = "\n".join(out_lines) if out_lines else notice
@@ -267,8 +274,18 @@ class _BgShellJob:
             return
         out_df = _text_to_output_df(body, col_name="output")
         was_on_output = st.title == _OUTPUT_TAB
-        st.set_tab_df(_OUTPUT_TAB, out_df, cmd_label=self.label, save_current=not was_on_output, activate=False)
-        if was_on_output:
+        should_activate = activate and not was_on_output
+        if should_activate:
+            st.save_current_view()
+            st.last_source_tab = st.title
+        st.set_tab_df(
+            _OUTPUT_TAB,
+            out_df,
+            cmd_label=self.label,
+            save_current=False,
+            activate=should_activate,
+        )
+        if was_on_output or should_activate:
             st.raw_df = out_df
             st.display_df = out_df
             if out_df.height > 0:
@@ -277,7 +294,7 @@ class _BgShellJob:
                 st.row_offset = last_r
 
     def poll(self, st: Any) -> bool:
-        """Stream new output into `>` and update elapsed timer. Returns True when finished."""
+        """Stream new output into `>` (only switching top pane on output/error). Returns True when finished."""
         now = time.monotonic()
         elapsed = now - self.start_t
         done = (not self.thread.is_alive()) and (self.proc.poll() is not None)
@@ -296,7 +313,7 @@ class _BgShellJob:
                 else:
                     snapshot = None
             if snapshot is not None:
-                self._write_output(st, snapshot)
+                self._write_output(st, snapshot, activate=True)
             return False
 
         self.thread.join(timeout=0.5)
@@ -306,9 +323,11 @@ class _BgShellJob:
         if st.notice_msg.startswith("Running..."):
             st.notice_msg = ""
         if not final_lines:
-            self._write_output(st, [], notice=f"!{self.cmd} (exit {self.proc.returncode})")
+            # Silent exit 0 stays on the current top tab; non-zero exit switches to >.
+            rc = self.proc.returncode or 0
+            self._write_output(st, [], notice=f"!{self.cmd} (exit {rc})", activate=(rc != 0))
         else:
-            self._write_output(st, final_lines)
+            self._write_output(st, final_lines, activate=True)
         return True
 
     def cancel(self, st: Any) -> None:
