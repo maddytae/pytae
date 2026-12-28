@@ -99,10 +99,17 @@ def render_frame(
         st.col_offset = 0
 
     stats_lines: list[str] = []
-    if st.shell_overlay:
-        stats_lines = st.shell_overlay
-    elif st.show_stats and total_cols > 0:
-        stats_lines = _format_column_stats(display_df, col_names[st.selected_col_idx])
+    in_table_focus = (
+        not st.cmd_mode
+        and not st.vars_mode
+        and not st.is_browser_tab(st.title)
+        and not st.is_editor_tab(st.title)
+    )
+    if in_table_focus:
+        if st.shell_overlay:
+            stats_lines = st.shell_overlay
+        elif st.show_stats and total_cols > 0:
+            stats_lines = _format_column_stats(display_df, col_names[st.selected_col_idx])
 
     # Base chrome (8): Section Banner, Tab Row, Header, Dtype, Divider, Top Help Rule, Help Bar, Bottom Help Rule
     max_notice_lines = min(3, max(1, term_h - 9))
