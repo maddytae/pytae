@@ -297,6 +297,10 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
                         b_st.selected_idx = 0
                         b_st.row_offset = 0
                         b_st.refresh()
+                if "browse/" in st.tab_browsers and st.title != "browse/":
+                    st.save_current_view()
+                    st.last_source_tab = st.title
+                    st.activate_tab("browse/", restore_view=False, update_target=False, clear_selection=True)
                 return
             sh_body = "\n".join(b_lines) if b_lines else b_notice
             st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(sh_body, col_name="output"), cmd_label=label)

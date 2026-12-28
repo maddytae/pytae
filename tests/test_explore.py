@@ -4155,12 +4155,15 @@ def test_cd_syncs_browse_and_silent_bg_job_keeps_top_tab(tmp_path, monkeypatch):
         tab_browsers={"browse/": b},
     )
 
-    # cd updates browse/ root_dir and contents immediately
+    # cd updates browse/ root_dir and switches top pane to browse/ (keeping focus in Terminal)
     _run_shell_streaming(st, "cd sub", "cd sub")
     assert b.root_dir == sub.resolve()
     assert any(p.name == "inner.csv" for _, p, _, _, _ in b.entries)
+    assert st.title == "browse/"
+    assert st.cmd_mode is True
 
-    # Silent exit-0 command stays on t1 (never switches top pane to >)
+    # Switch back to t1 to verify silent exit-0 command stays on t1 (never switches top pane to >)
+    st.activate_tab("t1", restore_view=False, update_target=True, clear_selection=True)
     _run_shell_streaming(st, "true", "true")
     assert st.title == "t1"
     deadline = time.monotonic() + 3.0
