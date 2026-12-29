@@ -432,7 +432,7 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+
 
 **Inside `-i`:**
 - **`Arrows` / `h,j,k,l` / `[` `]` / `g` / `G`**: Move cursor (`[`/`]` pages wide columns, `g` cycles 4 corners, `G` jumps `row,col`, `Enter` peeks full cell, `z` zooms column)
-- **`Shift+Tab` / `T` / `Ctrl+o` / `Ctrl+b`**: Cycle tabs inside `Tabs` (`Shift+Tab`), jump to a table by name (`T`), toggle **`Output`** (`Ctrl+o`), or focus **`browse/`** (`Ctrl+b`, auto-refreshes on focus/save/shell exit)
+- **`Tab`/`Shift+Tab` / `Shift+T` / `Ctrl+o` / `Ctrl+b`**: Cycle tabs inside `Tabs` (`Tab` next, `Shift+Tab` prev), jump to a table by name (`Shift+T`), toggle **`Output`** (`Ctrl+o`), or focus **`browse/`** (`Ctrl+b`, recursive `/` find, inline Excel sheet expansion, auto-refreshes on focus/save/`cd`/shell exit)
 - **`:` / `Ctrl+t` / `Ctrl+w` / `Ctrl+l` / `Esc`**: Open/focus Terminal (`:`/`Ctrl+t`), cycle zones (`Ctrl+w`), or focus 4-col sortable **`Session`** pane (`Ctrl+l`: `Item | Type | Size | Remarks`, `h`/`l` + `s` + `0`, vertical scrollbar); `sh>` runs on `Enter`, `pytae>` runs on `2xEnter`/`Ctrl+d` (`Ctrl+r` searches 10k history; `Ctrl+c` cancels/clears)
 - **`/` / `n` / `N`**: Find inside table (`abc` substring, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` cycles col → all → header)
 - **`f` / `F` & `s` / `S`**: AND-stacked quick cell filter (`==` → `!=` keeping nulls → remove) and cumulative multi-column sort (`▲1`/`▼2`), with live runnable `-filter ... -arrange ...` CLI bar (`Ctrl+y` copies full CLI)

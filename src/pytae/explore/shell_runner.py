@@ -323,8 +323,10 @@ class _BgShellJob:
         if st.notice_msg.startswith("Running..."):
             st.notice_msg = ""
         if not final_lines:
-            # Silent exit 0 stays on the current top tab; non-zero exit switches to >.
+            # Silent exit 0 stays on the current top tab with a brief notice; non-zero exit switches to >.
             rc = self.proc.returncode or 0
+            if rc == 0:
+                st.notice_msg = f"Ran: {self.cmd}"
             self._write_output(st, [], notice=f"!{self.cmd} (exit {rc})", activate=(rc != 0))
         else:
             self._write_output(st, final_lines, activate=True)

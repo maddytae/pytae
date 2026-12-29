@@ -316,17 +316,21 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
-| **Tabs & Panes** | `Shift+Tab` | Cycle tabs inside the **`Tabs`** zone (`browse/` → tables/editors; skips `>`) |
-| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed; auto-refreshes on focus) |
+| **Tabs & Panes** | `Tab` / `Shift+Tab` | Cycle tabs inside the **`Tabs`** zone (next / prev; gated to `in_tab_nav_mode` so it never steals focus from Terminal/`Session`/Editor `EDIT`) |
+| | `Shift+T` | Jump directly to an open table by name |
+| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed; auto-refreshes on focus/save/`cd`/shell exit) |
 | | `Ctrl+o` | Focus **`>`** output tab (highlights both `Output` and `>`) |
 | | `Ctrl+t` | Open & focus **Terminal** (`:` also works outside editor) |
 | | `Ctrl+l` | Focus **`Session`** HUD — 4-col sortable table (`Item \| Type \| Size \| Remarks`; `h`/`l` pick col, `s` sort `asc→desc→off`, `0` reset, `↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete) |
 | | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Session item |
 | | `:drop [tab\|tables\|editors\|*]` | Clear `>` or close active, named, group, or all (`*`) tabs (keeps `browse/`) & release RAM |
-| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or open file (table files always reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editor tabs focus without losing edits; `Ctrl+c` opens 500-line preview) |
-| | `Bksp` / `h` / `←` | Collapse folder / jump to parent |
-| | `0` / `.` | Collapse all folders / toggle dotfiles |
+| | `:save_session` / `:load_session <path>` | Save/restore file-linked tables, editor paths, JSON-safe `%py` vars, and `active_tab` (`*.pytae.json`, auto-appended; `Enter` in `browse/` loads it) |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or multi-sheet Excel workbook (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`), or open file (tables reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editors keep unsaved edits; `*.pytae.json` loads session; `Ctrl+c` opens 500-line preview) |
+| | `/` | Recursive substring find from highlighted folder (or `root_dir`; skips `.git`/`__pycache__`/`node_modules`/caches) |
+| | `a` (on Excel workbook) | Open all sheets as separate tabs (`<stem>_<sheet>`) |
+| | `Bksp` / `h` / `←` | Collapse folder/workbook / jump to parent |
+| | `0` / `.` | Collapse all folders & Excel workbooks / toggle dotfiles |
 | **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
 | | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.sql`, `.sh`, `.bat`, `.cmd` |
 | | `Ctrl+a` / `:y [a-b\|*]` | Copy all code / yank line range (no line numbers) |
@@ -353,8 +357,8 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default shell mode with OS prompt; `:pytae` ↔ `:sh`) + **`Session`** HUD |
-| | `Enter` (`sh`) / `2xEnter` (`pytae>`) | Execute command (background streaming into `>`, `Running... Ns` timer) |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default `sh>`; `:pytae` ↔ `:sh` persists in `~/.pytae/config.json`; `exit` in `sh>` is session-only) + **`Session`** HUD |
+| | `Enter` (`sh`) / `2xEnter` (`pytae>`) | Execute command (last command echoed dimmed above prompt; `cd` updates & shows `browse/`; silent exit-0 stays on current tab with `Ran: <cmd>`; output/errors switch to `>`) |
 | | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+r` | Reverse history search |
 | | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |

@@ -4162,7 +4162,7 @@ def test_cd_syncs_browse_and_silent_bg_job_keeps_top_tab(tmp_path, monkeypatch):
     assert st.title == "browse/"
     assert st.cmd_mode is True
 
-    # Switch back to t1 to verify silent exit-0 command stays on t1 (never switches top pane to >)
+    # Silent exit-0 command stays on t1 (never switches top pane to >) and flashes Ran: <cmd>
     st.activate_tab("t1", restore_view=False, update_target=True, clear_selection=True)
     _run_shell_streaming(st, "true", "true")
     assert st.title == "t1"
@@ -4173,6 +4173,7 @@ def test_cd_syncs_browse_and_silent_bg_job_keeps_top_tab(tmp_path, monkeypatch):
             break
         time.sleep(0.02)
     assert st.title == "t1"
+    assert st.notice_msg == "Ran: true"
 
     # Command with output switches top pane to >
     _run_shell_streaming(st, "echo HI_OUT", "echo HI_OUT")

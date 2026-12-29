@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Session Bookmarks (`:save_session` / `:load_session`, `*.pytae.json`)**:
+  - Auto-appends `.pytae.json` when omitted; saves file-linked tables (`name`, `path`, `opts`), open editor file paths, JSON-safe `%py` variables (`int`, `float`, `str`, `bool`, `None`, `list`, `dict`), and `active_tab`. Pressing `Enter` on any `*.pytae.json` file in `browse/` loads it directly.
+- **Inline Expandable Excel Workbooks & Recursive `/` Find in `browse/` (`src/pytae/explore/browser.py`)**:
+  - `.xlsx`, `.xls`, `.xlsm`, and `.xlsb` workbooks show `▸`/`▾` and expand lazily inline like folders (`Enter` opens a sheet as `<stem>_<sheet>`, `a` opens all sheets, `Bksp`/`h`/`←` collapses, `0` collapses all). Single-sheet workbooks open directly.
+  - **`/`** in `browse/` searches **recursively** from the highlighted folder (or `root_dir` when on a file), displaying relative paths and skipping `.git`, `__pycache__`, `node_modules`, and cache dirs.
+  - Added `.xlsb` zip detection (`xl/workbook.bin`) in `ExcelReader._load()` so missing `pyxlsb` surfaces a clear install error instead of `openpyxl`'s `File contains no valid workbook part`.
+- **Persistent Terminal Mode & Smarter Shell Routing (`themes.py`, `app.py`, `cmd_handlers.py`, `shell_runner.py`)**:
+  - `:pytae` and `:sh` persist `terminal_mode` (`"shell"` default on fresh install) in `~/.pytae/config.json`; `exit` in `sh>` remains session-only.
+  - Last executed command echoes dimmed (without repeated prompt prefix) right above the live prompt.
+  - `cd` immediately syncs and displays `browse/` while keeping keyboard focus in Terminal.
+  - Silent exit-0 shell commands stay on the current top tab and flash **`Ran: <cmd>`**; output or non-zero exit switches to `>`.
+- **Contextual `u Undo` & Tab/Shift+Tab Cycling**:
+  - **`Tab` / `Shift+Tab`** cycle forward/backward inside the `Tabs` zone only and are both gated behind `in_tab_nav_mode` (never steal focus from Terminal, `Session`, or Editor `EDIT`).
+  - Table help ribbon now shows **`u Undo`** contextually when undo history exists, plus **`Shift+T Jump`**, **`h/l Col`**, and **`s/0 Sort/Reset`** in `Session`.
+  - Cell peek overlay and column stats drawer render strictly on focused table tabs; table `-filter`/`-arrange` notices hide while focused in Terminal.
 - **4-Zone Section Banners & Decoupled Theme Settings (`src/pytae/explore/render.py`, `themes.py`, `cmd_handlers.py`, `state.py`)**:
   - Split the interactive explorer (`pytae -i`) into 4 clear visual zones with aligned `│` dividers: **`Tabs` │ `Output`** on top, and **`~/repo` │ `Session`** on the bottom.
   - Added **`:tab_banner_color`** (tab pills row background, default `#E6EAE8` mist grey, independent of `Output`) and **`:active_tab_color`** (active tab pill inside `Tabs`, default `#52796F` muted sage), persisted to `~/.pytae/config.json` with Tab completion and `:help` entries.

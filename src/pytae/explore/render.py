@@ -674,6 +674,8 @@ def render_frame(
         )
         if has_resettable:
             ribbon_items.append(("0", "Reset"))
+        if st.tab_undo.get(st.title):
+            ribbon_items.append(("u", "Undo"))
         if st.title == _OUTPUT_TAB and total_rows > 0:
             ribbon_items.append(("X", "Clear"))
         ribbon_tail = [("?", "Help"), ("qq", "Exit")]
