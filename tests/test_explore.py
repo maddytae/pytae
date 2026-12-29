@@ -4498,6 +4498,58 @@ def test_stats_drawer_includes_sum():
     assert "Sum: 60" in joined
 
 
+def test_recent_sessions_list_and_deleted_skip(tmp_path):
+    """Verify :sessions lists recent_sessions from config.json (most-recent-first, deduped, cap 20, skips deleted)."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _OUTPUT_TAB, _load_recent_sessions, _record_recent_session
+
+    cfg = tmp_path / "config.json"
+    st = _ExploreState(
+        tab_names=[_OUTPUT_TAB],
+        tab_frames={_OUTPUT_TAB: pl.DataFrame()},
+        title=_OUTPUT_TAB,
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=_OUTPUT_TAB,
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        config_path=cfg,
+    )
+
+    # Empty state explains it does not scan disk
+    _exec_cmd_expr(st, ":sessions")
+    out_empty = st.tab_frames[_OUTPUT_TAB]["output"][0]
+    assert "does not scan disk" in out_empty
+
+    # Save two sessions across different folders, delete one, check :sessions skips deleted
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    _exec_cmd_expr(st, f':save_session "{dir_a / "alpha"}"')
+    _exec_cmd_expr(st, f':save_session "{dir_b / "beta"}"')
+    assert _load_recent_sessions(cfg) == [
+        str((dir_b / "beta.pytae.json").resolve()),
+        str((dir_a / "alpha.pytae.json").resolve()),
+    ]
+    (dir_a / "alpha.pytae.json").unlink()
+    _exec_cmd_expr(st, ":sessions")
+    out_df = st.tab_frames[_OUTPUT_TAB]
+    assert out_df.columns == ["name", "file_path"]
+    assert out_df["name"].to_list() == ["beta"]
+    assert "not a disk scan" in st.notice_msg
+
+    # Loading beta keeps it deduplicated at front; cap at 20
+    _exec_cmd_expr(st, f':load_session "{dir_b / "beta"}"')
+    for i in range(25):
+        _record_recent_session(tmp_path / f"s_{i}.pytae.json", cfg)
+    assert len(_load_recent_sessions(cfg)) == 20
+
+
 
 
 

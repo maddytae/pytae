@@ -11,6 +11,7 @@ from pathlib import Path
 
 _EXCEL_MAX_ROWS = 1_048_576
 _DEFAULT_HISTORY_LIMIT = 10_000
+_MAX_RECENT_SESSIONS = 20
 _OUTPUT_TAB = ">"
 _DEFAULT_BANNER_COLOR = "#2F3E46"
 _DEFAULT_BANNER_TEXT_COLOR = "#F4F6F5"
@@ -373,6 +374,46 @@ def _save_terminal_mode(is_shell: bool, path: Path | None) -> None:
             except Exception:
                 data = {}
         data["terminal_mode"] = "shell" if is_shell else "pytae"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        pass
+
+
+def _load_recent_sessions(path: Path | None) -> list[str]:
+    """Load up to ``_MAX_RECENT_SESSIONS`` recent ``*.pytae.json`` absolute paths from ``config.json``."""
+    if path is None or not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            raw = data.get("recent_sessions")
+            if isinstance(raw, list):
+                return [p for p in raw if isinstance(p, str) and p.strip()][:_MAX_RECENT_SESSIONS]
+    except Exception:
+        pass
+    return []
+
+
+def _record_recent_session(session_path: Path | str, path: Path | None) -> None:
+    """Prepend *session_path* (absolute, deduped, capped at 20) to ``recent_sessions`` in ``config.json``."""
+    if path is None:
+        return
+    try:
+        resolved = str(Path(session_path).expanduser().resolve())
+        data: dict[str, object] = {}
+        if path.is_file():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+        existing = data.get("recent_sessions")
+        prev = [p for p in existing if isinstance(p, str) and p.strip() and p != resolved] if isinstance(existing, list) else []
+        data["recent_sessions"] = [resolved, *prev][:_MAX_RECENT_SESSIONS]
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = path.with_suffix(".json.tmp")
         tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

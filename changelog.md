@@ -5,8 +5,9 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Session Bookmarks (`:save_session` / `:load_session`, `*.pytae.json`)**:
+- **Session Bookmarks (`:save_session` / `:load_session` / `:sessions`, `*.pytae.json`)**:
   - Auto-appends `.pytae.json` when omitted; saves file-linked tables (`name`, `path`, `opts`), open editor file paths, JSON-safe `%py` variables (`int`, `float`, `str`, `bool`, `None`, `list`, `dict`), and `active_tab`. Pressing `Enter` on any `*.pytae.json` file in `browse/` loads it directly.
+  - Added **`:sessions`** backed by a `recent_sessions` list (up to 20 absolute paths) in `~/.pytae/config.json`, updated automatically on every `:save_session` / `:load_session`. Prints `name | file_path` in `>`, skipping deleted files — **not** a full-disk scan for every `*.pytae.json`.
 - **Inline Expandable Excel Workbooks & Recursive `/` Find in `browse/` (`src/pytae/explore/browser.py`)**:
   - `.xlsx`, `.xls`, `.xlsm`, and `.xlsb` workbooks show `▸`/`▾` and expand lazily inline like folders (`Enter` opens a sheet as `<stem>_<sheet>`, `a` opens all sheets, `Bksp`/`h`/`←` collapses, `0` collapses all). Single-sheet workbooks open directly.
   - **`/`** in `browse/` searches **recursively** from the highlighted folder (or `root_dir` when on a file), displaying relative paths and skipping `.git`, `__pycache__`, `node_modules`, and cache dirs.

@@ -261,6 +261,9 @@ def _save_session_file(st: _ExploreState, raw_spec: str) -> str:
     tmp = dest.with_suffix(dest.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, dest)
+    from .themes import _record_recent_session
+
+    _record_recent_session(dest, st.config_path)
     for b_st in st.tab_browsers.values():
         b_st.refresh()
     return f"Saved '{dest.name}' ({len(tables_out)} table(s), {len(editors_out)} editor(s), {len(vars_out)} var(s))"
@@ -334,6 +337,9 @@ def _load_session_file(st: _ExploreState, raw_spec: str | Path) -> str:
     st.cmd_mode = False
     st.vars_mode = False
     st.grid_cursor_visible = True
+    from .themes import _record_recent_session
+
+    _record_recent_session(src, st.config_path)
     miss_note = f", missing {n_miss}" if n_miss else ""
     return f"Loaded '{src.name}' ({n_tbl} table(s), {n_ed} editor(s), {n_vars} var(s){miss_note})"
 
@@ -866,6 +872,32 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         _save_terminal_mode(True, st.config_path)
         return True
 
+    if flat_expr == ":sessions":
+        from .themes import _load_recent_sessions
+
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        existing = [Path(p) for p in _load_recent_sessions(st.config_path) if Path(p).is_file()]
+        if existing:
+            sess_df = pl.DataFrame(
+                {
+                    "name": [p.name.removesuffix(".pytae.json") for p in existing],
+                    "file_path": [str(p) for p in existing],
+                }
+            )
+            st.set_tab_df(_OUTPUT_TAB, sess_df, cmd_label=":sessions")
+            st.notice_msg = f"{len(existing)} recent session(s) from config (not a disk scan)"
+        else:
+            st.set_tab_df(
+                _OUTPUT_TAB,
+                _text_to_output_df(
+                    "(no recent sessions tracked yet — :save_session / :load_session records up to 20 paths in ~/.pytae/config.json; does not scan disk)",
+                    col_name="output",
+                ),
+                cmd_label=":sessions",
+            )
+        return True
+
     if flat_expr == ":save_session" or flat_expr.startswith(":save_session "):
         raw_arg = flat_expr[len(":save_session") :].strip()
         if not raw_arg:
@@ -894,5 +926,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :replace <old> <new>, :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
+        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :replace <old> <new>, :sessions, :save_session, :load_session, :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
     )
