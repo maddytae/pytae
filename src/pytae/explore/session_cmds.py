@@ -51,6 +51,7 @@ def _reload_one_tab(
     saved_zoom: str | None = None
     saved_pin_col: int | None = None
     saved_pin_row: int | None = None
+    saved_hidden_cols: set[str] = set()
     saved_view: dict[str, Any] | None = None
     if keep_view:
         st.save_current_view()
@@ -68,6 +69,7 @@ def _reload_one_tab(
         saved_zoom = st.tab_zoom.get(target_t)
         saved_pin_col = st.tab_pin_col.get(target_t)
         saved_pin_row = st.tab_pin_row.get(target_t)
+        saved_hidden_cols = set(st.tab_hidden_cols.get(target_t, ()))
         saved_view = dict(st.tab_views.get(target_t, {}))
 
     st.set_tab_df(
@@ -114,11 +116,18 @@ def _reload_one_tab(
             st.tab_pin_col[target_t] = saved_pin_col
         if saved_pin_row is not None and saved_pin_row < fresh_df.shape[0]:
             st.tab_pin_row[target_t] = saved_pin_row
+        kept_hidden = {c for c in saved_hidden_cols if c in cols_set}
+        if kept_hidden and len(kept_hidden) < len(fresh_df.columns):
+            st.tab_hidden_cols[target_t] = kept_hidden
+        else:
+            kept_hidden = set()
         new_display = (
             _apply_quick_filters_and_sort(fresh_df, kept_filters, kept_sorts)
             if (kept_filters or kept_sorts)
             else fresh_df
         )
+        if kept_hidden:
+            new_display = new_display.select([c for c in new_display.columns if c not in kept_hidden])
         max_r = max(0, new_display.shape[0] - 1)
         max_c = max(0, new_display.shape[1] - 1)
         sel_r = min(int(saved_view.get("selected_row_idx", 0)), max_r) if saved_view else 0
@@ -497,6 +506,7 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.tab_zoom,
             st.tab_pin_col,
             st.tab_pin_row,
+            st.tab_hidden_cols,
             st.tab_cmds,
             st.tab_sources,
             st.tab_source_opts,
@@ -726,6 +736,36 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         st.notice_msg = f"Saved '{Path(saved_p).name}'"
         return True
 
+    if flat_expr == ":replace" or flat_expr.startswith(":replace "):
+        from pytae._cli_eval import _split_cli_tokens
+
+        raw_arg = flat_expr[len(":replace") :].strip()
+        tokens = _split_cli_tokens(raw_arg) if raw_arg else []
+        if len(tokens) != 2:
+            raise ValueError("Usage: :replace <old> <new>  (quote strings with spaces)")
+        old_s, new_s = tokens[0], tokens[1]
+        if not old_s:
+            raise ValueError("Search text cannot be empty")
+        target_ed = st.title if st.title in st.tab_editors else st.last_editor_tab
+        if not target_ed or target_ed not in st.tab_editors:
+            raise ValueError("No open editor tab to replace in")
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        buf = st.tab_editors[target_ed]
+        count = 0
+        for idx_ln, ln in enumerate(buf.lines):
+            hits = ln.count(old_s)
+            if hits:
+                buf.lines[idx_ln] = ln.replace(old_s, new_s)
+                count += hits
+        if count > 0:
+            buf.dirty = True
+            buf.clamp_cursor()
+            st.notice_msg = f"Replaced {count} occurrence(s) in '{buf.name}'"
+        else:
+            st.notice_msg = f"No matches for '{old_s}' in '{buf.name}'"
+        return True
+
     if flat_expr == ":y" or flat_expr.startswith(":y "):
         arg = flat_expr[len(":y") :].strip()
         target_ed = st.title if st.title in st.tab_editors else st.last_editor_tab
@@ -854,5 +894,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
+        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :replace <old> <new>, :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
     )

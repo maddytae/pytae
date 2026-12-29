@@ -66,6 +66,12 @@ class EditorBuffer:
     dirty: bool = False
     editing: bool = False
     lang: str = "py"
+    find_mode: bool = False
+    find_query: str = ""
+    find_matches: list[tuple[int, int]] = field(default_factory=list)
+    find_pos: int = 0
+    jump_mode: bool = False
+    jump_buf: str = ""
 
     @property
     def text(self) -> str:
@@ -327,11 +333,98 @@ def render_editor_viewport(
     return rendered, cursor_seq
 
 
+def _find_in_editor(buf: EditorBuffer, query: str) -> list[tuple[int, int]]:
+    """Return case-insensitive ``(row, col)`` matches of *query* across ``buf.lines``."""
+    if not query:
+        return []
+    needle = query.lower()
+    matches: list[tuple[int, int]] = []
+    for r_idx, line in enumerate(buf.lines):
+        low = line.lower()
+        start = 0
+        while True:
+            pos = low.find(needle, start)
+            if pos == -1:
+                break
+            matches.append((r_idx, pos))
+            start = pos + max(1, len(needle))
+    return matches
+
+
+def _jump_to_editor_match(buf: EditorBuffer, match_idx: int) -> tuple[int, int]:
+    """Move cursor to ``buf.find_matches[match_idx % len]`` and return ``(row, col)``."""
+    buf.find_pos = match_idx % len(buf.find_matches)
+    r_idx, c_idx = buf.find_matches[buf.find_pos]
+    buf.cursor_row = r_idx
+    buf.cursor_col = c_idx
+    buf.clamp_cursor()
+    return r_idx, c_idx
+
+
 def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, copy_fn: Any = None) -> bool:
     """Handle one keypress while an editor tab is focused (VIEW mode by default from browse/, EDIT via `i` or `:edit`). Returns True to exit."""
     buf.clamp_cursor()
     st.notice_msg = ""
     if not buf.editing:
+        if buf.find_mode:
+            if key == "esc":
+                buf.find_mode = False
+                return False
+            if key == "enter":
+                buf.find_mode = False
+                q = buf.find_query
+                if not q:
+                    buf.find_matches = []
+                    buf.find_pos = 0
+                    return False
+                matches = _find_in_editor(buf, q)
+                buf.find_matches = matches
+                if not matches:
+                    buf.find_pos = 0
+                    st.notice_msg = f"No matches for '{q}'"
+                else:
+                    cur_rc = (buf.cursor_row, buf.cursor_col)
+                    first_i = next((i for i, rc in enumerate(matches) if rc >= cur_rc), 0)
+                    r_hit, _ = _jump_to_editor_match(buf, first_i)
+                    st.notice_msg = f"Match {buf.find_pos + 1}/{len(matches)} (line {r_hit + 1})"
+                return False
+            if key == "backspace":
+                buf.find_query = buf.find_query[:-1]
+                st.notice_msg = f"Find: {buf.find_query}"
+                return False
+            if len(key) == 1 and key.isprintable():
+                buf.find_query += key
+                st.notice_msg = f"Find: {buf.find_query}"
+                return False
+            st.notice_msg = f"Find: {buf.find_query}"
+            return False
+        if buf.jump_mode:
+            if key == "esc":
+                buf.jump_mode = False
+                return False
+            if key == "enter":
+                buf.jump_mode = False
+                raw = buf.jump_buf.strip()
+                if not raw:
+                    return False
+                if not raw.isdigit():
+                    st.notice_msg = f"Invalid line '{raw}'"
+                    return False
+                buf.cursor_row = max(0, min(int(raw) - 1, len(buf.lines) - 1))
+                buf.cursor_col = 0
+                buf.clamp_cursor()
+                st.notice_msg = f"Line {buf.cursor_row + 1}/{len(buf.lines)}"
+                return False
+            if key == "backspace":
+                buf.jump_buf = buf.jump_buf[:-1]
+                st.notice_msg = f"Go to line: {buf.jump_buf}"
+                return False
+            if len(key) == 1 and key.isdigit():
+                buf.jump_buf += key
+                st.notice_msg = f"Go to line: {buf.jump_buf}"
+                return False
+            st.notice_msg = f"Go to line: {buf.jump_buf}"
+            return False
         if st.quit_confirm:
             st.quit_confirm = False
             if key in ("q", "Q"):
@@ -339,6 +432,21 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             return False
         if key == "i":
             buf.editing = True
+            return False
+        if key == "/":
+            buf.find_mode = True
+            buf.find_query = ""
+            st.notice_msg = "Find: "
+            return False
+        if key in ("n", "N") and buf.find_matches:
+            step = 1 if key == "n" else -1
+            r_hit, _ = _jump_to_editor_match(buf, buf.find_pos + step)
+            st.notice_msg = f"Match {buf.find_pos + 1}/{len(buf.find_matches)} (line {r_hit + 1})"
+            return False
+        if key == "G":
+            buf.jump_mode = True
+            buf.jump_buf = ""
+            st.notice_msg = "Go to line: "
             return False
         if key in ("up", "k"):
             buf.cursor_row = max(0, buf.cursor_row - 1)

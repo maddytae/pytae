@@ -4327,6 +4327,177 @@ def test_save_and_load_session_pytae_json(tmp_path):
     assert st3.py_ns["cutoff"] == 50
 
 
+def test_editor_view_find_and_jump_line():
+    """Verify editor VIEW mode supports `/` find (`n`/`N` wrap) and `G` jump-to-line."""
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.state import _ExploreState
+
+    buf = EditorBuffer(
+        name="demo.py",
+        lines=["alpha = 1", "beta = 2", "ALPHA_TWO = 3", "gamma = 4", "end_alpha = 5"],
+        editing=False,
+        lang="py",
+    )
+    st = _ExploreState(
+        tab_names=["demo.py", ">"],
+        tab_frames={"demo.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="demo.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="demo.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_editors={"demo.py": buf},
+    )
+
+    # `/` find case-insensitive
+    handle_editor_key(st, buf, "/", 10)
+    assert buf.find_mode is True
+    for ch in "alpha":
+        handle_editor_key(st, buf, ch, 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.find_mode is False
+    assert (buf.cursor_row, buf.cursor_col) == (0, 0)
+    assert "Match 1/3" in st.notice_msg
+
+    # `n` next, `N` prev wrap
+    handle_editor_key(st, buf, "n", 10)
+    assert buf.cursor_row == 2
+    assert "Match 2/3" in st.notice_msg
+    handle_editor_key(st, buf, "n", 10)
+    assert buf.cursor_row == 4
+    handle_editor_key(st, buf, "n", 10)
+    assert buf.cursor_row == 0
+    handle_editor_key(st, buf, "N", 10)
+    assert buf.cursor_row == 4
+
+    # `G` jump to line (1-indexed, clamped)
+    handle_editor_key(st, buf, "G", 10)
+    assert buf.jump_mode is True
+    handle_editor_key(st, buf, "3", 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.jump_mode is False
+    assert buf.cursor_row == 2
+    assert "Line 3/5" in st.notice_msg
+
+    # Clamp past end
+    handle_editor_key(st, buf, "G", 10)
+    for ch in "99":
+        handle_editor_key(st, buf, ch, 10)
+    handle_editor_key(st, buf, "enter", 10)
+    assert buf.cursor_row == 4
+
+
+def test_table_hide_column_undo_and_reset():
+    """Verify `H` hides the focused column, refuses hiding last column, and restores via `u` / `0`."""
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.table_handlers import handle_table_key
+
+    df = pl.DataFrame({"a": [1, 2], "b": [3, 4], "c": [5, 6]})
+    st = _ExploreState(
+        tab_names=["t", ">"],
+        tab_frames={"t": df, ">": pl.DataFrame()},
+        title="t",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t",
+        cmd_target_tab="t",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+    )
+
+    def _press(k: str) -> None:
+        handle_table_key(
+            st,
+            k,
+            visible_data_rows=10,
+            visible_cols=[0, 1, 2],
+            max_row_offset=0,
+            max_notice_lines=2,
+            term_w=100,
+            term_h=24,
+            copy_fn=lambda _s: True,
+            max_copy_rows=1000,
+        )
+
+    _press("right")  # focus 'b'
+    _press("H")
+    assert st.display_df.columns == ["a", "c"]
+    assert "Hid 'b' (1 hidden" in st.notice_msg
+    frame_ansi, *_ = render_frame(st, 100, 24)
+    assert "(1 hidden)" in _strip_ansi(frame_ansi)
+
+    # Hide 'c', then try hiding last column 'a'
+    _press("H")
+    assert st.display_df.columns == ["a"]
+    _press("H")
+    assert st.display_df.columns == ["a"]
+    assert "Cannot hide last visible column" in st.notice_msg
+
+    # `u` undo restores 'c'
+    _press("u")
+    assert st.display_df.columns == ["a", "c"]
+
+    # `0` reset restores all columns
+    _press("0")
+    assert st.display_df.columns == ["a", "b", "c"]
+    assert not st.tab_hidden_cols.get("t")
+
+
+def test_replace_command_on_editor_tab():
+    """Verify `:replace <old> <new>` replaces literal occurrences (incl. quoted spaces) and marks buffer dirty."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame
+    from pytae.explore.state import _ExploreState
+
+    buf = EditorBuffer(
+        name="script.py",
+        lines=['msg = "hello world"', 'print("hello world")'],
+        editing=False,
+        lang="py",
+    )
+    st = _ExploreState(
+        tab_names=["script.py", ">"],
+        tab_frames={"script.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="script.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="script.py",
+        cmd_target_tab="",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        tab_editors={"script.py": buf},
+        last_editor_tab="script.py",
+    )
+
+    _exec_cmd_expr(st, ':replace "hello world" "hi pytae"')
+    assert buf.dirty is True
+    assert buf.lines == ['msg = "hi pytae"', 'print("hi pytae")']
+    assert "Replaced 2 occurrence(s) in 'script.py'" in st.notice_msg
+
+    _exec_cmd_expr(st, ":replace nonexistent foo")
+    assert "No matches for 'nonexistent' in 'script.py'" in st.notice_msg
+
+
+def test_stats_drawer_includes_sum():
+    """Verify numeric column stats drawer includes Sum alongside Nulls percentage."""
+    from pytae.explore.formatting import _format_column_stats
+
+    df = pl.DataFrame({"amt": [10.0, 20.0, None, 30.0]})
+    lines = _format_column_stats(df, "amt")
+    joined = "\n".join(lines)
+    assert "Nulls: 1 (25.0%)" in joined
+    assert "Sum: 60" in joined
+
+
 
 
 

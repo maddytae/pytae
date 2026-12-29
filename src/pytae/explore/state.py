@@ -45,6 +45,7 @@ class _ExploreState:
     tab_zoom: dict[str, str | None] = field(default_factory=dict)
     tab_pin_col: dict[str, int] = field(default_factory=dict)
     tab_pin_row: dict[str, int] = field(default_factory=dict)
+    tab_hidden_cols: dict[str, set[str]] = field(default_factory=dict)
     py_ns: dict[str, Any] = field(default_factory=dict)
     theme: _Theme = _DEFAULT_THEME
 
@@ -125,7 +126,7 @@ class _ExploreState:
     def is_view_modified(self, name: str) -> bool:
         if not self.is_file_linked(name):
             return False
-        if self.tab_filters.get(name) or self.tab_sorts.get(name):
+        if self.tab_filters.get(name) or self.tab_sorts.get(name) or self.tab_hidden_cols.get(name):
             return True
         fmt = self.tab_formats.get(name)
         if fmt and any(fmt.get(k) for k in ("comma", "rate", "scale", "dec", "str")):
@@ -181,6 +182,7 @@ class _ExploreState:
             "zoom": self.tab_zoom.get(t),
             "pin_col": self.tab_pin_col.get(t),
             "pin_row": self.tab_pin_row.get(t),
+            "hidden_cols": set(self.tab_hidden_cols.get(t, ())),
         }
 
     def push_undo(self, snap: dict[str, Any], name: str | None = None, *, max_depth: int = 50) -> None:
@@ -220,6 +222,11 @@ class _ExploreState:
             self.tab_pin_row[t] = snap["pin_row"]
         else:
             self.tab_pin_row.pop(t, None)
+        hidden = snap.get("hidden_cols")
+        if hidden:
+            self.tab_hidden_cols[t] = set(hidden)
+        else:
+            self.tab_hidden_cols.pop(t, None)
 
     def clear_tab_meta(
         self,
@@ -234,6 +241,7 @@ class _ExploreState:
         self.tab_zoom.pop(name, None)
         self.tab_pin_col.pop(name, None)
         self.tab_pin_row.pop(name, None)
+        self.tab_hidden_cols.pop(name, None)
         if include_sources:
             self.tab_sources.pop(name, None)
             self.tab_source_opts.pop(name, None)

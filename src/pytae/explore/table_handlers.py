@@ -53,8 +53,15 @@ def handle_table_key(
     # Clear transient notice on next navigation/action key
     st.notice_msg = ""
 
-    _undo_keys = ("P", "s", "S", "f", "F", "z", ",", "p", "m", "t", "0", ".")
+    _undo_keys = ("P", "s", "S", "f", "F", "z", "H", ",", "p", "m", "t", "0", ".")
     _undo_before = st.snapshot_view_state(st.title) if key in _undo_keys else None
+
+    def _apply_hidden(df: pl.DataFrame) -> pl.DataFrame:
+        hidden = st.tab_hidden_cols.get(st.title)
+        if not hidden:
+            return df
+        keep = [c for c in df.columns if c not in hidden]
+        return df.select(keep) if keep else df
 
     if st.quit_confirm:
         st.quit_confirm = False
@@ -141,7 +148,7 @@ def handle_table_key(
             st.restore_view_state(prev_snap, st.title)
             restored_filters = st.tab_filters.get(st.title, {})
             restored_sorts = st.tab_sorts.get(st.title, [])
-            st.display_df = (
+            st.display_df = _apply_hidden(
                 _apply_quick_filters_and_sort(st.raw_df, restored_filters, restored_sorts)
                 if (restored_filters or restored_sorts)
                 else st.raw_df
@@ -251,7 +258,7 @@ def handle_table_key(
                 cur_sorts[existing_i] = (target_col, True)
             else:
                 cur_sorts.pop(existing_i)
-            st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+            st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
             st.selected_row_idx = 0
             st.row_offset = 0
             st.find_matches = []
@@ -263,7 +270,7 @@ def handle_table_key(
         if cur_sorts:
             cur_sorts.clear()
             st.tab_pin_row.pop(st.title, None)
-            st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+            st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
             st.sel_anchor = None
             st.selected_row_idx = 0
             st.row_offset = 0
@@ -295,7 +302,7 @@ def handle_table_key(
             if changed:
                 try:
                     st.tab_pin_row.pop(st.title, None)
-                    st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+                    st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
                     st.sel_anchor = None
                     st.selected_row_idx = 0
                     st.row_offset = 0
@@ -313,7 +320,7 @@ def handle_table_key(
     elif key == "F":
         if cur_filters:
             cur_filters.clear()
-            st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+            st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
             st.sel_anchor = None
             st.selected_row_idx = 0
             st.row_offset = 0
@@ -413,6 +420,25 @@ def handle_table_key(
                 st.notice_msg = f"Stats error on '{target_c}': {_err_line(exc)}"
         else:
             st.show_stats = False
+    elif key == "H":
+        if total_cols > 1:
+            target_c = col_names[st.selected_col_idx]
+            hidden = st.tab_hidden_cols.setdefault(st.title, set())
+            hidden.add(target_c)
+            st.display_df = _apply_hidden(
+                _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+                if (cur_filters or cur_sorts)
+                else st.raw_df
+            )
+            max_c = max(0, st.display_df.shape[1] - 1)
+            st.selected_col_idx = min(st.selected_col_idx, max_c)
+            st.col_offset = min(st.col_offset, max_c)
+            st.sel_anchor = None
+            st.find_matches = []
+            st.find_match_pos = 0
+            st.notice_msg = f"Hid '{target_c}' ({len(hidden)} hidden · 0/u to restore)"
+        elif total_cols == 1:
+            st.notice_msg = "Cannot hide last visible column"
     elif key == "z":
         if total_cols > 0:
             target_c = col_names[st.selected_col_idx]
@@ -512,6 +538,7 @@ def handle_table_key(
                 or st.tab_zoom.get(st.title)
                 or st.tab_pin_col.get(st.title) is not None
                 or st.tab_pin_row.get(st.title) is not None
+                or st.tab_hidden_cols.get(st.title)
             )
             if had_col_fmt:
                 fmt_comma_cols.discard(target_c)
@@ -533,6 +560,7 @@ def handle_table_key(
                 st.tab_zoom[st.title] = None
                 st.tab_pin_col.pop(st.title, None)
                 st.tab_pin_row.pop(st.title, None)
+                st.tab_hidden_cols.pop(st.title, None)
                 if had_view_mods:
                     st.display_df = st.raw_df
                     st.selected_row_idx = 0

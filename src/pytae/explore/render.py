@@ -337,12 +337,14 @@ def render_frame(
         pad_mid = " " * max(0, tabs_sec_w - len(left_txt))
         out.append(f"\x1b[2K{banner_styles.tab_base}{left_txt}{pad_mid}\x1b[0m{right_seg_ansi}\n")
     else:
+        hidden_cnt = len(st.tab_hidden_cols.get(st.title) or ())
+        hidden_tag = f" ({hidden_cnt} hidden)" if hidden_cnt else ""
         if total_cols > 0:
-            stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){sel_label}"
+            stats_tail = f" (col {st.selected_col_idx + 1}/{total_cols}){hidden_tag}{sel_label}"
         elif sel_label:
-            stats_tail = sel_label
+            stats_tail = f"{hidden_tag}{sel_label}"
         else:
-            stats_tail = ""
+            stats_tail = hidden_tag
         if real_tabs:
             browse_tabs = [t for t in real_tabs if t in st.tab_browsers]
             cycle_tabs = st.cycle_tabs
@@ -613,6 +615,8 @@ def render_frame(
             ribbon_items.extend([
                 ("VIEW", ""),
                 ("i", "Edit"),
+                ("/", "Find"),
+                ("G", "Line"),
                 ("↑/↓/j,k", "Move"),
                 (":", "Terminal"),
             ])
@@ -666,6 +670,7 @@ def render_frame(
             or cur_zoom_col
             or st.tab_pin_col.get(st.title) is not None
             or st.tab_pin_row.get(st.title) is not None
+            or st.tab_hidden_cols.get(st.title)
             or fmt_comma_cols
             or fmt_rate_cols
             or fmt_scale_cols

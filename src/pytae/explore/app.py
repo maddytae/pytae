@@ -346,10 +346,18 @@ def explore_dataframe(
             in_editor_edit = st.is_editor_tab(st.title) and bool(
                 getattr(st.tab_editors[st.title], "editing", False)
             )
+            in_editor_prompt = (
+                st.is_editor_tab(st.title)
+                and (
+                    getattr(st.tab_editors[st.title], "find_mode", False)
+                    or getattr(st.tab_editors[st.title], "jump_mode", False)
+                )
+            )
             in_tab_nav_mode = (
                 not st.cmd_mode
                 and not st.vars_mode
                 and not in_editor_edit
+                and not in_editor_prompt
                 and not (st.find_mode or st.jump_mode or st.save_mode)
             )
             if key in ("shift_tab", "\t", "tab") and in_tab_nav_mode:
