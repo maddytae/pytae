@@ -4188,7 +4188,7 @@ def test_cd_syncs_browse_and_silent_bg_job_keeps_top_tab(tmp_path, monkeypatch):
 
 
 def test_browse_excel_sheet_picker(tmp_path):
-    """Verify multi-sheet Excel workbooks open the inline sheet picker and support Enter / a."""
+    """Verify multi-sheet Excel workbooks expand inline like folders in browse/ and support Enter / a / h."""
     import pandas as pd
 
     from pytae.explore.browser import BrowserState, handle_browser_key, render_browser_viewport
@@ -4202,6 +4202,7 @@ def test_browse_excel_sheet_picker(tmp_path):
 
     b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
     b.refresh()
+    assert b.entries[0][0].startswith("▸ report.xlsx")
     st = _ExploreState(
         tab_names=["browse/", ">"],
         tab_frames={"browse/": pl.DataFrame(), ">": pl.DataFrame()},
@@ -4217,18 +4218,26 @@ def test_browse_excel_sheet_picker(tmp_path):
         tab_browsers={"browse/": b},
     )
 
+    # Enter expands workbook inline to show sheets
     handle_browser_key(st, b, "enter", 10)
-    assert b.sheet_picker_path == wb.resolve()
-    assert b.sheet_picker_names == ["Jan", "Feb"]
-    picker_out = "\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True))
-    assert "Select sheet: report.xlsx" in _strip_ansi(picker_out)
+    assert wb.resolve() in b.excel_expanded
+    assert b.excel_expanded[wb.resolve()] == ["Jan", "Feb"]
+    assert [it[0].strip() for it in b.entries] == ["▾ report.xlsx", "Jan", "Feb"]
+    tree_out = "\n".join(render_browser_viewport(b, 80, 10, _DEFAULT_THEME, focused=True))
+    assert "sheet" in _strip_ansi(tree_out)
 
-    # `a` loads all sheets as separate tabs
-    handle_browser_key(st, b, "a", 10)
-    assert b.sheet_picker_path is None
+    # Move down to Jan and press Enter -> opens just report_Jan
+    handle_browser_key(st, b, "j", 10)
+    handle_browser_key(st, b, "enter", 10)
     assert "report_Jan" in st.tab_frames
-    assert "report_Feb" in st.tab_frames
     assert st.tab_source_opts["report_Jan"]["sheet_name"] == "Jan"
+
+    # Collapse back via h on workbook row, then `a` opens all sheets
+    handle_browser_key(st, b, "k", 10)
+    handle_browser_key(st, b, "h", 10)
+    assert wb.resolve() not in b.excel_expanded
+    handle_browser_key(st, b, "a", 10)
+    assert "report_Feb" in st.tab_frames
     assert st.tab_source_opts["report_Feb"]["sheet_name"] == "Feb"
 
 

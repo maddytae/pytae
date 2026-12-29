@@ -290,6 +290,7 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
                         b_st.root_dir = new_cwd
                         b_st.cwd = new_cwd
                         b_st.expanded.clear()
+                        b_st.excel_expanded.clear()
                         b_st.filter_query = ""
                         b_st.filter_mode = False
                         b_st.filter_root = None

@@ -43,11 +43,9 @@ class BrowserState:
     filter_mode: bool = False
     filter_root: Path | None = None
     _filter_cache: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
-    # Inline multi-sheet Excel picker
-    sheet_picker_path: Path | None = None
-    sheet_picker_names: list[str] = field(default_factory=list)
-    sheet_picker_idx: int = 0
-    # (label, path, is_dir, size, depth)
+    # Inline expandable Excel workbooks (resolved workbook path -> cached sheet names)
+    excel_expanded: dict[Path, list[str]] = field(default_factory=dict)
+    # (label, path, is_dir, size, depth)  [size == -1 denotes an Excel sheet child row]
     entries: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
 
     def _walk_dir(
@@ -94,7 +92,19 @@ class BrowserState:
             if is_exp and resolved not in seen:
                 self._walk_dir(resolved, depth + 1, out, seen)
         for name, p, sz in files:
-            out.append((f"  {name}", p, False, sz, depth))
+            if p.suffix.lower() in _EXCEL_EXTS:
+                try:
+                    f_res = p.resolve()
+                except OSError:
+                    f_res = p
+                if f_res in self.excel_expanded:
+                    out.append((f"▾ {name}", p, False, sz, depth))
+                    for sh_name in self.excel_expanded[f_res]:
+                        out.append((f"  {sh_name}", p, False, -1, depth + 1))
+                else:
+                    out.append((f"▸ {name}", p, False, sz, depth))
+            else:
+                out.append((f"  {name}", p, False, sz, depth))
 
     def _build_filter_cache(self, base: Path, *, limit: int = 5_000) -> list[tuple[str, Path, bool, int, int]]:
         import os
@@ -166,30 +176,7 @@ def render_browser_viewport(
     *,
     focused: bool,
 ) -> list[str]:
-    """Render visible tree entries (or active Excel sheet picker) with header and size column."""
-    if b.sheet_picker_path is not None:
-        sheets = b.sheet_picker_names
-        total_s = len(sheets)
-        body_rows = max(1, avail_rows - 2)
-        b.sheet_picker_idx = max(0, min(b.sheet_picker_idx, max(0, total_s - 1)))
-        hdr = f" Select sheet: {b.sheet_picker_path.name}  (Enter open | a all | Esc cancel)"[: term_w - 1]
-        out_s: list[str] = [
-            f"\x1b[2K{theme.header}{hdr.ljust(term_w - 1)}\x1b[0m",
-            f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m",
-        ]
-        s_off = max(0, b.sheet_picker_idx - body_rows + 1) if b.sheet_picker_idx >= body_rows else 0
-        for i in range(body_rows):
-            s_i = s_off + i
-            if s_i >= total_s:
-                out_s.append("\x1b[2K")
-                continue
-            line_s = f"  {s_i + 1}. {sheets[s_i]}"[: term_w - 1]
-            if focused and s_i == b.sheet_picker_idx:
-                out_s.append(f"\x1b[2K{theme.block_sel}{line_s.ljust(term_w - 1)}\x1b[0m")
-            else:
-                out_s.append(f"\x1b[2K{line_s}")
-        return out_s
-
+    """Render visible tree entries (with inline expanded Excel sheets), header, and size column."""
     if not b.entries and not b.filter_query:
         b.refresh()
     total = len(b.entries)
@@ -213,7 +200,7 @@ def render_browser_viewport(
         f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m",
     ]
     # Size name and tag columns tightly to content instead of pushing sizes to the far edge.
-    tags = ["dir" if d else _format_mem_size(sz) for _, _, d, sz, _ in b.entries]
+    tags = ["dir" if d else ("sheet" if sz == -1 else _format_mem_size(sz)) for _, _, d, sz, _ in b.entries]
     tag_w = max((len(t) for t in tags), default=3)
     max_name_w = max((1 + 2 * depth + len(lbl) for lbl, _, _, _, depth in b.entries), default=12)
     name_col_w = max(12, min(max_name_w, term_w - tag_w - 6))
@@ -259,7 +246,9 @@ def _open_selected_entry(
     else:
         if not b.entries:
             return
-        _, target, is_dir, _, _ = b.entries[b.selected_idx]
+        cur_lbl, target, is_dir, cur_sz, _ = b.entries[b.selected_idx]
+        if not is_dir and cur_sz == -1 and forced_sheet is None:
+            forced_sheet = cur_lbl.strip()
     if is_dir:
         resolved = target.resolve()
         if resolved in b.expanded:
@@ -288,13 +277,16 @@ def _open_selected_entry(
             st.grid_cursor_visible = True
             return
     ext = target.suffix.lower()
-    # Multi-sheet Excel picker for .xlsx / .xls / .xlsm / .xlsb when no sheet is specified yet.
+    # Expand/collapse multi-sheet Excel workbooks inline like folders.
     if ext in _EXCEL_EXTS and forced_sheet is None:
+        if resolved_path in b.excel_expanded:
+            b.excel_expanded.pop(resolved_path, None)
+            b.refresh()
+            return
         sheets = _list_excel_sheets(resolved_path)
         if len(sheets) > 1:
-            b.sheet_picker_path = resolved_path
-            b.sheet_picker_names = sheets
-            b.sheet_picker_idx = 0
+            b.excel_expanded[resolved_path] = sheets
+            b.refresh()
             return
     # Check if this file is already open as a table tab.
     existing_tbl: str | None = None
@@ -507,37 +499,6 @@ def toggle_browse_tab(st: Any) -> None:
 def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) -> bool:
     """Handle one keypress while the `browse/` tree browser tab is focused. Returns True to exit."""
     st.notice_msg = ""
-    if b.sheet_picker_path is not None:
-        sheets = b.sheet_picker_names
-        total_s = len(sheets)
-        if key in ("down", "j") and total_s > 0:
-            b.sheet_picker_idx = min(total_s - 1, b.sheet_picker_idx + 1)
-        elif key in ("up", "k") and total_s > 0:
-            b.sheet_picker_idx = max(0, b.sheet_picker_idx - 1)
-        elif key == "home":
-            b.sheet_picker_idx = 0
-        elif key == "end" and total_s > 0:
-            b.sheet_picker_idx = total_s - 1
-        elif key in ("esc", "backspace", "h", "left"):
-            b.sheet_picker_path = None
-            b.sheet_picker_names = []
-            b.sheet_picker_idx = 0
-        elif key in ("enter", "right", "l") and total_s > 0:
-            wb_path = b.sheet_picker_path
-            chosen = sheets[b.sheet_picker_idx]
-            b.sheet_picker_path = None
-            b.sheet_picker_names = []
-            b.sheet_picker_idx = 0
-            _open_selected_entry(st, b, forced_target=wb_path, forced_sheet=chosen)
-        elif key == "a" and total_s > 0:
-            wb_path = b.sheet_picker_path
-            all_sheets = list(sheets)
-            b.sheet_picker_path = None
-            b.sheet_picker_names = []
-            b.sheet_picker_idx = 0
-            for sh_name in all_sheets:
-                _open_selected_entry(st, b, forced_target=wb_path, forced_sheet=sh_name)
-        return False
     if b.filter_mode:
         if key == "enter":
             b.filter_mode = False
@@ -577,11 +538,19 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
         b.selected_idx = total - 1
     elif key in ("backspace", "h", "left"):
         if b.entries:
-            _, cur_p, is_dir, _, _ = b.entries[b.selected_idx]
+            _, cur_p, is_dir, cur_sz, _ = b.entries[b.selected_idx]
             resolved = cur_p.resolve()
             if is_dir and resolved in b.expanded:
                 b.expanded.discard(resolved)
                 b.refresh()
+            elif not is_dir and cur_sz != -1 and resolved in b.excel_expanded:
+                b.excel_expanded.pop(resolved, None)
+                b.refresh()
+            elif not is_dir and cur_sz == -1:
+                for i, (_, ep, ed, esz, _) in enumerate(b.entries):
+                    if not ed and esz != -1 and ep.resolve() == resolved:
+                        b.selected_idx = i
+                        break
             else:
                 parent = resolved.parent
                 if parent != b.root_dir.resolve() and (parent == b.root_dir.resolve() or b.root_dir.resolve() in parent.parents):
@@ -589,8 +558,17 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
                         if ep.resolve() == parent:
                             b.selected_idx = i
                             break
+    elif key == "a":
+        if b.entries:
+            _, cur_p, is_dir, cur_sz, _ = b.entries[b.selected_idx]
+            if not is_dir and cur_sz != -1 and cur_p.suffix.lower() in _EXCEL_EXTS:
+                wb_res = cur_p.resolve()
+                sheets = b.excel_expanded.get(wb_res) or _list_excel_sheets(wb_res)
+                for sh_name in sheets:
+                    _open_selected_entry(st, b, forced_target=wb_res, forced_sheet=sh_name)
     elif key == "0":
         b.expanded.clear()
+        b.excel_expanded.clear()
         b.selected_idx = 0
         b.row_offset = 0
         b.refresh()
