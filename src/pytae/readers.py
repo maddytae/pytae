@@ -505,7 +505,25 @@ class ExcelReader:
                             "install 'xlrd' (pip install xlrd) to read it."
                         ) from imp_exc
                 elif magic.startswith(b"PK\x03\x04"):
-                    self._cached_df = pd.read_excel(self.path, engine="openpyxl", **opts)
+                    import zipfile
+
+                    is_xlsb = self.path.suffix.lower() == ".xlsb"
+                    if not is_xlsb:
+                        try:
+                            with zipfile.ZipFile(self.path) as zf:
+                                is_xlsb = "xl/workbook.bin" in zf.namelist()
+                        except Exception:
+                            pass
+                    if is_xlsb:
+                        try:
+                            self._cached_df = pd.read_excel(self.path, engine="pyxlsb", **opts)
+                        except ImportError as imp_exc:
+                            raise ImportError(
+                                f"'{self.path.name}' is a binary Excel (.xlsb) workbook — "
+                                "install 'pyxlsb' (pip install pyxlsb) to read it."
+                            ) from imp_exc
+                    else:
+                        self._cached_df = pd.read_excel(self.path, engine="openpyxl", **opts)
                 else:
                     raise
         return self._cached_df
