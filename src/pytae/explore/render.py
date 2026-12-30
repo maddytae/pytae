@@ -559,11 +559,7 @@ def render_frame(
                 ("Ctrl+o", "Output"),
                 ("Ctrl+l", "Session"),
             ])
-            ribbon_tail = (
-                [("%py/%sql/%pytae", "Data"), (":", "Cmd"), ("Esc", "Top")]
-                if st.shell_mode
-                else [(":sh", "Shell"), ("Esc", "Top")]
-            )
+            ribbon_tail = [("%py/%sql/%pytae", "Data"), (":", "Cmd"), ("Esc", "Top")]
     elif st.vars_mode:
         ribbon_items.extend([
             ("↑/↓", "Row"),

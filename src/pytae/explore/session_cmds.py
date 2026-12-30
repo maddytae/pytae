@@ -854,24 +854,6 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
         st.grid_cursor_visible = True
         return True
 
-    if flat_expr == ":pytae":
-        from .themes import _save_terminal_mode
-
-        if not st.cmd_history or st.cmd_history[-1] != expr:
-            st.cmd_history.append(expr)
-        st.shell_mode = False
-        _save_terminal_mode(False, st.config_path)
-        return True
-
-    if flat_expr == ":sh":
-        from .themes import _save_terminal_mode
-
-        if not st.cmd_history or st.cmd_history[-1] != expr:
-            st.cmd_history.append(expr)
-        st.shell_mode = True
-        _save_terminal_mode(True, st.config_path)
-        return True
-
     if flat_expr == ":sessions":
         from .themes import _load_recent_sessions
 
@@ -926,5 +908,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :replace <old> <new>, :sessions, :save_session, :load_session, :sh, :pytae, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
+        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :replace <old> <new>, :sessions, :save_session, :load_session, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
     )

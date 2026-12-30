@@ -36,7 +36,7 @@ from .formatting import (
 from .session_cmds import _exec_session_cmd
 from .state import _ExploreState
 from .terminal import _err_line
-from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config, _save_terminal_mode
+from .themes import _OUTPUT_TAB, _parse_hex_color, _save_banner_config
 from .ui import _collect_variables_items
 
 _BANNER_COLOR_RE = re.compile(
@@ -367,7 +367,7 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
     """Execute one submitted command in the unified Terminal (`:` session, `%py`, `%sql`, `%pytae`, `@var`, `!shell`, or shell)."""
     flat_expr = _flatten_pipeline_cmd(expr)
-    if flat_expr and flat_expr not in (":q", ":sh", ":pytae", "exit"):
+    if flat_expr and flat_expr != ":q":
         st.last_cmd_echo = (st.shell_mode, flat_expr)
     if flat_expr.startswith(":"):
         if _exec_session_cmd(st, expr, flat_expr):
@@ -461,9 +461,6 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
             raise ValueError("Usage: %pytae <pipeline | name = source>")
         flat_pipeline = _flatten_pipeline_cmd(pipeline_expr)
     elif st.shell_mode:
-        if flat_expr == "exit":
-            st.shell_mode = False
-            return
         if not st.cmd_history or st.cmd_history[-1] != expr:
             st.cmd_history.append(expr)
         _run_shell_streaming(st, f"!{flat_expr}", flat_expr)

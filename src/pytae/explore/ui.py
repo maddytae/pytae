@@ -440,7 +440,6 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
     if scope == "terminal":
         rows: list[tuple[str, str, str]] = [
             ("Modes", "Enter (\\ cont.)", "Unified prompt: plain=shell, :=session, %py/%sql/%pytae=live data (Tab completes %magics, :cmds, flags, cols, paths)"),
-            ("Modes", ":sh / :pytae", "Optional mode toggle (persists in config); %py/%sql/%pytae work directly in default shell prompt"),
             ("Files", ":browse", "Open browse/ tab (Enter expand/open, / recursive find, a all Excel sheets, 0 collapse all, Ctrl+x close)"),
             ("Files", ":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
             ("Files", ":save_session <path>", "Save open file-linked tables, editors & JSON-safe vars (<path>.pytae.json; tracked in recent_sessions)"),

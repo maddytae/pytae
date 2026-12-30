@@ -26,7 +26,6 @@ from .themes import (
     _default_history_path,
     _load_banner_config,
     _load_cmd_history,
-    _load_terminal_mode,
     _save_cmd_history,
 )
 
@@ -156,9 +155,7 @@ def explore_dataframe(
     cmd_mode = start_in_cmd or (not real_tab_names)
     last_source_tab = real_tab_names[0] if real_tab_names else _OUTPUT_TAB
 
-    resolved_shell_mode = (
-        shell_mode if shell_mode is not None else _load_terminal_mode(resolved_config_path)
-    )
+    resolved_shell_mode = shell_mode if shell_mode is not None else True
     st = _ExploreState(
         tab_names=tab_names,
         tab_frames=tab_frames,

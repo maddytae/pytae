@@ -3083,19 +3083,16 @@ def test_explore_load_dir_glob_opts_and_sh(tmp_path):
     assert "beta_2_2" in st.tab_frames
     assert st.notice_msg == "Loaded 2 file(s)"
 
-    # :sh switches bottom pane silently into in-place `sh>` mode (no `!` needed; `exit` returns to `pytae>`)
-    assert st.shell_mode is False
-    st.notice_msg = ""
-    _exec_cmd_expr(st, ":sh")
-    assert st.shell_mode is True
-    assert st.notice_msg == ""
+    # `:sh` and `:pytae` mode toggles are retired in favor of the unified prompt
+    with pytest.raises(ValueError, match="Unknown command ':sh'"):
+        _exec_cmd_expr(st, ":sh")
+    with pytest.raises(ValueError, match="Unknown command ':pytae'"):
+        _exec_cmd_expr(st, ":pytae")
 
+    st.shell_mode = True
     _exec_cmd_expr(st, "echo HELLO_FROM_SH_MODE")
     assert "HELLO_FROM_SH_MODE" in "\n".join(st.tab_frames[">"]["output"].to_list())
     assert st.shell_mode is True
-
-    _exec_cmd_expr(st, "exit")
-    assert st.shell_mode is False
 
 
 def test_explore_shell_path_tab_completion(tmp_path, monkeypatch):
@@ -3152,13 +3149,6 @@ def test_explore_sh_mode_single_enter_and_backslash_continuation():
     handle_cmd_key(st, "enter", noop_copy)
     assert st.cmd_buf == ""
     assert "SINGLE_ENTER_OK" in "\n".join(st.tab_frames[">"]["output"].to_list())
-
-    # Single Enter on `exit` leaves sh> mode immediately
-    st.cmd_buf = "exit"
-    st.cmd_cursor = len(st.cmd_buf)
-    handle_cmd_key(st, "enter", noop_copy)
-    assert st.shell_mode is False
-    assert st.cmd_buf == ""
 
 
 def test_explore_table_undo_u_and_UD_paging():
@@ -3484,19 +3474,19 @@ def test_explore_browse_folder_browser_tab(tmp_path, monkeypatch):
 
 
 def test_explore_default_shell_mode_and_dynamic_prompt(capsys, tmp_path, monkeypatch):
-    """Verify default launch enters shell mode with dynamic prompt, 1x Enter runs shell, and :pytae switches."""
+    """Verify default launch uses unified prompt with dynamic cwd, 1x Enter runs shell, and %pytae runs pipelines."""
     monkeypatch.chdir(tmp_path)
     keys = iter([
         ":",
         *"echo SHELL_DEFAULT_OK", "enter",
-        *":pytae", "enter",
+        *"%pytae -head 1", "enter",
         "esc", "q", "q",
     ])
-    _raw_explore_dataframe(pl.DataFrame({"a": [1]}), title="t", input_fn=lambda: next(keys))
+    _raw_explore_dataframe(pl.DataFrame({"a": [1, 2]}), title="t", input_fn=lambda: next(keys))
     plain = _strip_ansi(capsys.readouterr().out)
     assert tmp_path.name in plain
     assert "SHELL_DEFAULT_OK" in plain
-    assert "pytae>" in plain
+    assert "%py/%sql/%pytae Data" in plain
 
 
 def test_shell_streaming_ansi_strip_and_guards():
@@ -4020,49 +4010,29 @@ def test_last_cmd_echo_above_live_prompt():
     assert "echo FIRST_CMD" not in p2
 
 
-def test_terminal_mode_persists_for_pytae_and_sh_not_exit(tmp_path):
-    """Verify :pytae and :sh persist terminal_mode to config.json, while exit is session-only."""
-    import json
-
+def test_sh_and_pytae_mode_toggles_removed():
+    """Verify retired :sh and :pytae commands raise Unknown command in favor of the unified prompt."""
     from pytae.explore.cmd_handlers import _exec_cmd_expr
     from pytae.explore.state import _ExploreState
-    from pytae.explore.themes import _load_terminal_mode
 
-    cfg = tmp_path / "config.json"
-    assert _load_terminal_mode(cfg) is True  # default fresh install -> shell
-
-    df = pl.DataFrame({"a": [1]})
     st = _ExploreState(
-        tab_names=["t1", ">"],
-        tab_frames={"t1": df, ">": pl.DataFrame()},
-        title="t1",
+        tab_names=[">"],
+        tab_frames={">": pl.DataFrame()},
+        title=">",
         active_tab_idx=0,
-        raw_df=df,
-        display_df=df,
-        last_source_tab="t1",
-        cmd_target_tab="t1",
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=">",
+        cmd_target_tab="",
         cmd_mode=True,
         cmd_pane_open=True,
         cmd_history=[],
         shell_mode=True,
-        config_path=cfg,
     )
-
-    # `exit` leaves sh> for this session only (does not persist pytae)
-    _exec_cmd_expr(st, "exit")
-    assert st.shell_mode is False
-    assert _load_terminal_mode(cfg) is True
-
-    # `:sh` persists "shell"
-    _exec_cmd_expr(st, ":sh")
-    assert st.shell_mode is True
-    assert json.loads(cfg.read_text(encoding="utf-8"))["terminal_mode"] == "shell"
-
-    # `:pytae` from sh> persists "pytae"
-    _exec_cmd_expr(st, ":pytae")
-    assert st.shell_mode is False
-    assert json.loads(cfg.read_text(encoding="utf-8"))["terminal_mode"] == "pytae"
-    assert _load_terminal_mode(cfg) is False
+    with pytest.raises(ValueError, match="Unknown command ':sh'"):
+        _exec_cmd_expr(st, ":sh")
+    with pytest.raises(ValueError, match="Unknown command ':pytae'"):
+        _exec_cmd_expr(st, ":pytae")
 
 
 def test_browse_slash_filter(tmp_path):

@@ -347,41 +347,6 @@ def _save_banner_config(
         pass
 
 
-def _load_terminal_mode(path: Path | None) -> bool:
-    """Return True for ``shell`` (default) or False for ``pytae`` from ``config.json``."""
-    if path is None or not path.is_file():
-        return True
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and data.get("terminal_mode") == "pytae":
-            return False
-    except Exception:
-        pass
-    return True
-
-
-def _save_terminal_mode(is_shell: bool, path: Path | None) -> None:
-    """Persist ``terminal_mode`` (``'shell'`` or ``'pytae'``) atomically in ``config.json``."""
-    if path is None:
-        return
-    try:
-        data: dict[str, object] = {}
-        if path.is_file():
-            try:
-                loaded = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    data = loaded
-            except Exception:
-                data = {}
-        data["terminal_mode"] = "shell" if is_shell else "pytae"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_suffix(".json.tmp")
-        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp_path, path)
-    except Exception:
-        pass
-
-
 def _load_recent_sessions(path: Path | None) -> list[str]:
     """Load up to ``_MAX_RECENT_SESSIONS`` recent ``*.pytae.json`` absolute paths from ``config.json``."""
     if path is None or not path.is_file():
