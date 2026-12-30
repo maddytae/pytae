@@ -750,8 +750,8 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     st.tab_names,
                     file_linked_tabs=list(st.tab_sources),
                 )
-    elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard
-        if st.cmd_buf.strip() and copy_fn(_flatten_pipeline_cmd(st.cmd_buf)):
+    elif key == "\x19":  # Ctrl-Y: copy command buffer to clipboard (preserves multi-line blocks cleanly)
+        if st.cmd_buf.strip() and copy_fn(st.cmd_buf.strip()):
             st.notice_msg = "Copied command to clipboard"
     elif key == "\x15":  # Ctrl-U: clear entire command buffer
         st.cmd_buf = ""

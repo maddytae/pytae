@@ -180,6 +180,8 @@ def highlight_code_line(line: str, lang: str) -> str:
 
 
 def _compute_newline_indent(buf: EditorBuffer) -> str:
+    if buf.lang == "pytae":
+        return ""
     line = buf.lines[buf.cursor_row]
     before = line[: buf.cursor_col]
     cur_indent = len(before) - len(before.lstrip(" "))
