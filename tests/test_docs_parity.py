@@ -59,8 +59,8 @@ def test_keyword_docs_attributes() -> None:
         assert doc.description, f"Entry '{key}' missing description"
         assert len(doc.examples) > 0, f"Entry '{key}' must provide at least one runnable example"
         for ex in doc.examples:
-            assert ex.startswith("pytae ") or ex.startswith("cat ") or ex.startswith("%") or " = %pt " in ex, (
-                f"Example '{ex}' in entry '{key}' must begin with 'pytae ', 'cat ', or an IPython magic"
+            assert ex.startswith("pytae ") or ex.startswith("cat ") or ex.startswith("%"), (
+                f"Example '{ex}' in entry '{key}' must begin with 'pytae ', 'cat ', or a magic"
             )
 
 

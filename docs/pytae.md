@@ -5,7 +5,7 @@
 - Adopts the **readable, functional grammar** of dplyr,
 - And avoids the **index hierarchies, API redundancies, and silent data loss defaults** of legacy libraries.
 
-Pytae provides a single, unified grammar across **Python library code** (`df.<verb>()`, `pt.<verb>(df)`), the **IPython & Jupyter Workbench** (`import pytae as pt` → `%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`), and the **Unix Command Line** (`pytae <file> -<verb>`).
+Pytae provides a single, unified grammar across **Python library code** (`df.<verb>()`, `pt.<verb>(df)`), the **Interactive Terminal Explorer** (`pytae -i`), and the **Unix Command Line** (`pytae <file> -<verb>`, `pytae script.pytae`, `pytae query.sql`).
 
 ---
 
@@ -381,7 +381,7 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), `complete` (panel/grid completion), and `explode` (unnesting list/array columns) |
 | **Relational Joins**| **[join.ipynb](notebooks/library/join.ipynb)** | **[join.md](guides/join.md)** | `df.join`, `pt.join`, `pt.concat`, inner/left/right/full/semi/anti/cross, colon keys, `validate` |
 | **Masking & Privacy**| **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[mask.md](guides/mask.md)** | `mask`, `unmask`, `alias`, `-mask`, `-unmask`, `-alias`, SHA-256 hash, salt, redact, readable aliases, key encryption, vault tokenization |
-| **IPython Workbench**| — | **[ipython.md](ipython.md)** | `import pytae as pt`, `%pt`/`%%pt`, `%%pt -sql`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`, `-history`, `-load` |
+| **Interactive Explorer**| — | **[interactive.md](interactive.md)** | `pytae -i`, tabs, `browse/`, editor (`VIEW`/`EDIT`), `.pytae`/`.sql`, unified prompt (`%pytae`, `%py`, `%sql`, `:cmd`, shell), `Session` HUD |
 | **Utilities** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[clean_replace.md](guides/clean_replace.md)**<br>**[diff.md](guides/diff.md)** | `fillna`, `dropna`, `clean_columns`, `diff` (key-aware with `on=`, `tol=`), `glimpse`, `cols`, `df.to("clip")` |
 | **Inspection** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[inspect.md](guides/inspect.md)** | `-cols`, `-dtype`, `-shape`, `-nulls`, `-head`, `-tail`, `-glimpse`, `-summary`, `-freq`, `-hist`, `-bar`, `-scatter`, `-corr` |
 | **Multi-File** | **[join.ipynb](notebooks/library/join.ipynb)** | **[multi_file.md](guides/multi_file.md)** | Multi-table pipelines (`alias=source`), multi-file globbing (`*.parquet`), multi-table joining, batch inputs, pipes, Unix redirection |
@@ -394,19 +394,9 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 
 ---
 
-## IPython & Jupyter Workbench (`import pytae as pt`)
+## Interactive Terminal Explorer (`pytae -i`)
 
-Pytae's interactive workbench runs directly inside **IPython** and **Jupyter** (JupyterLab, VS Code Notebooks). Running `import pytae as pt` inside an active IPython/Jupyter session automatically activates all workbench magics, persistent display formatters, and context-aware Tab completion (outside IPython, IPython is never imported).
+Pytae's built-in full-screen terminal explorer lets you browse files (`browse/`), inspect/filter/sort/format tables, edit and run `.py` / `.pytae` / `.sql` / `.sh` scripts, and run shell commands or live `%pytae` / `%py` / `%sql` pipelines in one unified prompt.
 
-| Magic | Example | Description |
-|:---|:---|:---|
-| `%pt` / `%%pt` | `res = %pt df -filter "x > 1"` / `%%pt res` | Full in-process Pytae CLI pipelines (immutable by default; works on RAM DataFrames, disk paths, `clip`, and `-sql`) |
-| `%checkpoint` | `%checkpoint raw`, `%checkpoint diff df raw`, `%checkpoint rm raw` | Ephemeral Arrow IPC snapshots on disk (0 MB RAM) |
-| `%restore` | `%restore raw`, `%restore` | Strict DataFrame rollback + `Out`/`_` cache scrub + OS RSS trim |
-| `%status` | `%status [-v]`, `%status df`, `%status checkpoint` | Tracked DataFrames, shapes, RAM, checkpoints, OS RSS, settings |
-| `%free` | `%free big_df`, `%free *`, `%free` | Delete DataFrame(s), scrub hidden IPython `Out`/`_` refs & trim OS RSS |
-| `%set` | `%set max_rows=20 comma=true`, `%set save` | Persistent display formatting (`~/.pytae/config.json`) |
-| `%export` / `%exit -s` | `%export analysis.py`, `%export nb.ipynb`, `%exit -s out.py` | Export clean standalone `.py` or `.ipynb` with errored, rolled-back, and preview cells pruned |
-
-👉 See the full guide in [**`docs/ipython.md`**](ipython.md).
+👉 See the full guide in [**`docs/interactive.md`**](interactive.md).
 

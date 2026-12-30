@@ -163,15 +163,6 @@ When chaining SQL with other `pytae` flags, reference the current pipeline view 
 pytae penguins.parquet -sql analysis.sql
 ```
 
-Or inside IPython / Jupyter (`import pytae as pt`):
-```python
-# Preview from file
-%pt penguins -sql analysis.sql
-
-# Assign result to a new DataFrame (immutable)
-summary = %pt penguins -sql analysis.sql
-```
-
 **Output:**
 
 | species | island | total_penguins | mean_weight |
@@ -200,31 +191,3 @@ pytae c=customers.csv o=orders.parquet \
 | 1 | Alice | 2 | 400.0 |
 | 2 | Bob | 1 | 300.0 |
 | 3 | Charlie | 0 | NaN |
-
----
-
-### Multi-Table SQL Joins in IPython / Jupyter
-
-When joining in-memory DataFrames inside IPython (`import pytae as pt`), any DataFrame variable in your namespace is automatically queryable by name via `%pt -sql` or `%%pt`:
-
-```python
-import pytae as pt
-
-# 1. Load source tables into memory:
-x = pt.read("left_data.parquet")
-y = pt.read("right_data.parquet")
-
-# 2. Query across all in-memory tables (immutable):
-k = %pt -sql "SELECT x.a, y.a FROM x INNER JOIN y ON x.id = y.id"
-
-# 3. Or multi-line SQL via %%pt cell magic:
-%%pt k
--sql "
-SELECT x.a, y.a
-FROM x
-INNER JOIN y ON x.id = y.id
-"
-
-# 4. Chain further Python or %pt operations on `k`:
-k.filter("a > 10").head(5)
-```
