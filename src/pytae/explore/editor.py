@@ -220,6 +220,50 @@ def _split_pytae_statements(text: str) -> list[str]:
     return stmts
 
 
+def run_pytae_script_headless(script_text: str, source_name: str = "<stdin>") -> int:
+    """Execute a ``.pytae`` script (or stdin heredoc) headlessly, printing the final table to stdout."""
+    import sys
+
+    from .cmd_handlers import _exec_cmd_expr
+    from .state import _ExploreState
+
+    stmts = _split_pytae_statements(script_text)
+    if not stmts:
+        return 0
+
+    st = _ExploreState(
+        tab_names=[_OUTPUT_TAB],
+        tab_frames={_OUTPUT_TAB: pl.DataFrame()},
+        title=_OUTPUT_TAB,
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab=_OUTPUT_TAB,
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        shell_mode=False,
+    )
+    for idx_s, stmt in enumerate(stmts, start=1):
+        try:
+            bare = stmt.strip()
+            if bare in st.tab_frames and bare != _OUTPUT_TAB:
+                st.set_tab_df(_OUTPUT_TAB, st.tab_frames[bare], cmd_label=bare)
+            else:
+                _exec_cmd_expr(st, stmt)
+        except Exception as exc:
+            sys.stderr.write(f"pytae error ({source_name}, stmt {idx_s}): {_err_line(exc)}\n")
+            return 1
+
+    out_df = st.tab_frames.get(_OUTPUT_TAB)
+    if (out_df is None or (out_df.height == 0 and out_df.width == 0)) and st.last_source_tab in st.tab_frames:
+        out_df = st.tab_frames[st.last_source_tab]
+    if out_df is not None and (out_df.height > 0 or out_df.width > 0):
+        sys.stdout.write(f"{out_df}\n")
+    return 0
+
+
 def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
     """Execute *buf*: `.sql` and `.pytae` against live tables; `.py`/`.sh` via the streaming terminal runner."""
     from .cmd_handlers import _exec_cmd_expr, _run_shell_streaming

@@ -1056,6 +1056,22 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"pytae error: '{raw_argv[0]}' is a Python script; run with 'python {raw_argv[0]}'.\n")
         return 1
 
+    if len(raw_argv) == 1 and raw_argv[0].lower().endswith(".pytae"):
+        script_path = Path(raw_argv[0])
+        if not script_path.is_file():
+            sys.stderr.write(f"pytae error: Script file not found: '{raw_argv[0]}'\n")
+            return 1
+        from pytae.explore.editor import run_pytae_script_headless
+
+        return run_pytae_script_headless(script_path.read_text(encoding="utf-8"), str(script_path))
+
+    if not raw_argv and not sys.stdin.isatty():
+        script_text = sys.stdin.read()
+        if script_text.strip():
+            from pytae.explore.editor import run_pytae_script_headless
+
+            return run_pytae_script_headless(script_text, "<stdin>")
+
     if len(raw_argv) == 1 and raw_argv[0].lower().endswith(".pt"):
         parser = build_parser()
         parser.error("'.pt' scripts have been retired; use Python scripts ('.py') or IPython ('%export').")

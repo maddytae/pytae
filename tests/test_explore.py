@@ -4676,6 +4676,43 @@ def test_editor_ctrl_a_select_all_and_delete():
     assert buf.selected_all is False
 
 
+def test_cli_run_pytae_file_and_stdin_heredoc(tmp_path, capsys, monkeypatch):
+    """Verify `pytae script.pytae` and `pytae <<'EOF'` run headlessly and print the resulting table."""
+    import io
+
+    from pytae.cli import main
+
+    csv_f = tmp_path / "mini.csv"
+    csv_f.write_text("sex,size\nMale,3\nFemale,2\nMale,4\n", encoding="utf-8")
+    script = tmp_path / "job.pytae"
+    script.write_text(
+        f'p = "{csv_f}"\np = -filter "sex == \'Male\' and size == 3"\np\n',
+        encoding="utf-8",
+    )
+
+    rc = main([str(script)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Male" in out
+    assert "Female" not in out
+
+    # Stdin heredoc
+    monkeypatch.setattr("sys.stdin", io.StringIO(script.read_text(encoding="utf-8")))
+    rc2 = main([])
+    assert rc2 == 0
+    out2 = capsys.readouterr().out
+    assert "Male" in out2
+    assert "Female" not in out2
+
+    # Error returns exit code 1 with statement number
+    bad = tmp_path / "bad.pytae"
+    bad.write_text(f'p = "{csv_f}"\n-filter "nope == 1"\n', encoding="utf-8")
+    rc3 = main([str(bad)])
+    assert rc3 == 1
+    err3 = capsys.readouterr().err
+    assert "stmt 2" in err3
+
+
 
 
 
