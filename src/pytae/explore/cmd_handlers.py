@@ -459,6 +459,24 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         pipeline_expr = expr[pytae_m.end() :].strip()
         if not pipeline_expr:
             raise ValueError("Usage: %pytae <pipeline | name = source>")
+        from .editor import _split_pytae_statements
+
+        stmts = _split_pytae_statements(pipeline_expr)
+        if len(stmts) > 1:
+            if not st.cmd_history or st.cmd_history[-1] != expr:
+                st.cmd_history.append(expr)
+            prev_shell = st.shell_mode
+            st.shell_mode = False
+            try:
+                for idx_s, stmt in enumerate(stmts, start=1):
+                    try:
+                        _exec_cmd_expr(st, stmt)
+                    except Exception as exc:
+                        raise ValueError(f"stmt {idx_s}: {_err_line(exc)}") from exc
+            finally:
+                st.shell_mode = prev_shell
+            return
+        pipeline_expr = stmts[0] if stmts else pipeline_expr
         flat_pipeline = _flatten_pipeline_cmd(pipeline_expr)
     elif st.shell_mode:
         if not st.cmd_history or st.cmd_history[-1] != expr:
