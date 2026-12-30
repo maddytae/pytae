@@ -3339,10 +3339,9 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
     )
     assert st.title == "calc.py"
 
-    # :run also works directly by tab name
-    _exec_session_cmd(st, ":run calc.py", ":run calc.py")
-    assert st.title == ">"
-    assert st.tab_frames[">"]["output"].to_list() == ["row_0", "row_1", "row_2"]
+    # :run has been removed (use Ctrl+d / F5 inside the editor)
+    with pytest.raises(ValueError, match="Unknown command ':run calc.py'"):
+        _exec_session_cmd(st, ":run calc.py", ":run calc.py")
 
     # :drop removes the editor tab cleanly
     _exec_session_cmd(st, ":drop calc.py", ":drop calc.py")

@@ -1,4 +1,4 @@
-"""Lightweight script-editor tab (`:edit` / `:run`) for `pytae -i`."""
+"""Lightweight script-editor tab (`:edit` / `Ctrl+d`) for `pytae -i`."""
 
 from __future__ import annotations
 

@@ -453,7 +453,6 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("Files", ":drop_derived", "Close all derived tables and clear '>' without reloading linked files"),
             ("Files", ":clear_vars", "Clear all %py session variables (keeps open tables; '%py del x' for one)"),
             ("Editor", ":edit [file.py|file.pytae|query.sql]", "Open file/scratch in EDIT mode (browse/ opens VIEW; i Edit, / Find, G Line, Esc View, Ctrl+s save, F5/Ctrl+d run)"),
-            ("Editor", ":run [tab|file]", "Run an editor tab or .py/.pytae/.sql/.sh script against live session tables"),
             ("Editor", ":replace <old> <new>", "Replace all literal occurrences in active/last editor tab (quote spaces)"),
             ("Editor", ":w [path]", "Save active editor tab (default: current path or ./scratch.py)"),
             ("Editor", ":y [line|a-b|*]", "Copy line, line range, or all (*) pure code from active editor tab"),

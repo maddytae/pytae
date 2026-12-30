@@ -7,7 +7,8 @@ All notable changes to this project are documented in this file.
 ### Added
 - **Unified Terminal Prompt (`%pytae` / `%py` / `%sql` / `:cmd` / shell) & `.pytae` Script Execution**:
   - Removed legacy `:sh` / `:pytae` mode toggles and `terminal_mode` persistence in favor of one unified prompt (shell & `:cmd` run on `1x Enter`, `%py`/`%sql`/`%pytae` run on `2x Enter` or `Ctrl+d`, multi-line `%pytae` executes sequentially and stays one `↑` history entry, `Ctrl+y` copies the clean multi-line command buffer).
-  - Added **`.pytae`** editor and `:run` support: syntax highlighting for `#` comments, strings, numbers, `-flags`, and `%`/`:` tokens; `Ctrl+d` / `F5` / `:run` executes statements sequentially against live session tabs (respecting `\` continuations) and stops on the first error.
+  - Added **`.pytae`** editor support: syntax highlighting for `#` comments, strings, numbers, `-flags`, and `%`/`:` tokens; `Ctrl+d` / `F5` executes statements sequentially against live session tabs (respecting `\` continuations) and stops on the first error.
+  - Removed `:run` in favor of `Ctrl+d` / `F5` inside the editor (and `python test.py` / `pytae test.pytae` for standalone scripts).
   - Added headless **`pytae report.pytae`** and **stdin heredoc** (`pytae <<'EOF' ... EOF`) execution from a normal OS shell; bare table names (e.g. `p`) print to stdout, and errors exit with code `1`.
   - Editor `EDIT` mode `Ctrl+a` now selects all without overwriting the clipboard (`Ctrl+c` copies while selected; `Backspace`/`Delete` clears; typing replaces; `Esc` deselects).
 - **Session Bookmarks (`:save_session` / `:load_session` / `:sessions`, `*.pytae.json`)**:

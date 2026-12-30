@@ -805,26 +805,6 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
             st.notice_msg = "Clipboard unavailable"
         return True
 
-    if flat_expr == ":run" or flat_expr.startswith(":run "):
-        from .editor import EditorBuffer, run_editor_buffer
-
-        arg = flat_expr[len(":run") :].strip().strip("\"'")
-        if not st.cmd_history or st.cmd_history[-1] != expr:
-            st.cmd_history.append(expr)
-        if not arg:
-            if st.title in st.tab_editors:
-                run_editor_buffer(st, st.tab_editors[st.title])
-                return True
-            raise ValueError("Usage: :run <tab|file.py|file.sql>")
-        if arg in st.tab_editors:
-            run_editor_buffer(st, st.tab_editors[arg])
-            return True
-        p = Path(os.path.expandvars(os.path.expanduser(arg)))
-        if p.is_file():
-            run_editor_buffer(st, EditorBuffer.from_file(p))
-            return True
-        raise ValueError(f"Unknown editor tab or file: '{arg}'")
-
     if flat_expr == ":browse":
         from .browser import BrowserState
         from .editor import _empty_editor_frame
@@ -908,5 +888,5 @@ def _exec_session_cmd(st: _ExploreState, expr: str, flat_expr: str) -> bool:
 
     raise ValueError(
         f"Unknown command '{flat_expr}' "
-        "(available: :tables, :load, :browse, :edit, :run, :w, :y [line|a-b|*], :replace <old> <new>, :sessions, :save_session, :load_session, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
+        "(available: :tables, :load, :browse, :edit, :w, :y [line|a-b|*], :replace <old> <new>, :sessions, :save_session, :load_session, :reload [tab|*] [-keep], :refresh [tab|*], :rename, :drop, :drop_derived, :clear_vars, :banner_color, :banner_text_color, :active_color, :active_tab_color, :tab_banner_color, :help, :q)"
     )
