@@ -537,12 +537,13 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
         st.vars_mode = True
         st.cmd_pane_open = True
         st.grid_cursor_visible = False
-    elif key in ("enter", "\x04"):  # 2xEnter or Ctrl-D
+    elif key in ("enter", "\x04"):  # 2xEnter or Ctrl-D for %py/%sql/%pytae; 1xEnter for shell/:cmd
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
+        is_magic_buf = bool(re.match(r"^(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?%(?:py|pytae|sql)(?:\s|$)", st.cmd_buf.lstrip(), re.IGNORECASE))
         should_exec = (
             key == "\x04"
             or st.cmd_buf.strip() == ""
-            or (st.shell_mode and not c_lines[cur_li].rstrip().endswith("\\"))
+            or (st.shell_mode and not is_magic_buf and not c_lines[cur_li].rstrip().endswith("\\"))
             or (len(c_lines) == 1 and st.cmd_buf.lstrip().startswith(":"))
             or (cur_li == len(c_lines) - 1 and c_lines[cur_li].strip() == "")
         )

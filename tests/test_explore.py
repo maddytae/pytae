@@ -3479,7 +3479,7 @@ def test_explore_default_shell_mode_and_dynamic_prompt(capsys, tmp_path, monkeyp
     keys = iter([
         ":",
         *"echo SHELL_DEFAULT_OK", "enter",
-        *"%pytae -head 1", "enter",
+        *"%pytae -head 1", "enter", "enter",
         "esc", "q", "q",
     ])
     _raw_explore_dataframe(pl.DataFrame({"a": [1, 2]}), title="t", input_fn=lambda: next(keys))
@@ -4563,6 +4563,15 @@ def test_unified_prompt_pytae_py_sql_without_mode_switch():
     st.cmd_cursor = 2
     handle_cmd_key(st, "\t", lambda _s: True)
     assert st.cmd_buf == "%sql "
+
+    # %py, %sql, and %pytae use 2x Enter (1st Enter inserts newline; 2nd executes)
+    st.cmd_buf = "%pytae -head 1"
+    st.cmd_cursor = len(st.cmd_buf)
+    handle_cmd_key(st, "enter", lambda _s: True)
+    assert "\n" in st.cmd_buf
+    handle_cmd_key(st, "enter", lambda _s: True)
+    assert st.cmd_buf == ""
+    assert st.tab_frames[_OUTPUT_TAB].height == 1
 
 
 def test_pytae_editor_buffer_run_and_error_reporting():
