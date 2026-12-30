@@ -22,9 +22,11 @@ Execute full analytical SQL queries directly against tabular files and in-memory
 ## Overview & Architecture
 
 Pytae integrates the native Polars SQL engine (`SQLContext`) to provide zero-copy, vectorized SQL execution directly against your data without external dependencies:
-- In single-file pipelines, the current dataset view is queryable as table **`data`**.
-- In multi-file mode (`alias=path ...`), each table alias (e.g. `c`, `o` or `df1`, `df2`) is queryable directly by name.
-- SQL can be inserted at any point in the pipeline and chained with other pytae flags.
+- **Standalone `.sql` files (`pytae query.sql`)**: reference disk file paths directly in `FROM` / `JOIN` (e.g. `FROM penguins.parquet`, `FROM 'my folder/sales.csv'`).
+- **In single-file pipelines (`pytae file -sql ...`)**: the current dataset view is queryable as table **`data`**.
+- **In multi-file mode (`alias=path ...`)**: each table alias (e.g. `c`, `o` or `df1`, `df2`) is queryable directly by name.
+- **In `pytae -i` (interactive explorer)**: `.sql` tabs (`Ctrl+d`) and `%sql` query both open tabs and disk file paths.
+- SQL can be inserted at any point in a pipeline and chained with other pytae flags.
 
 ---
 
@@ -128,9 +130,11 @@ pytae data.parquet -sql "select \"body mass g\", \"bill length mm\" from data wh
 ---
 
 <a id="reading-sql-from-file-querysql"></a>
-## Reading SQL From File (`query.sql`)
+## Running SQL From a File (`query.sql`)
 
-For long or reusable queries, place the SQL query in a `.sql` file:
+### Standalone (file paths directly in SQL)
+
+Put your file path directly in `FROM` (quote paths with spaces, e.g. `'my folder/penguins.parquet'`) and run `pytae analysis.sql`:
 
 ```sql
 -- analysis.sql
@@ -139,13 +143,22 @@ SELECT
     island,
     COUNT(*) AS total_penguins,
     ROUND(AVG(body_mass_g), 2) AS mean_weight
-FROM data
+FROM penguins.parquet
 WHERE sex IS NOT NULL
 GROUP BY species, island
 ORDER BY mean_weight DESC;
 ```
 
-Execute directly via CLI:
+```bash
+pytae analysis.sql
+```
+
+This also works for `JOIN`s across multiple files on disk (`.parquet`, `.pq`, `.csv`, `.tsv`, `.ipc`, `.feather`, `.jsonl`, `.ndjson`, and other supported formats).
+
+### Inside a Pipeline (`-sql analysis.sql`)
+
+When chaining SQL with other `pytae` flags, reference the current pipeline view as `data`:
+
 ```bash
 pytae penguins.parquet -sql analysis.sql
 ```
