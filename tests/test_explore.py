@@ -4573,12 +4573,13 @@ def test_unified_prompt_pytae_py_sql_without_mode_switch():
     assert st.cmd_buf == ""
     assert st.tab_frames[_OUTPUT_TAB].height == 1
 
-    # Multi-line %pytae block runs each statement sequentially (like .pytae)
+    # Multi-line %pytae block runs each statement sequentially (like .pytae) and stays ONE history entry
     multi = "%pytae\nhigh = -filter \"amt >= 20\"\ntop1 = -head 1"
     _exec_cmd_expr(st, multi)
     assert st.shell_mode is True
     assert st.tab_frames["high"]["amt"].to_list() == [20, 30]
     assert st.tab_frames["top1"].height == 1
+    assert st.cmd_history[-1] == multi
 
 
 def test_pytae_editor_buffer_run_and_error_reporting():

@@ -465,6 +465,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         if len(stmts) > 1:
             if not st.cmd_history or st.cmd_history[-1] != expr:
                 st.cmd_history.append(expr)
+            hist_len = len(st.cmd_history)
             prev_shell = st.shell_mode
             st.shell_mode = False
             try:
@@ -475,6 +476,7 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
                         raise ValueError(f"stmt {idx_s}: {_err_line(exc)}") from exc
             finally:
                 st.shell_mode = prev_shell
+                del st.cmd_history[hist_len:]
             return
         pipeline_expr = stmts[0] if stmts else pipeline_expr
         flat_pipeline = _flatten_pipeline_cmd(pipeline_expr)
