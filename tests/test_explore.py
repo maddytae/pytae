@@ -4723,6 +4723,56 @@ def test_cli_run_pytae_file_and_stdin_heredoc(tmp_path, capsys, monkeypatch):
     assert "Female" not in out4
 
 
+def test_browser_E_expands_one_level_per_press(tmp_path):
+    """Verify `E` in browse/ expands visible collapsed folders 1 level per press, skipping __pycache__/node_modules."""
+    from pytae.explore.browser import BrowserState, handle_browser_key
+    from pytae.explore.editor import _empty_editor_frame
+    from pytae.explore.state import _ExploreState
+
+    (tmp_path / "a" / "b" / "c").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "c" / "deep.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    st = _ExploreState(
+        tab_names=["browse/", ">"],
+        tab_frames={"browse/": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+    )
+
+    # 1st E: expands `a/` (skips `node_modules/`), reveals `b/`
+    handle_browser_key(st, b, "E", 20)
+    names_1 = [e[1].name for e in b.entries]
+    assert "b" in names_1
+    assert "c" not in names_1
+    assert "pkg" not in names_1
+
+    # 2nd E: expands `b/`, reveals `c/`
+    handle_browser_key(st, b, "E", 20)
+    names_2 = [e[1].name for e in b.entries]
+    assert "c" in names_2
+    assert "deep.csv" not in names_2
+
+    # 3rd E: expands `c/`, reveals `deep.csv`
+    handle_browser_key(st, b, "E", 20)
+    names_3 = [e[1].name for e in b.entries]
+    assert "deep.csv" in names_3
+
+    # 0 collapses all back
+    handle_browser_key(st, b, "0", 20)
+    assert not b.expanded
+
+
 
 
 

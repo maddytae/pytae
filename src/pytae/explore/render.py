@@ -589,6 +589,7 @@ def render_frame(
             ("Enter/l", "Expand/Open"),
             ("/", "Filter"),
             ("←/h/Bksp", "Collapse"),
+            ("E", "Expand +1"),
             ("0", "Collapse All"),
             (".", "Hidden"),
             ("Ctrl+x", "Close"),

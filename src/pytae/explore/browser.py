@@ -13,6 +13,7 @@ from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _Theme
 
 _EXCEL_EXTS = frozenset({".xlsx", ".xls", ".xlsm", ".xlsb"})
+_SKIP_DIRS = frozenset({".git", "__pycache__", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 _TABULAR_EXTS = frozenset(
     {
         ".csv", ".tsv", ".dat", ".parquet", ".pq", ".ipc", ".feather",
@@ -109,7 +110,7 @@ class BrowserState:
     def _build_filter_cache(self, base: Path, *, limit: int = 5_000) -> list[tuple[str, Path, bool, int, int]]:
         import os
 
-        skip_dirs = frozenset({".git", "__pycache__", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+        skip_dirs = _SKIP_DIRS
         results: list[tuple[str, Path, bool, int, int]] = []
         base_r = base.resolve()
         for cur_dir, dir_names, file_names in os.walk(base_r, followlinks=False):
@@ -566,6 +567,23 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
                 sheets = b.excel_expanded.get(wb_res) or _list_excel_sheets(wb_res)
                 for sh_name in sheets:
                     _open_selected_entry(st, b, forced_target=wb_res, forced_sheet=sh_name)
+    elif key == "E":
+        added = 0
+        for _, cur_p, is_dir, _, _ in list(b.entries):
+            if not is_dir or cur_p.name in _SKIP_DIRS:
+                continue
+            try:
+                resolved = cur_p.resolve()
+            except OSError:
+                continue
+            if resolved not in b.expanded:
+                b.expanded.add(resolved)
+                added += 1
+        if added:
+            b.refresh()
+            st.notice_msg = f"Expanded {added} folder(s) (0 to collapse all)"
+        else:
+            st.notice_msg = "No collapsed folders visible"
     elif key == "0":
         b.expanded.clear()
         b.excel_expanded.clear()
