@@ -5,6 +5,9 @@ All notable changes to this project are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Unified Terminal Prompt (`%pytae` / `%py` / `%sql` / `:cmd` / shell) & `.pytae` Script Execution**:
+  - `%pytae <pipeline | name = source>`, `%py <code>`, `%sql <query>`, and `@var` now work directly inside the default shell prompt with zero mode switching (`Enter` runs, `\` continues a line, `Tab` completes `%` magics and `%pytae` flags/columns/tables).
+  - Added **`.pytae`** editor and `:run` support: syntax highlighting for `#` comments, strings, numbers, `-flags`, and `%`/`:` tokens; `Ctrl+d` / `F5` / `:run` executes statements sequentially against live session tabs (respecting `\` continuations) and stops on the first error.
 - **Session Bookmarks (`:save_session` / `:load_session` / `:sessions`, `*.pytae.json`)**:
   - Auto-appends `.pytae.json` when omitted; saves file-linked tables (`name`, `path`, `opts`), open editor file paths, JSON-safe `%py` variables (`int`, `float`, `str`, `bool`, `None`, `list`, `dict`), and `active_tab`. Pressing `Enter` on any `*.pytae.json` file in `browse/` loads it directly.
   - Added **`:sessions`** backed by a `recent_sessions` list (up to 20 absolute paths) in `~/.pytae/config.json`, updated automatically on every `:save_session` / `:load_session`. Prints `name | file_path` in `>`, skipping deleted files — **not** a full-disk scan for every `*.pytae.json`.

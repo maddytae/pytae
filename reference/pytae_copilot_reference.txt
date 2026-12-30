@@ -15188,7 +15188,7 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `Bksp` / `h` / `←` | Collapse folder/workbook / jump to parent |
 | | `0` / `.` | Collapse all folders & Excel workbooks / toggle dotfiles |
 | **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
-| | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.sql`, `.sh`, `.bat`, `.cmd` |
+| | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.pytae`, `.sql`, `.sh`, `.bat`, `.cmd` |
 | | `Ctrl+a` / `:y [a-b\|*]` | Copy all code / yank line range (no line numbers) |
 | | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |

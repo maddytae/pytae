@@ -365,26 +365,13 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
 
 
 def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
-    """Execute one submitted command in the `:` Terminal (`:tables`, `:refresh`, `:reload`, `:drop_derived`, `@var`, `!shell`, `%py`, `%sql`, or Pytae CLI)."""
+    """Execute one submitted command in the unified Terminal (`:` session, `%py`, `%sql`, `%pytae`, `@var`, `!shell`, or shell)."""
     flat_expr = _flatten_pipeline_cmd(expr)
     if flat_expr and flat_expr not in (":q", ":sh", ":pytae", "exit"):
         st.last_cmd_echo = (st.shell_mode, flat_expr)
-    if st.shell_mode:
-        if flat_expr in ("exit", ":pytae"):
-            st.shell_mode = False
-            if flat_expr == ":pytae":
-                _save_terminal_mode(False, st.config_path)
+    if flat_expr.startswith(":"):
+        if _exec_session_cmd(st, expr, flat_expr):
             return
-        if flat_expr.startswith(":"):
-            if _exec_session_cmd(st, expr, flat_expr):
-                return
-        if not st.cmd_history or st.cmd_history[-1] != expr:
-            st.cmd_history.append(expr)
-        sh_cmd = flat_expr if flat_expr.startswith("!") else f"!{flat_expr}"
-        _run_shell_streaming(st, sh_cmd, flat_expr)
-        return
-    if _exec_session_cmd(st, expr, flat_expr):
-        return
     at_inspect_m = re.match(r"^@([A-Za-z_][A-Za-z0-9_]*)$", flat_expr)
     if at_inspect_m is not None:
         v_name = at_inspect_m.group(1)
@@ -467,8 +454,26 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         )
         return
 
+    pytae_m = re.match(r"^%pytae(?:\s|$)", expr, flags=re.IGNORECASE)
+    if pytae_m is not None:
+        pipeline_expr = expr[pytae_m.end() :].strip()
+        if not pipeline_expr:
+            raise ValueError("Usage: %pytae <pipeline | name = source>")
+        flat_pipeline = _flatten_pipeline_cmd(pipeline_expr)
+    elif st.shell_mode:
+        if flat_expr == "exit":
+            st.shell_mode = False
+            return
+        if not st.cmd_history or st.cmd_history[-1] != expr:
+            st.cmd_history.append(expr)
+        _run_shell_streaming(st, f"!{flat_expr}", flat_expr)
+        return
+    else:
+        pipeline_expr = expr
+        flat_pipeline = flat_expr
+
     src_df = st.tab_frames.get(st.cmd_target_tab, st.raw_df) if st.cmd_target_tab else st.raw_df
-    assign_m = _TAB_ASSIGN_RE.match(flat_expr)
+    assign_m = _TAB_ASSIGN_RE.match(flat_pipeline)
     assigned_source_path: str | None = None
     assigned_source_opts: dict[str, Any] | None = None
     if assign_m is not None:
@@ -482,24 +487,24 @@ def _exec_cmd_expr(st: _ExploreState, expr: str) -> None:
         cmd_label_val = ""
     else:
         if not [t for t in st.real_tabs if t not in st.tab_browsers and t not in st.tab_editors]:
-            raise ValueError("No table loaded yet — load one first, e.g. p = sample:penguins")
+            raise ValueError("No table loaded yet — load one first, e.g. %pytae p = sample:penguins")
         t_name = _OUTPUT_TAB
         real_tab_map = {k: v for k, v in st.tab_frames.items() if k != _OUTPUT_TAB}
         new_df, status_text = _apply_view(
             src_df,
-            expr,
+            pipeline_expr,
             None,
             False,
             tables=real_tab_map or None,
             py_ns=st.py_ns,
         )
-        cmd_label_val = flat_expr
+        cmd_label_val = flat_pipeline
     if not st.cmd_history or st.cmd_history[-1] != expr:
         st.cmd_history.append(expr)
     if new_df is None:
         t_name = _OUTPUT_TAB
-        new_df = _text_to_output_df(status_text or "(ok)", cmd_hint=flat_expr, col_name="output")
-        cmd_label_val = flat_expr
+        new_df = _text_to_output_df(status_text or "(ok)", cmd_hint=flat_pipeline, col_name="output")
+        cmd_label_val = flat_pipeline
     st.set_tab_df(
         t_name,
         new_df,
@@ -705,9 +710,21 @@ def handle_cmd_key(st: _ExploreState, key: str, copy_fn: Callable[[str], bool]) 
                     for col_c in t_df.columns:
                         if col_c not in comp_cols:
                             comp_cols.append(col_c)
-            if st.shell_mode and not st.cmd_buf[: st.cmd_cursor].lstrip().startswith(":"):
+            before_cur = st.cmd_buf[: st.cmd_cursor].lstrip()
+            is_magic_complete = bool(re.match(r"^%(?:pytae\s|$|[^ ]*$)", before_cur))
+            if before_cur.startswith("%") and " " not in before_cur:
+                magics = ["%py", "%pytae", "%sql"]
+                hits = [m for m in magics if m.startswith(before_cur.lower())]
+                if len(hits) == 1:
+                    comp = hits[0] + " "
+                    lead_ws = st.cmd_buf[: st.cmd_cursor][: len(st.cmd_buf[: st.cmd_cursor]) - len(before_cur)]
+                    st.cmd_buf = lead_ws + comp + st.cmd_buf[st.cmd_cursor :]
+                    st.cmd_cursor = len(lead_ws) + len(comp)
+                elif len(hits) > 1:
+                    st.notice_msg = "Completions: " + "  ".join(hits)
+            elif st.shell_mode and not before_cur.startswith(":") and not before_cur.lower().startswith("%pytae "):
                 st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_shell_path(st.cmd_buf, st.cmd_cursor)
-            else:
+            elif is_magic_complete or before_cur.startswith(":") or not st.shell_mode:
                 st.cmd_buf, st.cmd_cursor, st.notice_msg = _complete_cmd_token(
                     st.cmd_buf,
                     st.cmd_cursor,

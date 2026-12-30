@@ -33,6 +33,9 @@ _PY_TOKEN_RE = re.compile(
 _SQL_TOKEN_RE = re.compile(
     r"(--.*$|'(?:''|[^'])*'|\"(?:\\.|[^\"\\])*\"|\b[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)"
 )
+_PYTAE_TOKEN_RE = re.compile(
+    r'(#.*$|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|(?:^|\s)(-[A-Za-z_][A-Za-z0-9_]*)|%(?:pytae|py|sql)\b|:[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)'
+)
 
 _C_COMMENT = "\x1b[90m"
 _C_STRING = "\x1b[32m"
@@ -49,6 +52,8 @@ def _detect_lang(name_or_path: str) -> str:
         return "py"
     if ext == ".sh":
         return "sh"
+    if ext == ".pytae":
+        return "pytae"
     return "text"
 
 
@@ -152,6 +157,24 @@ def highlight_code_line(line: str, lang: str) -> str:
         if s_line.startswith("#"):
             return f"{_C_COMMENT}{line}{_C_RESET}"
         return line
+    if lang == "pytae":
+        def _rep_pytae(m: re.Match[str]) -> str:
+            tok = m.group(1)
+            flag_g = m.group(2)
+            if flag_g is not None:
+                lead = tok[: len(tok) - len(flag_g)]
+                return f"{lead}{_C_KEYWORD}{flag_g}{_C_RESET}"
+            if tok.startswith("#"):
+                return f"{_C_COMMENT}{tok}{_C_RESET}"
+            if tok[0] in ('"', "'"):
+                return f"{_C_STRING}{tok}{_C_RESET}"
+            if tok[0] in ("%", ":"):
+                return f"{_C_KEYWORD}{tok}{_C_RESET}"
+            if tok[0].isdigit():
+                return f"{_C_NUMBER}{tok}{_C_RESET}"
+            return tok
+
+        return _PYTAE_TOKEN_RE.sub(_rep_pytae, line)
     return line
 
 
@@ -169,15 +192,59 @@ def _compute_newline_indent(buf: EditorBuffer) -> str:
     return " " * cur_indent
 
 
+def _split_pytae_statements(text: str) -> list[str]:
+    """Split a ``.pytae`` script into executable statements (ignores `#` comments/blanks, joins `\\`)."""
+    stmts: list[str] = []
+    cur: list[str] = []
+    for raw_ln in text.splitlines():
+        stripped = raw_ln.strip()
+        if not cur and (not stripped or stripped.startswith("#")):
+            continue
+        if stripped.startswith("#") and not cur:
+            continue
+        if stripped.endswith("\\"):
+            cur.append(raw_ln.rstrip()[:-1].rstrip())
+        else:
+            cur.append(raw_ln)
+            stmt = "\n".join(cur).strip()
+            if stmt:
+                stmts.append(stmt)
+            cur = []
+    if cur:
+        stmt = "\n".join(cur).strip()
+        if stmt:
+            stmts.append(stmt)
+    return stmts
+
+
 def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
-    """Execute *buf*: `.sql` against live tables; `.py`/`.sh` via the streaming terminal runner."""
-    from .cmd_handlers import _run_shell_streaming
+    """Execute *buf*: `.sql` and `.pytae` against live tables; `.py`/`.sh` via the streaming terminal runner."""
+    from .cmd_handlers import _exec_cmd_expr, _run_shell_streaming
 
     code = buf.text.strip()
     if not code:
         st.notice_msg = f"'{buf.name}' is empty"
         return
     try:
+        if buf.lang == "pytae":
+            stmts = _split_pytae_statements(buf.text)
+            if not stmts:
+                st.notice_msg = f"'{buf.name}' has no executable statements"
+                return
+            st.last_source_tab = buf.name
+            prev_shell = st.shell_mode
+            st.shell_mode = False
+            try:
+                for idx_s, stmt in enumerate(stmts, start=1):
+                    try:
+                        _exec_cmd_expr(st, stmt)
+                    except Exception as exc:
+                        st.notice_msg = f"Error in '{buf.name}' (stmt {idx_s}): {_err_line(exc)}"
+                        return
+            finally:
+                st.shell_mode = prev_shell
+            st.notice_msg = f"Ran '{buf.name}' ({len(stmts)} statement(s))"
+            return
         if buf.lang == "sql":
             res_df = _run_sql_magic(code, st.tab_frames, st.cmd_target_tab or st.title)
             st.last_source_tab = buf.name
@@ -244,7 +311,7 @@ def run_editor_buffer(st: Any, buf: EditorBuffer) -> None:
                     tmp_bat.unlink(missing_ok=True)
             return
         if buf.lang != "py":
-            st.notice_msg = "Run supports .py, .sql, .sh, .bat, and .cmd files"
+            st.notice_msg = "Run supports .py, .pytae, .sql, .sh, .bat, and .cmd files"
             return
         import sys
         import tempfile

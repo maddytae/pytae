@@ -4550,6 +4550,97 @@ def test_recent_sessions_list_and_deleted_skip(tmp_path):
     assert len(_load_recent_sessions(cfg)) == 20
 
 
+def test_unified_prompt_pytae_py_sql_without_mode_switch():
+    """Verify %pytae, %py, and %sql execute directly from default shell_mode=True without toggling modes."""
+    from pytae.explore.cmd_handlers import _exec_cmd_expr, handle_cmd_key
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _OUTPUT_TAB
+
+    df = pl.DataFrame({"dept": ["A", "B", "A"], "amt": [10, 20, 30]})
+    st = _ExploreState(
+        tab_names=["sales", _OUTPUT_TAB],
+        tab_frames={"sales": df, _OUTPUT_TAB: pl.DataFrame()},
+        title="sales",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=True,
+        cmd_pane_open=True,
+        cmd_history=[],
+        shell_mode=True,
+    )
+
+    # %pytae assignment + filter
+    _exec_cmd_expr(st, '%pytae big = -filter "amt >= 20"')
+    assert st.shell_mode is True
+    assert "big" in st.tab_frames
+    assert st.tab_frames["big"]["amt"].to_list() == [20, 30]
+
+    # %sql query
+    _exec_cmd_expr(st, "%sql SELECT dept, COUNT(*) AS n FROM sales GROUP BY dept ORDER BY dept")
+    assert st.shell_mode is True
+    assert st.tab_frames[_OUTPUT_TAB]["n"].to_list() == [2, 1]
+
+    # %py execution
+    _exec_cmd_expr(st, "%py total_amt = int(sales['amt'].sum())")
+    assert st.shell_mode is True
+    assert st.py_ns["total_amt"] == 60
+
+    # Tab completion for %s -> "%sql "
+    st.cmd_buf = "%s"
+    st.cmd_cursor = 2
+    handle_cmd_key(st, "\t", lambda _s: True)
+    assert st.cmd_buf == "%sql "
+
+
+def test_pytae_editor_buffer_run_and_error_reporting():
+    """Verify .pytae files detect lang='pytae', run multi-statement scripts against live tabs, and stop on error."""
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, _split_pytae_statements, run_editor_buffer
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _OUTPUT_TAB
+
+    script = "\n".join([
+        "# Filter and sort",
+        'high = -filter "amt >= 20" \\',
+        '       -arrange "amt desc"',
+        "",
+        "%sql SELECT COUNT(*) AS n FROM high",
+    ])
+    stmts = _split_pytae_statements(script)
+    assert len(stmts) == 2
+
+    df = pl.DataFrame({"dept": ["A", "B", "A"], "amt": [10, 20, 30]})
+    buf = EditorBuffer(name="job.pytae", lines=script.splitlines(), lang="pytae")
+    st = _ExploreState(
+        tab_names=["sales", "job.pytae", _OUTPUT_TAB],
+        tab_frames={"sales": df, "job.pytae": _empty_editor_frame(), _OUTPUT_TAB: pl.DataFrame()},
+        title="job.pytae",
+        active_tab_idx=1,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="sales",
+        cmd_target_tab="sales",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        shell_mode=True,
+        tab_editors={"job.pytae": buf},
+    )
+    run_editor_buffer(st, buf)
+    assert st.shell_mode is True  # restored
+    assert "high" in st.tab_frames
+    assert st.tab_frames["high"]["amt"].to_list() == [30, 20]
+    assert st.tab_frames[_OUTPUT_TAB]["n"].to_list() == [2]
+    assert "Ran 'job.pytae' (2 statement(s))" in st.notice_msg
+
+    # Stops on first error with statement number
+    bad = EditorBuffer(name="bad.pytae", lines=['-filter "no_such_col == 1"'], lang="pytae")
+    run_editor_buffer(st, bad)
+    assert "Error in 'bad.pytae' (stmt 1):" in st.notice_msg
+
+
 
 
 

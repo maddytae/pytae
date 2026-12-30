@@ -551,6 +551,7 @@ def render_frame(
         else:
             ribbon_items.extend([
                 ("Enter", "Run") if st.shell_mode else ("2xEnter/Ctrl+d", "Run"),
+                ("\\", "Cont"),
                 ("Tab", "Complete"),
                 ("Ctrl+r", "History"),
                 ("Ctrl+w", "Next Pane"),
@@ -559,9 +560,9 @@ def render_frame(
                 ("Ctrl+l", "Session"),
             ])
             ribbon_tail = (
-                [(":pytae", "Pytae"), ("Esc", "100% Top"), ("exit", "Exit sh")]
+                [("%py/%sql/%pytae", "Data"), (":", "Cmd"), ("Esc", "Top")]
                 if st.shell_mode
-                else [(":sh", "Shell"), ("Esc", "100% Top")]
+                else [(":sh", "Shell"), ("Esc", "Top")]
             )
     elif st.vars_mode:
         ribbon_items.extend([
@@ -620,7 +621,7 @@ def render_frame(
                 ("↑/↓/j,k", "Move"),
                 (":", "Terminal"),
             ])
-        if ed_lang in ("py", "sql", "sh") or st.title.lower().endswith((".bat", ".cmd")):
+        if ed_lang in ("py", "pytae", "sql", "sh") or st.title.lower().endswith((".bat", ".cmd")):
             ribbon_items.append(("Ctrl+d", "Run"))
         ribbon_items.extend([
             ("Ctrl+a", "Copy All"),
