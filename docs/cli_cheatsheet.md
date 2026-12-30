@@ -15,6 +15,16 @@ pytae data.parquet -shape
 # Interactive full-screen terminal data explorer (tabs, live ':' CLI prompt, range copy, stats)
 pytae data.parquet -i
 
+# Run a multi-line .pytae script headlessly from your OS shell
+pytae report.pytae
+
+# Or run multi-line Pytae directly via stdin heredoc (avoid leading '%' in zsh/bash)
+pytae <<'EOF'
+p=sample:tips
+p=-filter "sex=='Male' and size==3"
+p
+EOF
+
 # Preview the first or last 5 rows (custom limit optional)
 pytae data.parquet -head
 pytae data.parquet -head 10

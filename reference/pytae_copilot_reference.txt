@@ -14373,6 +14373,16 @@ pytae data.parquet -shape
 # Interactive full-screen terminal data explorer (tabs, live ':' CLI prompt, range copy, stats)
 pytae data.parquet -i
 
+# Run a multi-line .pytae script headlessly from your OS shell
+pytae report.pytae
+
+# Or run multi-line Pytae directly via stdin heredoc (avoid leading '%' in zsh/bash)
+pytae <<'EOF'
+p=sample:tips
+p=-filter "sex=='Male' and size==3"
+p
+EOF
+
 # Preview the first or last 5 rows (custom limit optional)
 pytae data.parquet -head
 pytae data.parquet -head 10
@@ -15189,7 +15199,7 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `0` / `.` | Collapse all folders & Excel workbooks / toggle dotfiles |
 | **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
 | | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.pytae`, `.sql`, `.sh`, `.bat`, `.cmd` |
-| | `Ctrl+a` / `:y [a-b\|*]` | Copy all code / yank line range (no line numbers) |
+| | `Ctrl+a` / `Ctrl+c` | Select all (EDIT, does not overwrite clipboard) / copy selection (`:y [a-b\|*]` copies lines without gutter) |
 | | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
@@ -15213,12 +15223,33 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `Ctrl+t` / `:` | Open / focus Terminal (default `sh>`; `:pytae` ↔ `:sh` persists in `~/.pytae/config.json`; `exit` in `sh>` is session-only) + **`Session`** HUD |
-| | `Enter` (`sh`) / `2xEnter` (`pytae>`) | Execute command (last command echoed dimmed above prompt; `cd` updates & shows `browse/`; silent exit-0 stays on current tab with `Ran: <cmd>`; output/errors switch to `>`) |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus unified Terminal (plain=shell, `:`=session, `%py`/`%sql`/`%pytae`=live data) + **`Session`** HUD |
+| | `Enter` / `2xEnter` | Shell & `:cmd` run on 1x `Enter` (`\` continues shell lines); `%py`/`%sql`/`%pytae` run on 2x `Enter` or `Ctrl+d` |
+| | `Ctrl+y` | Copy pure multi-line command buffer (no prompt padding, no `Session` bleed) |
 | | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+r` | Reverse history search |
 | | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |
 | **Exit** | `qq` / `:q` | Press `q` twice in any non-typing pane (Table, `browse/`, `Session`, Editor `VIEW`), or run `:q` in Terminal |
+
+---
+
+## Running `.pytae` Scripts Outside `-i`
+
+From your normal OS shell (`zsh` / `bash`), run a saved `.pytae` file or pass a multi-line script via heredoc (don't use leading `%pytae` outside `-i`, because `%` is shell job-control syntax):
+
+```bash
+# Run a saved script
+pytae report.pytae
+
+# Or run directly via stdin heredoc
+pytae <<'EOF'
+p=sample:tips
+p=-filter "sex=='Male' and size==3"
+p
+EOF
+```
+
+Each statement runs sequentially (ignoring `#` comments and blank lines, joining trailing `\`). A bare table name like `p` selects it as the output printed to stdout. Any error prints `pytae error (<source>, stmt N): ...` to stderr and exits with code `1`.
 
 ================================================================================
 10. ECOSYSTEM COMPARISONS & MIGRATION GUIDES (Pandas, dplyr, SAS)
