@@ -4628,6 +4628,46 @@ def test_pytae_editor_buffer_run_and_error_reporting():
     assert "Error in 'bad.pytae' (stmt 1):" in st.notice_msg
 
 
+def test_editor_ctrl_a_select_all_and_delete():
+    """Verify Ctrl+a in EDIT mode selects all (and copies), Backspace/Delete clears buffer, Esc cancels."""
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.state import _ExploreState
+
+    copied: list[str] = []
+    buf = EditorBuffer(name="note.py", lines=["a = 1", "b = 2"], editing=True, lang="py")
+    st = _ExploreState(
+        tab_names=["note.py", ">"],
+        tab_frames={"note.py": _empty_editor_frame(), ">": pl.DataFrame()},
+        title="note.py",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="note.py",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_editors={"note.py": buf},
+    )
+
+    handle_editor_key(st, buf, "\x01", 10, copy_fn=lambda s: (copied.append(s) or True))
+    assert buf.selected_all is True
+    assert copied == ["a = 1\nb = 2"]
+
+    # Esc deselects without leaving EDIT mode
+    handle_editor_key(st, buf, "esc", 10)
+    assert buf.selected_all is False
+    assert buf.editing is True
+
+    # Ctrl+a then Backspace clears entire buffer
+    handle_editor_key(st, buf, "\x01", 10, copy_fn=lambda _s: True)
+    handle_editor_key(st, buf, "backspace", 10)
+    assert buf.lines == [""]
+    assert (buf.cursor_row, buf.cursor_col) == (0, 0)
+    assert buf.dirty is True
+    assert buf.selected_all is False
+
+
 
 
 

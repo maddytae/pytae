@@ -77,6 +77,7 @@ class EditorBuffer:
     find_pos: int = 0
     jump_mode: bool = False
     jump_buf: str = ""
+    selected_all: bool = False
 
     @property
     def text(self) -> str:
@@ -382,7 +383,7 @@ def render_editor_viewport(
             continue
         raw_line = buf.lines[abs_r]
         vis_raw = raw_line[buf.col_offset : buf.col_offset + code_w]
-        vis_hl = highlight_code_line(vis_raw, buf.lang)
+        vis_hl = f"{theme.block_sel}{vis_raw}\x1b[0m" if (focused and buf.selected_all) else highlight_code_line(vis_raw, buf.lang)
         if show_line_numbers:
             num_str = str(abs_r + 1).rjust(gutter_w)
             num_style = theme.idx_sel if (focused and abs_r == buf.cursor_row) else theme.idx
@@ -577,6 +578,36 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             st.quit_confirm = True
             st.notice_msg = "Press q again to exit (any other key to cancel)"
         return False
+    if buf.selected_all:
+        if key in ("backspace", "delete"):
+            buf.lines = [""]
+            buf.cursor_row = 0
+            buf.cursor_col = 0
+            buf.row_offset = 0
+            buf.col_offset = 0
+            buf.dirty = True
+            buf.selected_all = False
+            st.notice_msg = "Cleared buffer"
+            return False
+        if key == "esc":
+            buf.selected_all = False
+            return False
+        if key == "enter":
+            buf.lines = ["", ""]
+            buf.cursor_row = 1
+            buf.cursor_col = 0
+            buf.dirty = True
+            buf.selected_all = False
+            return False
+        if len(key) == 1 and key.isprintable():
+            buf.lines = [key]
+            buf.cursor_row = 0
+            buf.cursor_col = 1
+            buf.dirty = True
+            buf.selected_all = False
+            return False
+        if key != "\x01":
+            buf.selected_all = False
     if key == "up":
         buf.cursor_row = max(0, buf.cursor_row - 1)
         buf.clamp_cursor()
@@ -657,11 +688,12 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             st.notice_msg = f"Saved '{Path(saved).name}'"
         except Exception as exc:
             st.notice_msg = f"Save error: {_err_line(exc)}"
-    elif key == "\x01" and copy_fn is not None:  # Ctrl-A: copy all pure code (no line numbers)
-        if copy_fn(buf.text):
-            st.notice_msg = f"Copied all ({len(buf.lines)} line(s))"
+    elif key == "\x01":  # Ctrl-A in EDIT: select all (highlight + copy); Backspace/Del clears buffer
+        buf.selected_all = True
+        if copy_fn is not None and copy_fn(buf.text):
+            st.notice_msg = f"Selected & copied all ({len(buf.lines)} line(s)) — Backspace/Del to clear"
         else:
-            st.notice_msg = "Clipboard unavailable"
+            st.notice_msg = f"Selected all ({len(buf.lines)} line(s)) — Backspace/Del to clear"
     elif key == "\x0e":  # Ctrl-N: toggle line-number gutter ON/OFF
         st.editor_line_numbers = not st.editor_line_numbers
     elif key in ("\x04", "\x12", "f5"):  # Ctrl-D / Ctrl-R / F5: run script
