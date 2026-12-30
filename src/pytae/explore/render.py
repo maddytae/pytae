@@ -554,6 +554,7 @@ def render_frame(
                 ("\\", "Cont"),
                 ("Tab", "Complete"),
                 ("Ctrl+r", "History"),
+                ("Ctrl+y", "Copy"),
                 ("Ctrl+w", "Next Pane"),
                 ("Ctrl+b", "Browse"),
                 ("Ctrl+o", "Output"),
