@@ -4711,6 +4711,17 @@ def test_cli_run_pytae_file_and_stdin_heredoc(tmp_path, capsys, monkeypatch):
     err3 = capsys.readouterr().err
     assert "stmt 2" in err3
 
+    # Headless `pytae query.sql` querying a file directly from disk
+    pq_f = tmp_path / "mini.parquet"
+    pl.read_csv(csv_f).write_parquet(pq_f)
+    sql_f = tmp_path / "q.sql"
+    sql_f.write_text(f"SELECT * FROM '{pq_f}' WHERE sex = 'Male' AND size = 3\n", encoding="utf-8")
+    rc4 = main([str(sql_f)])
+    assert rc4 == 0
+    out4 = capsys.readouterr().out
+    assert "Male" in out4
+    assert "Female" not in out4
+
 
 
 
