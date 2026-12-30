@@ -594,6 +594,12 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
         if key == "esc":
             buf.selected_all = False
             return False
+        if key == "ctrl_c" and copy_fn is not None:
+            if copy_fn(buf.text):
+                st.notice_msg = f"Copied all ({len(buf.lines)} line(s))"
+            else:
+                st.notice_msg = "Clipboard unavailable"
+            return False
         if key == "enter":
             buf.lines = ["", ""]
             buf.cursor_row = 1
@@ -690,12 +696,9 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
             st.notice_msg = f"Saved '{Path(saved).name}'"
         except Exception as exc:
             st.notice_msg = f"Save error: {_err_line(exc)}"
-    elif key == "\x01":  # Ctrl-A in EDIT: select all (highlight + copy); Backspace/Del clears buffer
+    elif key == "\x01":  # Ctrl-A in EDIT: select all only (does NOT overwrite clipboard; Ctrl+c copies)
         buf.selected_all = True
-        if copy_fn is not None and copy_fn(buf.text):
-            st.notice_msg = f"Selected & copied all ({len(buf.lines)} line(s)) — Backspace/Del to clear"
-        else:
-            st.notice_msg = f"Selected all ({len(buf.lines)} line(s)) — Backspace/Del to clear"
+        st.notice_msg = f"Selected all ({len(buf.lines)} line(s)) — Backspace/Del clear, Ctrl+c copy"
     elif key == "\x0e":  # Ctrl-N: toggle line-number gutter ON/OFF
         st.editor_line_numbers = not st.editor_line_numbers
     elif key in ("\x04", "\x12", "f5"):  # Ctrl-D / Ctrl-R / F5: run script

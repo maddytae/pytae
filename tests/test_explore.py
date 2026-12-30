@@ -3256,11 +3256,14 @@ def test_explore_editor_tab_edit_indent_save_run_and_render(tmp_path):
     assert script_p.exists()
     assert st.tab_marker("calc.py") == ""
 
-    # Ctrl+a copies all pure code without line numbers or │ gutter
+    # Ctrl+a selects all (without overwriting clipboard); Ctrl+c copies pure code without line numbers or │ gutter
     copied_ed: list[str] = []
     handle_editor_key(st, buf, "\x01", 10, copy_fn=lambda txt: (copied_ed.append(txt), True)[1])
+    assert copied_ed == []
+    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda txt: (copied_ed.append(txt), True)[1])
     assert copied_ed == [buf.text]
     assert "│" not in copied_ed[0]
+    handle_editor_key(st, buf, "esc", 10)
 
     # Render shows line numbers & syntax highlighting (ON by default)
     ed_lines, cur_seq = render_editor_viewport(buf, 80, 5, _DEFAULT_THEME, base_row=2, focused=True, show_line_numbers=True)
@@ -4652,7 +4655,12 @@ def test_editor_ctrl_a_select_all_and_delete():
 
     handle_editor_key(st, buf, "\x01", 10, copy_fn=lambda s: (copied.append(s) or True))
     assert buf.selected_all is True
+    assert copied == []  # Ctrl+a does NOT overwrite clipboard
+
+    # Ctrl+c copies while selected
+    handle_editor_key(st, buf, "ctrl_c", 10, copy_fn=lambda s: (copied.append(s) or True))
     assert copied == ["a = 1\nb = 2"]
+    assert buf.selected_all is True
 
     # Esc deselects without leaving EDIT mode
     handle_editor_key(st, buf, "esc", 10)
