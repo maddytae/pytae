@@ -256,7 +256,7 @@ def _collect_variables_items(
         elif col_idx == 3:
             raw_entries.sort(key=lambda e: (e[6].lower(), e[0].lower()), reverse=desc)
 
-    return [(e[0], e[1], e[2], e[3], e[4], e[6], e[7]) for e in raw_entries]  # type: ignore[misc]
+    return [(e[0], e[1], e[2], e[3], e[4], e[6], e[7]) for e in raw_entries]
 
 
 def _compute_variables_col_widths(

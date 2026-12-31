@@ -26,9 +26,9 @@ from .ui import (
     _calc_variables_pane_width,
     _collect_variables_items,
     _compute_variables_col_widths,
-    _format_variables_row_ansi,
     _format_help_ribbon,
     _format_tab_bar_ansi,
+    _format_variables_row_ansi,
 )
 
 

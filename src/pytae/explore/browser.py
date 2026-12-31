@@ -380,7 +380,7 @@ def _open_selected_entry(
             preview_only = True
             fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} (cancelled table load)"
         elif "exc" in load_res:
-            exc = load_res["exc"]
+            load_exc = load_res["exc"]
             try:
                 is_bin = _is_binary_file(target)
             except OSError as read_exc:
@@ -390,15 +390,15 @@ def _open_selected_entry(
                 from .execution import _text_to_output_df
 
                 sz = _format_mem_size(file_size) if file_size else "?"
-                msg = f"Cannot open '{target.name}' ({sz}): {_err_line(exc)}"
+                msg = f"Cannot open '{target.name}' ({sz}): {_err_line(load_exc)}"
                 st.set_tab_df(_OUTPUT_TAB, _text_to_output_df(msg, col_name="output"), cmd_label=target.name)
                 st.notice_msg = msg
                 return
             if file_size > 2 * 1024 * 1024:
                 preview_only = True
-                fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} ({_err_line(exc)})"
+                fallback_notice = f"Preview: first 500 lines of {_format_mem_size(file_size)} ({_err_line(load_exc)})"
             else:
-                fallback_notice = f"Opened as text ({_err_line(exc)})"
+                fallback_notice = f"Opened as text ({_err_line(load_exc)})"
         else:
             df = load_res.get("df")
             st.notice_msg = ""

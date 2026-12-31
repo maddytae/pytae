@@ -1082,7 +1082,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if not raw_argv and not sys.stdin.isatty():
-        script_text = sys.stdin.read()
+        try:
+            script_text = sys.stdin.read()
+        except OSError:
+            script_text = ""
         if script_text.strip():
             from pytae.explore.editor import run_pytae_script_headless
 

@@ -13,7 +13,7 @@ import polars as pl
 from .execution import _reload_source_df, _text_to_output_df
 from .formatting import _apply_quick_filters_and_sort, _default_clipboard_copy
 from .state import _ExploreState
-from .terminal import _err_line, _release_os_memory
+from .terminal import _release_os_memory
 from .themes import _OUTPUT_TAB
 from .ui import _build_help_df
 
@@ -289,7 +289,8 @@ def _load_session_file(st: _ExploreState, raw_spec: str | Path) -> str:
             continue
         t_name = str(entry.get("name") or Path(str(entry["path"])).stem)
         t_path = str(entry["path"])
-        t_opts = entry.get("opts") if isinstance(entry.get("opts"), dict) else {}
+        raw_opts = entry.get("opts")
+        t_opts: dict[str, Any] = dict(raw_opts) if isinstance(raw_opts, dict) else {}
         try:
             loaded_df = _reload_source_df(t_path, t_opts)
         except Exception:
