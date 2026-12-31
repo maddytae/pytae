@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import os
 from pathlib import Path
-import time
 from typing import Any
 
 import polars as pl
@@ -35,16 +33,19 @@ class _ExploreState:
     tab_cmds: dict[str, str] = field(default_factory=dict)
     tab_sources: dict[str, str] = field(default_factory=dict)
     tab_source_opts: dict[str, dict[str, Any]] = field(default_factory=dict)
-    tab_source_stats: dict[str, tuple[int, int]] = field(default_factory=dict)
-    tab_source_stat_checked: dict[str, float] = field(default_factory=dict)
-    tab_source_stale: dict[str, bool] = field(default_factory=dict)
-    tab_watched: set[str] = field(default_factory=set)
+    tab_undo: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    tab_editors: dict[str, Any] = field(default_factory=dict)
+    tab_browsers: dict[str, Any] = field(default_factory=dict)
+    last_editor_tab: str = ""
+    editor_line_numbers: bool = True
+    shell_mode: bool = False
     tab_formats: dict[str, dict[str, Any]] = field(default_factory=dict)
     tab_filters: dict[str, dict[str, tuple[str, Any]]] = field(default_factory=dict)
     tab_sorts: dict[str, list[tuple[str, bool]]] = field(default_factory=dict)
     tab_zoom: dict[str, str | None] = field(default_factory=dict)
     tab_pin_col: dict[str, int] = field(default_factory=dict)
     tab_pin_row: dict[str, int] = field(default_factory=dict)
+    tab_hidden_cols: dict[str, set[str]] = field(default_factory=dict)
     py_ns: dict[str, Any] = field(default_factory=dict)
     theme: _Theme = _DEFAULT_THEME
 
@@ -79,69 +80,53 @@ class _ExploreState:
     quit_confirm: bool = False
     banner_color: str | None = None
     banner_text_color: str | None = None
-    active_table_color: str | None = None
-    output_color: str | None = None
+    active_color: str | None = None
+    active_tab_color: str | None = None
+    tab_banner_color: str | None = None
     vars_mode: bool = False
     vars_idx: int = 0
     vars_scroll: int = 0
+    vars_col_idx: int = 0
+    vars_sort: tuple[int, bool] | None = None
     config_path: Path | None = None
     show_stats: bool = False
     shell_overlay: list[str] = field(default_factory=list)
+    last_cmd_echo: tuple[bool, str] | None = None
+    render_cb: Any = None
+    is_tty_input: bool = False
+    cmd_running: bool = False
+    bg_job: Any = None
 
     @property
     def real_tabs(self) -> list[str]:
         return [t for t in self.tab_names if t != _OUTPUT_TAB]
 
+    @property
+    def cycle_tabs(self) -> list[str]:
+        """Tables and editor tabs (excludes ``browse/`` and ``>`` output)."""
+        return [t for t in self.tab_names if t != _OUTPUT_TAB and t not in self.tab_browsers]
+
     def is_file_linked(self, name: str) -> bool:
         return name != _OUTPUT_TAB and name in self.tab_sources
 
-    def record_source_stat(self, name: str) -> None:
-        """Snapshot ``(st_mtime_ns, st_size)`` for a local file-linked tab."""
-        src = self.tab_sources.get(name)
-        if not src or src.startswith("sample:") or "://" in src:
-            self.tab_source_stats.pop(name, None)
-            self.tab_source_stale[name] = False
-            self.tab_source_stat_checked.pop(name, None)
-            return
-        try:
-            st_res = os.stat(src)
-            self.tab_source_stats[name] = (st_res.st_mtime_ns, st_res.st_size)
-        except OSError:
-            self.tab_source_stats.pop(name, None)
-        self.tab_source_stale[name] = False
-        self.tab_source_stat_checked[name] = time.monotonic()
+    def is_editor_tab(self, name: str) -> bool:
+        return name in self.tab_editors
 
-    def is_source_stale(self, name: str, *, throttle_sec: float = 1.0) -> bool:
-        """Return True if a file-linked tab's backing file changed on disk (1s stat throttle)."""
-        if name == _OUTPUT_TAB or name not in self.tab_sources:
-            return False
-        baseline = self.tab_source_stats.get(name)
-        if baseline is None:
-            return False
-        now = time.monotonic()
-        last = self.tab_source_stat_checked.get(name, 0.0)
-        if now - last < throttle_sec:
-            return self.tab_source_stale.get(name, False)
-        self.tab_source_stat_checked[name] = now
-        src = self.tab_sources[name]
-        try:
-            st_res = os.stat(src)
-            stale = (st_res.st_mtime_ns, st_res.st_size) != baseline
-        except OSError:
-            stale = True
-        self.tab_source_stale[name] = stale
-        return stale
+    def is_browser_tab(self, name: str) -> bool:
+        return name in self.tab_browsers
 
     def tab_marker(self, name: str) -> str:
-        """Return status suffix for a table tab: ``*`` (modified view), ``!`` (stale file), or ``*!``."""
-        mod = "*" if self.is_view_modified(name) else ""
-        stale = "!" if self.is_source_stale(name) else ""
-        return f"{mod}{stale}"
+        """Return status suffix for a table/editor tab: ``*`` (modified/dirty) or ``""``."""
+        if name in self.tab_editors:
+            return "*" if getattr(self.tab_editors[name], "dirty", False) else ""
+        if name in self.tab_browsers:
+            return ""
+        return "*" if self.is_view_modified(name) else ""
 
     def is_view_modified(self, name: str) -> bool:
         if not self.is_file_linked(name):
             return False
-        if self.tab_filters.get(name) or self.tab_sorts.get(name):
+        if self.tab_filters.get(name) or self.tab_sorts.get(name) or self.tab_hidden_cols.get(name):
             return True
         fmt = self.tab_formats.get(name)
         if fmt and any(fmt.get(k) for k in ("comma", "rate", "scale", "dec", "str")):
@@ -175,6 +160,74 @@ class _ExploreState:
                 "col_offset": self.col_offset,
             }
 
+    def snapshot_view_state(self, name: str | None = None) -> dict[str, Any]:
+        """Capture a lightweight metadata snapshot (no DataFrame copy) for undo."""
+        t = self.title if name is None else name
+        raw_fmt = self.tab_formats.get(t)
+        fmt_copy = (
+            {
+                "comma": set(raw_fmt.get("comma", ())),
+                "rate": dict(raw_fmt.get("rate", {})),
+                "scale": dict(raw_fmt.get("scale", {})),
+                "dec": dict(raw_fmt.get("dec", {})),
+                "str": dict(raw_fmt.get("str", {})),
+            }
+            if raw_fmt is not None
+            else {"comma": set(), "rate": {}, "scale": {}, "dec": {}, "str": {}}
+        )
+        return {
+            "filters": dict(self.tab_filters.get(t, {})),
+            "sorts": list(self.tab_sorts.get(t, [])),
+            "formats": fmt_copy,
+            "zoom": self.tab_zoom.get(t),
+            "pin_col": self.tab_pin_col.get(t),
+            "pin_row": self.tab_pin_row.get(t),
+            "hidden_cols": set(self.tab_hidden_cols.get(t, ())),
+        }
+
+    def push_undo(self, snap: dict[str, Any], name: str | None = None, *, max_depth: int = 50) -> None:
+        t = self.title if name is None else name
+        stack = self.tab_undo.setdefault(t, [])
+        stack.append(snap)
+        if len(stack) > max_depth:
+            del stack[: len(stack) - max_depth]
+
+    def restore_view_state(self, snap: dict[str, Any], name: str | None = None) -> None:
+        t = self.title if name is None else name
+        if snap["filters"]:
+            self.tab_filters[t] = dict(snap["filters"])
+        else:
+            self.tab_filters.pop(t, None)
+        if snap["sorts"]:
+            self.tab_sorts[t] = list(snap["sorts"])
+        else:
+            self.tab_sorts.pop(t, None)
+        rf = snap["formats"]
+        self.tab_formats[t] = {
+            "comma": set(rf["comma"]),
+            "rate": dict(rf["rate"]),
+            "scale": dict(rf["scale"]),
+            "dec": dict(rf["dec"]),
+            "str": dict(rf["str"]),
+        }
+        if snap["zoom"] is not None:
+            self.tab_zoom[t] = snap["zoom"]
+        else:
+            self.tab_zoom.pop(t, None)
+        if snap["pin_col"] is not None:
+            self.tab_pin_col[t] = snap["pin_col"]
+        else:
+            self.tab_pin_col.pop(t, None)
+        if snap["pin_row"] is not None:
+            self.tab_pin_row[t] = snap["pin_row"]
+        else:
+            self.tab_pin_row.pop(t, None)
+        hidden = snap.get("hidden_cols")
+        if hidden:
+            self.tab_hidden_cols[t] = set(hidden)
+        else:
+            self.tab_hidden_cols.pop(t, None)
+
     def clear_tab_meta(
         self,
         name: str,
@@ -188,13 +241,15 @@ class _ExploreState:
         self.tab_zoom.pop(name, None)
         self.tab_pin_col.pop(name, None)
         self.tab_pin_row.pop(name, None)
+        self.tab_hidden_cols.pop(name, None)
         if include_sources:
             self.tab_sources.pop(name, None)
             self.tab_source_opts.pop(name, None)
-            self.tab_source_stats.pop(name, None)
-            self.tab_source_stat_checked.pop(name, None)
-            self.tab_source_stale.pop(name, None)
-            self.tab_watched.discard(name)
+            self.tab_undo.pop(name, None)
+            self.tab_editors.pop(name, None)
+            self.tab_browsers.pop(name, None)
+            if self.last_editor_tab == name:
+                self.last_editor_tab = ""
         if include_formats:
             self.tab_cmds.pop(name, None)
             self.tab_formats.pop(name, None)
@@ -212,9 +267,13 @@ class _ExploreState:
         self.title = target_name
         self.find_matches = []
         self.find_match_pos = 0
-        if update_target and self.title != _OUTPUT_TAB:
+        if update_target and self.title != _OUTPUT_TAB and self.title not in self.tab_editors and self.title not in self.tab_browsers:
             self.last_source_tab = self.title
             self.cmd_target_tab = self.title
+        if self.title in self.tab_editors:
+            self.last_editor_tab = self.title
+        if self.title in self.tab_browsers:
+            self.tab_browsers[self.title].refresh()
         self.raw_df = self.tab_frames[self.title]
         saved = self.tab_views.get(self.title) if restore_view else None
         if saved is not None:
@@ -259,7 +318,6 @@ class _ExploreState:
         if source_path is not None:
             self.tab_sources[target_name] = source_path
             self.tab_source_opts[target_name] = dict(source_opts or {})
-            self.record_source_stat(target_name)
         if cmd_label:
             self.tab_cmds[target_name] = cmd_label
         else:

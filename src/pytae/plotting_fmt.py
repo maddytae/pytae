@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 import math
-import re
 from typing import Any
 
 import matplotlib.ticker as mticker

@@ -1,6 +1,6 @@
 ================================================================================
 PYTAE COMPREHENSIVE KNOWLEDGE BASE & AGENT TRAINING REFERENCE MANUAL
-RELEASE VERSION: 4.1.0
+RELEASE VERSION: 4.1.1
 ================================================================================
 
 TABLE OF CONTENTS
@@ -189,7 +189,7 @@ RULE 7: THE "TWIN PROOF" RULE (GROUND ON SAMPLE DATASETS)
 
 1. OVERVIEW & CORE PHILOSOPHY
 --------------------------------------------------------------------------------
-Package: pytae (Current Release Version: 4.1.0)
+Package: pytae (Current Release Version: 4.1.1)
 
 `pytae` is an ergonomic, high-performance tabular data manipulation library and 
 command-line tool powered by a 100% native multithreaded SIMD Polars engine with 
@@ -229,8 +229,8 @@ Key principles:
 
 2. PACKAGE ARCHITECTURE & IMPORT PATTERNS
 --------------------------------------------------------------------------------
-Installation (PyPI: https://pypi.org/project/pytae/4.1.0/):
-  pip install pytae==4.1.0
+Installation (PyPI: https://pypi.org/project/pytae/4.1.1/):
+  pip install pytae==4.1.1
   pip install 'pytae[plot]'    # includes matplotlib, scipy
 
 Importing:
@@ -6274,7 +6274,7 @@ pytae clip -filter "sales > 100" -by region -agg "total = sum(sales)"
 
 ### Python Library Counterpart (`df.to()`, `pt.to()`)
 
-In Python code, the universal destination method is **`df.to(target)`** (providing 1:1 symmetry with CLI and `%pt` `-o`):
+In Python code, the universal destination method is **`df.to(target)`** (providing 1:1 symmetry with CLI `-o`):
 
 ```python
 # 1. Export to file path (chainable: returns self)
@@ -7039,9 +7039,11 @@ Execute full analytical SQL queries directly against tabular files and in-memory
 ## Overview & Architecture
 
 Pytae integrates the native Polars SQL engine (`SQLContext`) to provide zero-copy, vectorized SQL execution directly against your data without external dependencies:
-- In single-file pipelines, the current dataset view is queryable as table **`data`**.
-- In multi-file mode (`alias=path ...`), each table alias (e.g. `c`, `o` or `df1`, `df2`) is queryable directly by name.
-- SQL can be inserted at any point in the pipeline and chained with other pytae flags.
+- **Standalone `.sql` files (`pytae query.sql`)**: reference disk file paths directly in `FROM` / `JOIN` (e.g. `FROM penguins.parquet`, `FROM 'my folder/sales.csv'`).
+- **In single-file pipelines (`pytae file -sql ...`)**: the current dataset view is queryable as table **`data`**.
+- **In multi-file mode (`alias=path ...`)**: each table alias (e.g. `c`, `o` or `df1`, `df2`) is queryable directly by name.
+- **In `pytae -i` (interactive explorer)**: `.sql` tabs (`Ctrl+d`) and `%sql` query both open tabs and disk file paths.
+- SQL can be inserted at any point in a pipeline and chained with other pytae flags.
 
 ---
 
@@ -7145,9 +7147,11 @@ pytae data.parquet -sql "select \"body mass g\", \"bill length mm\" from data wh
 ---
 
 <a id="reading-sql-from-file-querysql"></a>
-## Reading SQL From File (`query.sql`)
+## Running SQL From a File (`query.sql`)
 
-For long or reusable queries, place the SQL query in a `.sql` file:
+### Standalone (file paths directly in SQL)
+
+Put your file path directly in `FROM` (quote paths with spaces, e.g. `'my folder/penguins.parquet'`) and run `pytae analysis.sql`:
 
 ```sql
 -- analysis.sql
@@ -7156,24 +7160,24 @@ SELECT
     island,
     COUNT(*) AS total_penguins,
     ROUND(AVG(body_mass_g), 2) AS mean_weight
-FROM data
+FROM penguins.parquet
 WHERE sex IS NOT NULL
 GROUP BY species, island
 ORDER BY mean_weight DESC;
 ```
 
-Execute directly via CLI:
 ```bash
-pytae penguins.parquet -sql analysis.sql
+pytae analysis.sql
 ```
 
-Or inside IPython / Jupyter (`import pytae as pt`):
-```python
-# Preview from file
-%pt penguins -sql analysis.sql
+This also works for `JOIN`s across multiple files on disk (`.parquet`, `.pq`, `.csv`, `.tsv`, `.ipc`, `.feather`, `.jsonl`, `.ndjson`, and other supported formats).
 
-# Assign result to a new DataFrame (immutable)
-summary = %pt penguins -sql analysis.sql
+### Inside a Pipeline (`-sql analysis.sql`)
+
+When chaining SQL with other `pytae` flags, reference the current pipeline view as `data`:
+
+```bash
+pytae penguins.parquet -sql analysis.sql
 ```
 
 **Output:**
@@ -7204,34 +7208,6 @@ pytae c=customers.csv o=orders.parquet \
 | 1 | Alice | 2 | 400.0 |
 | 2 | Bob | 1 | 300.0 |
 | 3 | Charlie | 0 | NaN |
-
----
-
-### Multi-Table SQL Joins in IPython / Jupyter
-
-When joining in-memory DataFrames inside IPython (`import pytae as pt`), any DataFrame variable in your namespace is automatically queryable by name via `%pt -sql` or `%%pt`:
-
-```python
-import pytae as pt
-
-# 1. Load source tables into memory:
-x = pt.read("left_data.parquet")
-y = pt.read("right_data.parquet")
-
-# 2. Query across all in-memory tables (immutable):
-k = %pt -sql "SELECT x.a, y.a FROM x INNER JOIN y ON x.id = y.id"
-
-# 3. Or multi-line SQL via %%pt cell magic:
-%%pt k
--sql "
-SELECT x.a, y.a
-FROM x
-INNER JOIN y ON x.id = y.id
-"
-
-# 4. Chain further Python or %pt operations on `k`:
-k.filter("a > 10").head(5)
-```
 
 ################################################################################
 # NOTEBOOK: docs/notebooks/library/agg.ipynb
@@ -13944,7 +13920,7 @@ Output:
 - Adopts the **readable, functional grammar** of dplyr,
 - And avoids the **index hierarchies, API redundancies, and silent data loss defaults** of legacy libraries.
 
-Pytae provides a single, unified grammar across **Python library code** (`df.<verb>()`, `pt.<verb>(df)`), the **IPython & Jupyter Workbench** (`import pytae as pt` → `%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`), and the **Unix Command Line** (`pytae <file> -<verb>`).
+Pytae provides a single, unified grammar across **Python library code** (`df.<verb>()`, `pt.<verb>(df)`), the **Interactive Terminal Explorer** (`pytae -i`), and the **Unix Command Line** (`pytae <file> -<verb>`, `pytae script.pytae`, `pytae query.sql`).
 
 ---
 
@@ -14320,34 +14296,24 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), `complete` (panel/grid completion), and `explode` (unnesting list/array columns) |
 | **Relational Joins**| **[join.ipynb](notebooks/library/join.ipynb)** | **[join.md](guides/join.md)** | `df.join`, `pt.join`, `pt.concat`, inner/left/right/full/semi/anti/cross, colon keys, `validate` |
 | **Masking & Privacy**| **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[mask.md](guides/mask.md)** | `mask`, `unmask`, `alias`, `-mask`, `-unmask`, `-alias`, SHA-256 hash, salt, redact, readable aliases, key encryption, vault tokenization |
-| **IPython Workbench**| — | **[ipython.md](ipython.md)** | `import pytae as pt`, `%pt`/`%%pt`, `%%pt -sql`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`, `-history`, `-load` |
+| **Interactive Explorer**| — | **[interactive.md](interactive.md)** | `pytae -i`, tabs, `browse/`, editor (`VIEW`/`EDIT`), `.pytae`/`.sql`, unified prompt (`%pytae`, `%py`, `%sql`, `:cmd`, shell), `Session` HUD |
 | **Utilities** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[clean_replace.md](guides/clean_replace.md)**<br>**[diff.md](guides/diff.md)** | `fillna`, `dropna`, `clean_columns`, `diff` (key-aware with `on=`, `tol=`), `glimpse`, `cols`, `df.to("clip")` |
 | **Inspection** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[inspect.md](guides/inspect.md)** | `-cols`, `-dtype`, `-shape`, `-nulls`, `-head`, `-tail`, `-glimpse`, `-summary`, `-freq`, `-hist`, `-bar`, `-scatter`, `-corr` |
 | **Multi-File** | **[join.ipynb](notebooks/library/join.ipynb)** | **[multi_file.md](guides/multi_file.md)** | Multi-table pipelines (`alias=source`), multi-file globbing (`*.parquet`), multi-table joining, batch inputs, pipes, Unix redirection |
 | **SQL Engine** | **[sql.ipynb](notebooks/library/sql.ipynb)** | **[sql.md](guides/sql.md)** | `df.sql()`, `pt.sql()`, `-sql` native Polars SQL engine (SQLContext) on data and files |
 | **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `pt.plot()`, `Plotter(..., style={...}).plot(df, kind=...)`, `.set()`, CLI `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
-| **Interactive Explorer** | — | **[interactive.md](interactive.md)** | `pytae -i`, multi-table tabs, `>` output tab, 60/40 `:` Pytae/`%py`/`%sql` Terminal + `Variables` HUD, quick filter/sort + `Ctrl+y`, `v`/`c`/`a` copy, `0` reset, `:drop`/`:refresh`/`:tables`, `qq`/`:q` exit |
+| **Interactive Explorer** | — | **[interactive.md](interactive.md)** | `pytae -i`, 4-zone banners (`Tabs \| Output`, `~/repo \| Session`), `browse/` auto-refresh & `.dat` sniffing, editor `VIEW`/`EDIT` (`i`/`Esc`), 4-col sortable `Session`, `:drop [tab\|tables\|editors\|*]`, `:tab_banner_color`/`:active_tab_color`, `qq`/`:q` exit |
 | **Doc Search & MCP** | — | — | `pytae -doc <query>`, `pt.doc()`, `pytae -mcp` stdio JSON-RPC 2.0 server for Copilot/Cursor |
 | **Comparisons** | **[vs. Pandas](comparisons/comparison_to_pandas.md)**<br>**[vs. dplyr](comparisons/comparison_to_dplyr.md)**<br>**[vs. SAS](comparisons/comparison_to_sas.md)** | — | Pytae vs. Pandas vs. dplyr vs. SAS, core architecture, "one and only one obvious way" |
 | **Benchmarks** | **[benchmarks.ipynb](benchmarks/benchmarks.ipynb)** | **[run_benchmarks.py](benchmarks/run_benchmarks.py)**<br>**[README](benchmarks/README.md)** | Reproducible 5M-row speed benchmarks: Pytae vs. Pandas/dplyr/SAS, timings & plots |
 
 ---
 
-## IPython & Jupyter Workbench (`import pytae as pt`)
+## Interactive Terminal Explorer (`pytae -i`)
 
-Pytae's interactive workbench runs directly inside **IPython** and **Jupyter** (JupyterLab, VS Code Notebooks). Running `import pytae as pt` inside an active IPython/Jupyter session automatically activates all workbench magics, persistent display formatters, and context-aware Tab completion (outside IPython, IPython is never imported).
+Pytae's built-in full-screen terminal explorer lets you browse files (`browse/`), inspect/filter/sort/format tables, edit and run `.py` / `.pytae` / `.sql` / `.sh` scripts, and run shell commands or live `%pytae` / `%py` / `%sql` pipelines in one unified prompt.
 
-| Magic | Example | Description |
-|:---|:---|:---|
-| `%pt` / `%%pt` | `res = %pt df -filter "x > 1"` / `%%pt res` | Full in-process Pytae CLI pipelines (immutable by default; works on RAM DataFrames, disk paths, `clip`, and `-sql`) |
-| `%checkpoint` | `%checkpoint raw`, `%checkpoint diff df raw`, `%checkpoint rm raw` | Ephemeral Arrow IPC snapshots on disk (0 MB RAM) |
-| `%restore` | `%restore raw`, `%restore` | Strict DataFrame rollback + `Out`/`_` cache scrub + OS RSS trim |
-| `%status` | `%status [-v]`, `%status df`, `%status checkpoint` | Tracked DataFrames, shapes, RAM, checkpoints, OS RSS, settings |
-| `%free` | `%free big_df`, `%free *`, `%free` | Delete DataFrame(s), scrub hidden IPython `Out`/`_` refs & trim OS RSS |
-| `%set` | `%set max_rows=20 comma=true`, `%set save` | Persistent display formatting (`~/.pytae/config.json`) |
-| `%export` / `%exit -s` | `%export analysis.py`, `%export nb.ipynb`, `%exit -s out.py` | Export clean standalone `.py` or `.ipynb` with errored, rolled-back, and preview cells pruned |
-
-👉 See the full guide in [**`docs/ipython.md`**](ipython.md).
+👉 See the full guide in [**`docs/interactive.md`**](interactive.md).
 
 ================================================================================
 CLI CHEATSHEET & COOKBOOK (docs/cli_cheatsheet.md)
@@ -14372,6 +14338,16 @@ pytae data.parquet -shape
 
 # Interactive full-screen terminal data explorer (tabs, live ':' CLI prompt, range copy, stats)
 pytae data.parquet -i
+
+# Run a multi-line .pytae script headlessly from your OS shell
+pytae report.pytae
+
+# Or run multi-line Pytae directly via stdin heredoc (avoid leading '%' in zsh/bash)
+pytae <<'EOF'
+p=sample:tips
+p=-filter "sex=='Male' and size==3"
+p
+EOF
 
 # Preview the first or last 5 rows (custom limit optional)
 pytae data.parquet -head
@@ -14790,14 +14766,14 @@ pytae ord=orders.parquet cust=customers.csv -i   # Multi-file tabs (Tab / Shift+
 
 **Inside `-i`:**
 - **`Arrows` / `h,j,k,l` / `[` `]` / `g` / `G`**: Move cursor (`[`/`]` pages wide columns, `g` cycles 4 corners, `G` jumps `row,col`, `Enter` peeks full cell, `z` zooms column)
-- **`Tab` / `Shift+Tab` / `T` / `o`**: Cycle real table tabs (`Tab`/`Shift+Tab`), jump to a table by name (`T`), or toggle the pinned `>` output tab (`o`)
-- **`:` / `Ctrl+w` / `Ctrl+l` / `Esc`**: Open/focus 60/40 `pytae>` Terminal (`:`), Table (`Ctrl+w`), or `Variables` explorer (`Ctrl+l`; `↑`/`↓` + `Enter` to open table / inspect `%py` var), or return to 100% Table (`Esc`); `pytae>` runs Pytae CLI pipelines, `%py`, `%sql`, `!shell`, and `:` session commands (`2xEnter`/`Ctrl+d` runs; `Ctrl+r` searches 10k history; `Ctrl+c` clears draft)
+- **`Tab`/`Shift+Tab` / `Shift+T` / `Ctrl+o` / `Ctrl+b`**: Cycle tabs inside `Tabs` (`Tab` next, `Shift+Tab` prev), jump to a table by name (`Shift+T`), toggle **`Output`** (`Ctrl+o`), or focus **`browse/`** (`Ctrl+b`, recursive `/` find, inline Excel sheet expansion, auto-refreshes on focus/save/`cd`/shell exit)
+- **`:` / `Ctrl+t` / `Ctrl+w` / `Ctrl+l` / `Esc`**: Open/focus Terminal (`:`/`Ctrl+t`), cycle zones (`Ctrl+w`), or focus 4-col sortable **`Session`** pane (`Ctrl+l`: `Item | Type | Size | Remarks`, `h`/`l` + `s` + `0`, vertical scrollbar); `sh>` runs on `Enter`, `pytae>` runs on `2xEnter`/`Ctrl+d` (`Ctrl+r` searches 10k history; `Ctrl+c` cancels/clears)
 - **`/` / `n` / `N`**: Find inside table (`abc` substring, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` cycles col → all → header)
 - **`f` / `F` & `s` / `S`**: AND-stacked quick cell filter (`==` → `!=` keeping nulls → remove) and cumulative multi-column sort (`▲1`/`▼2`), with live runnable `-filter ... -arrange ...` CLI bar (`Ctrl+y` copies full CLI)
 - **`i`**: Inline column stats drawer (2nd tap `i` promotes full `freq` or 10-bin `hist` with ASCII bars to `>`); **`?`**: Quick-help drawer
 - **`,` / `p` / `m` / `.` / `t` / `0`**: Per-tab instant display formatting on focused column — `,` commas, `p` `%`/`bps`, `m` `K`/`M`/`B`, `.` `0dp`–`6dp`, `t` `UPPER`/`lower`/`Proper` (auto-trimmed), `0` universal reset (focused col → all formats, filters, sorts & zoom)
 - **`v` & `c` / `a` / `E`**: `v` cycles **Block → Full Row → Full Column → Off** with live **`Count` / `Sum` / `Avg`** (`Esc` snaps back to anchor); `c` copies cell or highlighted selection (with headers), `a` copies all visible rows (with headers, WYSIWYG TSV), `E` exports raw typed data to disk
-- **`:drop` / `:tables` / `:refresh` / `:rename` / `:help`**: Close active or named tab(s) & release OS RAM (`:drop`), list file-linked paths (`:tables`), reload from disk (`:refresh [tab]` / `:refresh_all`), rename tabs in place (`:rename`), or view terminal help (`:help`); **`qq`** (or **`:q`** in `:` terminal): Accident-proof exit (`Esc`, `Ctrl+c`, `Ctrl+z` never exit)
+- **`:drop [tab|tables|editors|*]` / `:drop_derived` / `:tables` / `:reload` / `:refresh` / `:rename` / `:help`**: Close active, named, group, or all (`*`) tabs (keeps `browse/`; clears `>`), drop derived tables & `>` (`:drop_derived`), list file-linked paths (`:tables`), reload from disk (`:reload [tab|*] [-keep]`), reset view state without reloading (`:refresh [tab|*]`), rename tabs in place (`:rename`), or view grouped terminal help (`:help`); **`qq`** (any non-typing pane) or **`:q`** (terminal): Accident-proof exit
 
 👉 **Full Guide:** [Interactive Terminal Explorer (`-i`) Guide](interactive.md)
 
@@ -14933,7 +14909,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
 - **`T`**: Open `Jump to table> ` to jump directly to any open table by name (substring, `"exact"`, or `~regex`).
-- **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
+- **`Ctrl+o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
 - **`X` (on `>` only):** Clears the `>` output tab, releases its RAM, and returns to your active table (does nothing on real tables so you can't close data tabs by accident).
 - **`:drop [tab ...]`** (in `:` terminal):
   - Bare **`:drop`** clears **`>`** if you're viewing `>`, or closes the active real table tab and releases its OS RAM (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
@@ -14948,7 +14924,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 | Key | Action |
 |---|---|
 | `Arrows` or `h` `j` `k` `l` | Move one cell left / down / up / right |
-| `PgUp` / `PgDn` or `u` / `d` | Page up / down by one screen |
+| `PgUp` / `PgDn` or `U` / `D` | Page up / down by one screen |
 | `[` / `]` | Page left / right across wide column sets |
 | `Home` / `End` | Jump to first / last row |
 | `g` | Cycle through the 4 corners of the table (top-left → top-right → bottom-right → bottom-left) |
@@ -15111,18 +15087,20 @@ Track and reload file-linked tables with `-i` session commands:
 | Command | Behavior |
 |---|---|
 | `:tables` | Lists all file-linked tables (`table` and `file_path`) in `>` |
-| `:refresh` | Reloads the active file-backed table from disk (preserving saved `-opts` and surviving `!cd`) with a fresh view |
-| `:refresh <tab>` | Reloads a specific file-backed table (e.g. `:refresh sales`) with a fresh view |
-| `:refresh_all` | Reloads all file-backed tables with fresh views, clears `>` and derived tables (releasing RAM), and keeps `%py` variables untouched |
+| `:load <dir\|glob\|file> [-opts "..."]` | Loads all supported tabular files from a directory or glob (e.g. `:load .`, `:load data/*.csv`) as file-linked tabs |
+| `:sh` | Switches the bottom prompt from `pytae>` to `sh>` mode (run shell commands without `!`; output streams into `>`; `exit` returns to `pytae>`) |
+| `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
+| `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
-| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:drop [tab\|tables\|editors\|*]` | Closes active, named, all table (`tables`), all editor (`editors`), or all (`*`) tabs (keeps `browse/`; clears `>`) and releases OS RAM |
+| `:drop_derived` | Closes all derived tables and clears `>` to release OS RAM without reloading file-linked tables |
 | `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
 | `:help` | Displays all `:` terminal commands and syntax in `>` |
 | `:q` | Exits `pytae -i` (not saved to command history) |
 
 Visual cues for file-linked vs. derived tables:
-- **File-linked tables** appear upright in `Variables` and show **`sales*`** (in both the top bar and `Variables`) whenever quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` reset or `:refresh`.
-- **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:refresh_all`.
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` / `:refresh` / `:reload`.
+- **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:drop_derived`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
 
@@ -15134,26 +15112,24 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color` / `:output_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_color` / `:tab_banner_color` / `:active_tab_color`)
 
-Give the top table-tabs banner, middle terminal/`Variables` banner, active table pill, and `>` output pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
+Personalize all 4 zone banners and tab pills directly from the terminal (persisted to `~/.pytae/config.json`, with automatic contrast when `:banner_text_color` is unset). Default palette is **Forest & Slate** with `#00B050` active accent:
 
 ```text
-pytae> :banner_color = '#54B949'
-pytae> :banner_text_color = '#FFFFFF'
-pytae> :active_table_color = '#2B5B84'
-pytae> :output_color = '#E07A5F'
-pytae> :banner_color = default
-pytae> :banner_text_color = default
-pytae> :active_table_color = default
-pytae> :output_color = default
+pytae> :banner_color = '#2F3E46'      # inactive section banners (Tabs, Output, ~/repo, Session)
+pytae> :banner_text_color = '#F4F6F5' # banner text color
+pytae> :active_color = '#00B050'      # active section banner (and both Output + > on Ctrl+o)
+pytae> :tab_banner_color = '#E6EAE8'  # tab pills row background (does not affect Output)
+pytae> :active_tab_color = '#52796F'  # active tab pill inside Tabs
+pytae> :active_color = default        # reset any setting back to its built-in default
 ```
 
 ---
 
 ## Memory Management (`:drop`) & Safe Exit (`qq` / `:q`)
 
-- **Releasing RAM mid-session (`:drop` / `:refresh_all`):** Closing large table tabs with `:drop` (or clearing derived tables with `:refresh_all`) drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
+- **Releasing RAM mid-session (`:drop` / `:drop_derived`):** Closing large table tabs with `:drop` (or clearing derived tables with `:drop_derived`) drops all internal references (including the session namespace) and invokes OS memory reclamation so RSS drops back down immediately without restarting `pytae -i`.
 - **Accident-proof exit (`qq` or `:q`):**
   - In **Table mode**, press **`q`** twice (`qq`) to exit — the first `q` prompts `Press q again to exit (any other key to cancel)` and any other key cancels cleanly without running a table action.
   - In the **`:` Terminal**, run **`:q`** (`2xEnter` or `Ctrl+d`) to exit directly (bare `q` does not exit, and `:q` is not saved to command history).
@@ -15166,20 +15142,36 @@ pytae> :output_color = default
 | Category | Key | Action |
 |---|---|---|
 | **Navigation** | `Arrows` / `h,j,k,l` | Move cursor |
-| | `PgUp` / `PgDn` (`u` / `d`) | Page rows |
+| | `PgUp` / `PgDn` (`U` / `D`) | Page rows |
 | | `[` / `]` | Page columns |
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
-| **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
-| | `T` | Jump directly to an open table by name |
-| | `o` | Toggle `>` output tab |
-| | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
-| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
+| **Tabs & Panes** | `Tab` / `Shift+Tab` | Cycle tabs inside the **`Tabs`** zone (next / prev; gated to `in_tab_nav_mode` so it never steals focus from Terminal/`Session`/Editor `EDIT`) |
+| | `Shift+T` | Jump directly to an open table by name |
+| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed; auto-refreshes on focus/save/`cd`/shell exit) |
+| | `Ctrl+o` | Focus **`>`** output tab (highlights both `Output` and `>`) |
+| | `Ctrl+t` | Open & focus **Terminal** (`:` also works outside editor) |
+| | `Ctrl+l` | Focus **`Session`** HUD — 4-col sortable table (`Item \| Type \| Size \| Remarks`; `h`/`l` pick col, `s` sort `asc→desc→off`, `0` reset, `↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
+| | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Session item |
+| | `:drop [tab\|tables\|editors\|*]` | Clear `>` or close active, named, group, or all (`*`) tabs (keeps `browse/`) & release RAM |
+| | `:save_session` / `:load_session <path>` | Save/restore file-linked tables, editor paths, JSON-safe `%py` vars, and `active_tab` (`*.pytae.json`, auto-appended; `Enter` in `browse/` loads it; records path in `recent_sessions`) |
+| | `:sessions` | List up to 20 **recently saved or loaded** sessions (`name \| file_path`) tracked in `~/.pytae/config.json` (skips deleted files). Does **not** scan the disk for arbitrary `*.pytae.json` files |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or multi-sheet Excel workbook (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`), or open file (tables reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editors keep unsaved edits; `*.pytae.json` loads session; `Ctrl+c` opens 500-line preview) |
+| | `/` | Recursive substring find from highlighted folder (or `root_dir`; skips `.git`/`__pycache__`/`node_modules`/caches) |
+| | `a` (on Excel workbook) | Open all sheets as separate tabs (`<stem>_<sheet>`) |
+| | `Bksp` / `h` / `←` | Collapse folder/workbook / jump to parent |
+| | `E` / `0` / `.` | Expand visible folders +1 level / collapse all / toggle dotfiles |
+| **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
+| | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.pytae`, `.sql`, `.sh`, `.bat`, `.cmd` |
+| | `Ctrl+a` / `Ctrl+c` | Select all (EDIT, does not overwrite clipboard) / copy selection (`:y [a-b\|*]` copies lines without gutter) |
+| | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
 | | `z` | Zoom focused column |
+| | `H` | Hide focused column (`0` / `:refresh` / `u` to restore) |
 | | `P` | Cycle pin: Column → Row → Both → Off (cleared by `0`) |
 | | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
 | | `?` | Quick Help drawer |
@@ -15192,17 +15184,39 @@ pytae> :output_color = default
 | | `.` | Cycle `0dp`–`6dp` / auto |
 | | `t` | Cycle `UPPER` / `lower` / `Proper` / raw |
 | | `0` | Reset focused column format → reset all formats, filters, sorts & zoom |
+| | `u` | Undo last view change (filter, sort, format, zoom, pin, `0`, `:refresh`) |
 | **Select & Copy** | `v` | Cycle Block → Row → Column → Off (live `Count`/`Sum`/`Avg`) |
 | | `c` | Copy cell or selection (with headers, WYSIWYG TSV) |
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `:` | Open / focus `pytae>` Terminal + `Variables` HUD |
-| | `2xEnter` / `Ctrl+d` | Execute command |
-| | `Ctrl+w` | Focus Table (keep split & draft open) |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus unified Terminal (plain=shell, `:`=session, `%py`/`%sql`/`%pytae`=live data) + **`Session`** HUD |
+| | `Enter` / `2xEnter` | Shell & `:cmd` run on 1x `Enter` (`\` continues shell lines); `%py`/`%sql`/`%pytae` run on 2x `Enter` or `Ctrl+d` |
+| | `Ctrl+y` | Copy pure multi-line command buffer (no prompt padding, no `Session` bleed) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+r` | Reverse history search |
-| | `Ctrl+c` | Clear draft / cancel submode (never exits) |
-| **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |
+| | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |
+| **Exit** | `qq` / `:q` | Press `q` twice in any non-typing pane (Table, `browse/`, `Session`, Editor `VIEW`), or run `:q` in Terminal |
+
+---
+
+## Running `.pytae` Scripts Outside `-i`
+
+From your normal OS shell (`zsh` / `bash`), run a saved `.pytae` file or pass a multi-line script via heredoc (don't use leading `%pytae` outside `-i`, because `%` is shell job-control syntax):
+
+```bash
+# Run a saved script
+pytae report.pytae
+
+# Or run directly via stdin heredoc
+pytae <<'EOF'
+p=sample:tips
+p=-filter "sex=='Male' and size==3"
+p
+EOF
+```
+
+Each statement runs sequentially (ignoring `#` comments and blank lines, joining trailing `\`). A bare table name like `p` selects it as the output printed to stdout. Any error prints `pytae error (<source>, stmt N): ...` to stderr and exits with code `1`.
 
 ================================================================================
 10. ECOSYSTEM COMPARISONS & MIGRATION GUIDES (Pandas, dplyr, SAS)
@@ -16328,7 +16342,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pytae"
-version = "4.1.0"
+version = "4.1.1"
 description = "Fast, ergonomic pandas tools and zero-code CLI for tabular data manipulation and plotting"
 authors = [{ name = "Madhukar Kumar Jha", email = "madhukar.k.jha@gmail.com" }]
 readme = "readme.md"

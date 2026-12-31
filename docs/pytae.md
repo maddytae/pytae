@@ -5,7 +5,7 @@
 - Adopts the **readable, functional grammar** of dplyr,
 - And avoids the **index hierarchies, API redundancies, and silent data loss defaults** of legacy libraries.
 
-Pytae provides a single, unified grammar across **Python library code** (`df.<verb>()`, `pt.<verb>(df)`), the **IPython & Jupyter Workbench** (`import pytae as pt` → `%pt`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`), and the **Unix Command Line** (`pytae <file> -<verb>`).
+Pytae provides a single, unified grammar across **Python library code** (`df.<verb>()`, `pt.<verb>(df)`), the **Interactive Terminal Explorer** (`pytae -i`), and the **Unix Command Line** (`pytae <file> -<verb>`, `pytae script.pytae`, `pytae query.sql`).
 
 ---
 
@@ -381,32 +381,22 @@ All comprehensive guides, API signatures, CLI flags, walkthroughs, and edge case
 | **Reshaping** | **[reshape.ipynb](notebooks/library/reshape.ipynb)** | **[reshape.md](guides/reshape.md)** | `long` (unpivoting), `wide` (1:1 pivoting), `complete` (panel/grid completion), and `explode` (unnesting list/array columns) |
 | **Relational Joins**| **[join.ipynb](notebooks/library/join.ipynb)** | **[join.md](guides/join.md)** | `df.join`, `pt.join`, `pt.concat`, inner/left/right/full/semi/anti/cross, colon keys, `validate` |
 | **Masking & Privacy**| **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[mask.md](guides/mask.md)** | `mask`, `unmask`, `alias`, `-mask`, `-unmask`, `-alias`, SHA-256 hash, salt, redact, readable aliases, key encryption, vault tokenization |
-| **IPython Workbench**| — | **[ipython.md](ipython.md)** | `import pytae as pt`, `%pt`/`%%pt`, `%%pt -sql`, `%checkpoint`, `%restore`, `%status`, `%free`, `%set`, `%export`, `%exit -s`, `-history`, `-load` |
+| **Interactive Explorer**| — | **[interactive.md](interactive.md)** | `pytae -i`, tabs, `browse/`, editor (`VIEW`/`EDIT`), `.pytae`/`.sql`, unified prompt (`%pytae`, `%py`, `%sql`, `:cmd`, shell), `Session` HUD |
 | **Utilities** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[clean_replace.md](guides/clean_replace.md)**<br>**[diff.md](guides/diff.md)** | `fillna`, `dropna`, `clean_columns`, `diff` (key-aware with `on=`, `tol=`), `glimpse`, `cols`, `df.to("clip")` |
 | **Inspection** | **[other_utilities.ipynb](notebooks/library/other_utilities.ipynb)** | **[inspect.md](guides/inspect.md)** | `-cols`, `-dtype`, `-shape`, `-nulls`, `-head`, `-tail`, `-glimpse`, `-summary`, `-freq`, `-hist`, `-bar`, `-scatter`, `-corr` |
 | **Multi-File** | **[join.ipynb](notebooks/library/join.ipynb)** | **[multi_file.md](guides/multi_file.md)** | Multi-table pipelines (`alias=source`), multi-file globbing (`*.parquet`), multi-table joining, batch inputs, pipes, Unix redirection |
 | **SQL Engine** | **[sql.ipynb](notebooks/library/sql.ipynb)** | **[sql.md](guides/sql.md)** | `df.sql()`, `pt.sql()`, `-sql` native Polars SQL engine (SQLContext) on data and files |
 | **Plotting** | **[plotting.ipynb](notebooks/plotting/plotting.ipynb)** | **[plotting.md](guides/plotting.md)**<br>**[cli_plots.md](guides/cli_plots.md)** | `df.plot()`, `pt.plot()`, `Plotter(..., style={...}).plot(df, kind=...)`, `.set()`, CLI `-plot`, terminal `-bar`, `-scatter`, `-corr`, headless figures |
-| **Interactive Explorer** | — | **[interactive.md](interactive.md)** | `pytae -i`, multi-table tabs, `>` output tab, 60/40 `:` Pytae/`%py`/`%sql` Terminal + `Variables` HUD, quick filter/sort + `Ctrl+y`, `v`/`c`/`a` copy, `0`/`:refresh`, `:reload`/`:watch`, `:drop`/`:drop_derived`/`:tables`, `qq`/`:q` exit |
+| **Interactive Explorer** | — | **[interactive.md](interactive.md)** | `pytae -i`, 4-zone banners (`Tabs \| Output`, `~/repo \| Session`), `browse/` auto-refresh & `.dat` sniffing, editor `VIEW`/`EDIT` (`i`/`Esc`), 4-col sortable `Session`, `:drop [tab\|tables\|editors\|*]`, `:tab_banner_color`/`:active_tab_color`, `qq`/`:q` exit |
 | **Doc Search & MCP** | — | — | `pytae -doc <query>`, `pt.doc()`, `pytae -mcp` stdio JSON-RPC 2.0 server for Copilot/Cursor |
 | **Comparisons** | **[vs. Pandas](comparisons/comparison_to_pandas.md)**<br>**[vs. dplyr](comparisons/comparison_to_dplyr.md)**<br>**[vs. SAS](comparisons/comparison_to_sas.md)** | — | Pytae vs. Pandas vs. dplyr vs. SAS, core architecture, "one and only one obvious way" |
 | **Benchmarks** | **[benchmarks.ipynb](benchmarks/benchmarks.ipynb)** | **[run_benchmarks.py](benchmarks/run_benchmarks.py)**<br>**[README](benchmarks/README.md)** | Reproducible 5M-row speed benchmarks: Pytae vs. Pandas/dplyr/SAS, timings & plots |
 
 ---
 
-## IPython & Jupyter Workbench (`import pytae as pt`)
+## Interactive Terminal Explorer (`pytae -i`)
 
-Pytae's interactive workbench runs directly inside **IPython** and **Jupyter** (JupyterLab, VS Code Notebooks). Running `import pytae as pt` inside an active IPython/Jupyter session automatically activates all workbench magics, persistent display formatters, and context-aware Tab completion (outside IPython, IPython is never imported).
+Pytae's built-in full-screen terminal explorer lets you browse files (`browse/`), inspect/filter/sort/format tables, edit and run `.py` / `.pytae` / `.sql` / `.sh` scripts, and run shell commands or live `%pytae` / `%py` / `%sql` pipelines in one unified prompt.
 
-| Magic | Example | Description |
-|:---|:---|:---|
-| `%pt` / `%%pt` | `res = %pt df -filter "x > 1"` / `%%pt res` | Full in-process Pytae CLI pipelines (immutable by default; works on RAM DataFrames, disk paths, `clip`, and `-sql`) |
-| `%checkpoint` | `%checkpoint raw`, `%checkpoint diff df raw`, `%checkpoint rm raw` | Ephemeral Arrow IPC snapshots on disk (0 MB RAM) |
-| `%restore` | `%restore raw`, `%restore` | Strict DataFrame rollback + `Out`/`_` cache scrub + OS RSS trim |
-| `%status` | `%status [-v]`, `%status df`, `%status checkpoint` | Tracked DataFrames, shapes, RAM, checkpoints, OS RSS, settings |
-| `%free` | `%free big_df`, `%free *`, `%free` | Delete DataFrame(s), scrub hidden IPython `Out`/`_` refs & trim OS RSS |
-| `%set` | `%set max_rows=20 comma=true`, `%set save` | Persistent display formatting (`~/.pytae/config.json`) |
-| `%export` / `%exit -s` | `%export analysis.py`, `%export nb.ipynb`, `%exit -s out.py` | Export clean standalone `.py` or `.ipynb` with errored, rolled-back, and preview cells pruned |
-
-👉 See the full guide in [**`docs/ipython.md`**](ipython.md).
+👉 See the full guide in [**`docs/interactive.md`**](interactive.md).
 

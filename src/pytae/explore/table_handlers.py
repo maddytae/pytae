@@ -53,6 +53,16 @@ def handle_table_key(
     # Clear transient notice on next navigation/action key
     st.notice_msg = ""
 
+    _undo_keys = ("P", "s", "S", "f", "F", "z", "H", ",", "p", "m", "t", "0", ".")
+    _undo_before = st.snapshot_view_state(st.title) if key in _undo_keys else None
+
+    def _apply_hidden(df: pl.DataFrame) -> pl.DataFrame:
+        hidden = st.tab_hidden_cols.get(st.title)
+        if not hidden:
+            return df
+        keep = [c for c in df.columns if c not in hidden]
+        return df.select(keep) if keep else df
+
     if st.quit_confirm:
         st.quit_confirm = False
         if key in ("q", "Q"):
@@ -84,7 +94,7 @@ def handle_table_key(
         st.sel_kind = "block"
         return False
 
-    if key not in ("\t", "shift_tab", "o", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
+    if key not in ("shift_tab", "\x0f", "\x02", "", "esc", "q", "Q", "ctrl_c", ":", "\x17", "\x0c", "?"):
         st.grid_cursor_visible = True
 
     if key in ("q", "Q"):
@@ -124,11 +134,35 @@ def handle_table_key(
             st.selected_row_idx = min(total_rows - 1, st.selected_row_idx + 1)
     elif key in ("up", "k"):
         st.selected_row_idx = max(0, st.selected_row_idx - 1)
-    elif key in ("page_down", "d"):
+    elif key in ("page_down", "D"):
         if total_rows > 0:
             st.selected_row_idx = min(total_rows - 1, st.selected_row_idx + visible_data_rows)
-    elif key in ("page_up", "u"):
+    elif key in ("page_up", "U"):
         st.selected_row_idx = max(0, st.selected_row_idx - visible_data_rows)
+    elif key == "u":
+        undo_stack = st.tab_undo.get(st.title)
+        if not undo_stack:
+            st.notice_msg = "Nothing to undo"
+        else:
+            prev_snap = undo_stack.pop()
+            st.restore_view_state(prev_snap, st.title)
+            restored_filters = st.tab_filters.get(st.title, {})
+            restored_sorts = st.tab_sorts.get(st.title, [])
+            st.display_df = _apply_hidden(
+                _apply_quick_filters_and_sort(st.raw_df, restored_filters, restored_sorts)
+                if (restored_filters or restored_sorts)
+                else st.raw_df
+            )
+            max_r = max(0, st.display_df.shape[0] - 1)
+            max_c = max(0, st.display_df.shape[1] - 1)
+            st.selected_row_idx = min(st.selected_row_idx, max_r)
+            st.row_offset = min(st.row_offset, max_r)
+            st.selected_col_idx = min(st.selected_col_idx, max_c)
+            st.col_offset = min(st.col_offset, max_c)
+            st.sel_anchor = None
+            st.find_matches = []
+            st.find_match_pos = 0
+            st.notice_msg = "Undone"
     elif key == "home":
         st.selected_row_idx = 0
         st.row_offset = 0
@@ -161,24 +195,15 @@ def handle_table_key(
     elif key == "[":
         if total_cols > 0:
             st.selected_col_idx = max(0, st.selected_col_idx - max(1, len(visible_cols)))
-    elif key in ("\t", "shift_tab") and real_tabs:
+    elif key == "\x04" and st.title == _OUTPUT_TAB and st.last_source_tab in st.tab_editors:
         st.save_current_view()
-        if st.title == _OUTPUT_TAB:
-            next_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
-        elif len(real_tabs) > 1:
-            r_idx_t = real_tabs.index(st.title)
-            delta = -1 if key == "shift_tab" else 1
-            next_real = real_tabs[(r_idx_t + delta) % len(real_tabs)]
-        else:
-            next_real = st.title
         st.activate_tab(
-            next_real,
+            st.last_source_tab,
             restore_view=True,
-            update_target=True,
-            hide_cursor=True,
+            update_target=False,
             clear_selection=True,
         )
-    elif key == "o":
+    elif key == "\x0f":  # Ctrl-O: switch to `>` output tab (kept for direct unit tests)
         if st.title == _OUTPUT_TAB:
             if real_tabs:
                 st.save_current_view()
@@ -233,7 +258,7 @@ def handle_table_key(
                 cur_sorts[existing_i] = (target_col, True)
             else:
                 cur_sorts.pop(existing_i)
-            st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+            st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
             st.selected_row_idx = 0
             st.row_offset = 0
             st.find_matches = []
@@ -245,7 +270,7 @@ def handle_table_key(
         if cur_sorts:
             cur_sorts.clear()
             st.tab_pin_row.pop(st.title, None)
-            st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+            st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
             st.sel_anchor = None
             st.selected_row_idx = 0
             st.row_offset = 0
@@ -277,7 +302,7 @@ def handle_table_key(
             if changed:
                 try:
                     st.tab_pin_row.pop(st.title, None)
-                    st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+                    st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
                     st.sel_anchor = None
                     st.selected_row_idx = 0
                     st.row_offset = 0
@@ -295,7 +320,7 @@ def handle_table_key(
     elif key == "F":
         if cur_filters:
             cur_filters.clear()
-            st.display_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+            st.display_df = _apply_hidden(_apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts))
             st.sel_anchor = None
             st.selected_row_idx = 0
             st.row_offset = 0
@@ -395,6 +420,25 @@ def handle_table_key(
                 st.notice_msg = f"Stats error on '{target_c}': {_err_line(exc)}"
         else:
             st.show_stats = False
+    elif key == "H":
+        if total_cols > 1:
+            target_c = col_names[st.selected_col_idx]
+            hidden = st.tab_hidden_cols.setdefault(st.title, set())
+            hidden.add(target_c)
+            st.display_df = _apply_hidden(
+                _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+                if (cur_filters or cur_sorts)
+                else st.raw_df
+            )
+            max_c = max(0, st.display_df.shape[1] - 1)
+            st.selected_col_idx = min(st.selected_col_idx, max_c)
+            st.col_offset = min(st.col_offset, max_c)
+            st.sel_anchor = None
+            st.find_matches = []
+            st.find_match_pos = 0
+            st.notice_msg = f"Hid '{target_c}' ({len(hidden)} hidden · 0/u to restore)"
+        elif total_cols == 1:
+            st.notice_msg = "Cannot hide last visible column"
     elif key == "z":
         if total_cols > 0:
             target_c = col_names[st.selected_col_idx]
@@ -494,6 +538,7 @@ def handle_table_key(
                 or st.tab_zoom.get(st.title)
                 or st.tab_pin_col.get(st.title) is not None
                 or st.tab_pin_row.get(st.title) is not None
+                or st.tab_hidden_cols.get(st.title)
             )
             if had_col_fmt:
                 fmt_comma_cols.discard(target_c)
@@ -515,6 +560,7 @@ def handle_table_key(
                 st.tab_zoom[st.title] = None
                 st.tab_pin_col.pop(st.title, None)
                 st.tab_pin_row.pop(st.title, None)
+                st.tab_hidden_cols.pop(st.title, None)
                 if had_view_mods:
                     st.display_df = st.raw_df
                     st.selected_row_idx = 0
@@ -604,14 +650,33 @@ def handle_table_key(
                     st.notice_msg = f"Copied all ({total_rows:,} rows x {total_cols} cols)"
                 else:
                     st.notice_msg = "Clipboard unavailable"
-    elif key == "X" and st.title == _OUTPUT_TAB:
-        st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
-        st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
-        if real_tabs:
-            target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
-            st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
-        else:
-            st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+    elif key == "\x18":  # Ctrl-X: close active table tab or clear `>` output tab
+        if st.title == _OUTPUT_TAB:
+            st.tab_frames[_OUTPUT_TAB] = pl.DataFrame()
+            st.clear_tab_meta(_OUTPUT_TAB, include_formats=True, include_sources=False)
+            if real_tabs:
+                target_real = st.last_source_tab if st.last_source_tab in real_tabs else real_tabs[0]
+                st.activate_tab(target_real, restore_view=True, update_target=False, clear_selection=True)
+            else:
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+        elif st.title in st.tab_frames:
+            closing = st.title
+            if closing in st.tab_names:
+                st.tab_names.remove(closing)
+            st.tab_frames.pop(closing, None)
+            st.py_ns.pop(closing, None)
+            st.clear_tab_meta(closing, include_formats=True, include_sources=True)
+            rem_real = st.real_tabs
+            if rem_real:
+                next_t = st.cmd_target_tab if st.cmd_target_tab in rem_real else rem_real[0]
+                st.activate_tab(next_t, restore_view=True, update_target=True, clear_selection=True)
+            else:
+                st.last_source_tab = _OUTPUT_TAB
+                st.cmd_target_tab = ""
+                st.activate_tab(_OUTPUT_TAB, restore_view=False, update_target=False, clear_selection=True)
+                st.show_stats = False
         st.chunk = pl.DataFrame()
         _release_os_memory()
+    if _undo_before is not None and st.snapshot_view_state(st.title) != _undo_before:
+        st.push_undo(_undo_before, st.title)
     return False

@@ -78,7 +78,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 
 - **`Tab` / `Shift+Tab`**: Cycle forward/backward across real table tabs. Each tab remembers its own cursor position, scroll offsets, column formats, quick filters, sorts, and zoomed column.
 - **`T`**: Open `Jump to table> ` to jump directly to any open table by name (substring, `"exact"`, or `~regex`).
-- **`o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
+- **`Ctrl+o`**: Toggle between the pinned **`>`** output tab (which displays results of pipelines, `%sql`, `%py`, `freq`/`hist` promotions, and `@var` inspections) and your last active real table.
 - **`X` (on `>` only):** Clears the `>` output tab, releases its RAM, and returns to your active table (does nothing on real tables so you can't close data tabs by accident).
 - **`:drop [tab ...]`** (in `:` terminal):
   - Bare **`:drop`** clears **`>`** if you're viewing `>`, or closes the active real table tab and releases its OS RAM (macOS `malloc_zone_pressure_relief`, Linux `malloc_trim`, Windows `_heapmin` + working-set trim).
@@ -93,7 +93,7 @@ When you load multiple files (at startup or via `name = ...` / `%py` inside `:`)
 | Key | Action |
 |---|---|
 | `Arrows` or `h` `j` `k` `l` | Move one cell left / down / up / right |
-| `PgUp` / `PgDn` or `u` / `d` | Page up / down by one screen |
+| `PgUp` / `PgDn` or `U` / `D` | Page up / down by one screen |
 | `[` / `]` | Page left / right across wide column sets |
 | `Home` / `End` | Jump to first / last row |
 | `g` | Cycle through the 4 corners of the table (top-left → top-right → bottom-right → bottom-left) |
@@ -256,18 +256,19 @@ Track and reload file-linked tables with `-i` session commands:
 | Command | Behavior |
 |---|---|
 | `:tables` | Lists all file-linked tables (`table` and `file_path`) in `>` |
+| `:load <dir\|glob\|file> [-opts "..."]` | Loads all supported tabular files from a directory or glob (e.g. `:load .`, `:load data/*.csv`) as file-linked tabs |
+| `:sh` | Switches the bottom prompt from `pytae>` to `sh>` mode (run shell commands without `!`; output streams into `>`; `exit` returns to `pytae>`) |
 | `:reload [tab\|*] [-keep]` | Reloads active, named, or all (`*`) file-linked tables from disk with row/col delta notice (keeps derived tables & `>`; `-keep` retains filters, sorts, formats & cursor) |
 | `:refresh [tab\|*]` | Resets active, named, or all (`*`) open tables (including derived tables and `>`) back to their original state without reloading from disk (same as `0` for active table) |
-| `:watch [tab\|*\|off]` | Toggles opt-in auto-reload (`-keep`) on a file-linked table, watches all (`*`), or stops all (`off`) |
 | `:rename [old] <new>` | Renames a tab in place while preserving its file link (1 arg renames the active table) |
-| `:drop [tab ...]` | Closes active (or named) tab(s) / `>` and releases OS RAM directly from `pytae>` (tables only) |
+| `:drop [tab\|tables\|editors\|*]` | Closes active, named, all table (`tables`), all editor (`editors`), or all (`*`) tabs (keeps `browse/`; clears `>`) and releases OS RAM |
 | `:drop_derived` | Closes all derived tables and clears `>` to release OS RAM without reloading file-linked tables |
 | `:clear_vars` | Clears all user `%py` variables (scalars, collections, functions, imports) and releases OS RAM while keeping open tables untouched (use `%py del x` to remove a single variable) |
 | `:help` | Displays all `:` terminal commands and syntax in `>` |
 | `:q` | Exits `pytae -i` (not saved to command history) |
 
 Visual cues for file-linked vs. derived tables:
-- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active, **`sales!`** when the backing file changed on disk, or **`sales*!`** for both; `*` clears on `0` / `:refresh` / `:reload`, and `!` clears on `:reload`.
+- **File-linked tables** appear upright in `Variables` and show **`sales*`** when quick filters (`f`), sorts (`s`), or column formats (`,`, `p`, `m`, `.`, `t`) are active; `*` clears on `0` / `:refresh` / `:reload`.
 - **Derived tables** (created via `df = sales -head`, `%py`, `%sql`, or overwriting `sales = sales -filter ...`) are detached from any file path, appear in *italics* in `Variables`, never show `*`, and are cleared by `:drop_derived`.
 
 Run non-interactive shell commands prefixed with `!` — full output (up to 10,000 lines) streams into the scrollable `>` output tab, `!history` (or `!history N`) reads your OS shell history (`$HISTFILE` / `~/.zsh_history` / `~/.bash_history`), and `!cd` updates the working directory silently in place (updating the middle banner path):
@@ -280,19 +281,17 @@ pytae> !cd ../data
 
 Command history persists across sessions (up to 10,000 entries) and is searchable with **`Ctrl+r`**.
 
-### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_table_color` / `:output_color`)
+### Customizing Banner Colors (`:banner_color` / `:banner_text_color` / `:active_color` / `:tab_banner_color` / `:active_tab_color`)
 
-Give the top table-tabs banner, middle terminal/`Variables` banner, active table pill, and `>` output pill personal accent colors directly from `pytae>` (persisted to `~/.pytae/config.json`, with automatic contrast and shading when unset):
+Personalize all 4 zone banners and tab pills directly from the terminal (persisted to `~/.pytae/config.json`, with automatic contrast when `:banner_text_color` is unset). Default palette is **Forest & Slate** with `#00B050` active accent:
 
 ```text
-pytae> :banner_color = '#54B949'
-pytae> :banner_text_color = '#FFFFFF'
-pytae> :active_table_color = '#2B5B84'
-pytae> :output_color = '#E07A5F'
-pytae> :banner_color = default
-pytae> :banner_text_color = default
-pytae> :active_table_color = default
-pytae> :output_color = default
+pytae> :banner_color = '#2F3E46'      # inactive section banners (Tabs, Output, ~/repo, Session)
+pytae> :banner_text_color = '#F4F6F5' # banner text color
+pytae> :active_color = '#00B050'      # active section banner (and both Output + > on Ctrl+o)
+pytae> :tab_banner_color = '#E6EAE8'  # tab pills row background (does not affect Output)
+pytae> :active_tab_color = '#52796F'  # active tab pill inside Tabs
+pytae> :active_color = default        # reset any setting back to its built-in default
 ```
 
 ---
@@ -312,20 +311,36 @@ pytae> :output_color = default
 | Category | Key | Action |
 |---|---|---|
 | **Navigation** | `Arrows` / `h,j,k,l` | Move cursor |
-| | `PgUp` / `PgDn` (`u` / `d`) | Page rows |
+| | `PgUp` / `PgDn` (`U` / `D`) | Page rows |
 | | `[` / `]` | Page columns |
 | | `Home` / `End` | First / last row |
 | | `g` | Cycle 4 table corners |
 | | `G` | Jump to `row` or `row,col` |
-| **Tabs** | `Tab` / `Shift+Tab` | Switch real table tabs |
-| | `T` | Jump directly to an open table by name |
-| | `o` | Toggle `>` output tab |
-| | `X` | Clear `>` output tab & release RAM (when viewing `>`) |
-| | `:drop [tab ...]` | Clear `>` or close active/named tab(s) & release RAM (in `:` Terminal) |
+| **Tabs & Panes** | `Tab` / `Shift+Tab` | Cycle tabs inside the **`Tabs`** zone (next / prev; gated to `in_tab_nav_mode` so it never steals focus from Terminal/`Session`/Editor `EDIT`) |
+| | `Shift+T` | Jump directly to an open table by name |
+| | `Ctrl+b` | Focus **`browse/`** folder browser (re-opens at index 0 if closed; auto-refreshes on focus/save/`cd`/shell exit) |
+| | `Ctrl+o` | Focus **`>`** output tab (highlights both `Output` and `>`) |
+| | `Ctrl+t` | Open & focus **Terminal** (`:` also works outside editor) |
+| | `Ctrl+l` | Focus **`Session`** HUD — 4-col sortable table (`Item \| Type \| Size \| Remarks`; `h`/`l` pick col, `s` sort `asc→desc→off`, `0` reset, `↑`/`↓`/`j`/`k`, `Enter` switch/inspect, `Ctrl+x` close/delete) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
+| | `Ctrl+x` | Close active table/editor/`browse/` tab, clear `>`, or delete highlighted Session item |
+| | `:drop [tab\|tables\|editors\|*]` | Clear `>` or close active, named, group, or all (`*`) tabs (keeps `browse/`) & release RAM |
+| | `:save_session` / `:load_session <path>` | Save/restore file-linked tables, editor paths, JSON-safe `%py` vars, and `active_tab` (`*.pytae.json`, auto-appended; `Enter` in `browse/` loads it; records path in `recent_sessions`) |
+| | `:sessions` | List up to 20 **recently saved or loaded** sessions (`name \| file_path`) tracked in `~/.pytae/config.json` (skips deleted files). Does **not** scan the disk for arbitrary `*.pytae.json` files |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or multi-sheet Excel workbook (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`), or open file (tables reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editors keep unsaved edits; `*.pytae.json` loads session; `Ctrl+c` opens 500-line preview) |
+| | `/` | Recursive substring find from highlighted folder (or `root_dir`; skips `.git`/`__pycache__`/`node_modules`/caches) |
+| | `a` (on Excel workbook) | Open all sheets as separate tabs (`<stem>_<sheet>`) |
+| | `Bksp` / `h` / `←` | Collapse folder/workbook / jump to parent |
+| | `E` / `0` / `.` | Expand visible folders +1 level / collapse all / toggle dotfiles |
+| **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
+| | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.pytae`, `.sql`, `.sh`, `.bat`, `.cmd` |
+| | `Ctrl+a` / `Ctrl+c` | Select all (EDIT, does not overwrite clipboard) / copy selection (`:y [a-b\|*]` copies lines without gutter) |
+| | `Ctrl+n` | Toggle line-number gutter |
 | **Inspect & Find** | `/` | Find (`abc`, `"exact"`, `~regex`, `null`; `/` when empty or `Tab` switches scope) |
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
 | | `z` | Zoom focused column |
+| | `H` | Hide focused column (`0` / `:refresh` / `u` to restore) |
 | | `P` | Cycle pin: Column → Row → Both → Off (cleared by `0`) |
 | | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
 | | `?` | Quick Help drawer |
@@ -338,14 +353,36 @@ pytae> :output_color = default
 | | `.` | Cycle `0dp`–`6dp` / auto |
 | | `t` | Cycle `UPPER` / `lower` / `Proper` / raw |
 | | `0` | Reset focused column format → reset all formats, filters, sorts & zoom |
+| | `u` | Undo last view change (filter, sort, format, zoom, pin, `0`, `:refresh`) |
 | **Select & Copy** | `v` | Cycle Block → Row → Column → Off (live `Count`/`Sum`/`Avg`) |
 | | `c` | Copy cell or selection (with headers, WYSIWYG TSV) |
 | | `a` | Copy all visible rows (with headers, WYSIWYG TSV) |
 | | `E` | Export raw typed table to disk |
 | | `Esc` | Clear selection & snap back to anchor (or close split) |
-| **Terminal** | `:` | Open / focus `pytae>` Terminal + `Variables` HUD |
-| | `2xEnter` / `Ctrl+d` | Execute command |
-| | `Ctrl+w` | Focus Table (keep split & draft open) |
+| **Terminal** | `Ctrl+t` / `:` | Open / focus unified Terminal (plain=shell, `:`=session, `%py`/`%sql`/`%pytae`=live data) + **`Session`** HUD |
+| | `Enter` / `2xEnter` | Shell & `:cmd` run on 1x `Enter` (`\` continues shell lines); `%py`/`%sql`/`%pytae` run on 2x `Enter` or `Ctrl+d` |
+| | `Ctrl+y` | Copy pure multi-line command buffer (no prompt padding, no `Session` bleed) |
+| | `Ctrl+w` | Cycle focus: Terminal → Top pane → `>` → Session → Terminal |
 | | `Ctrl+r` | Reverse history search |
-| | `Ctrl+c` | Clear draft / cancel submode (never exits) |
-| **Exit** | `qq` / `:q` | Press `q` twice in Table mode, or run `:q` in `:` Terminal |
+| | `Ctrl+c` | Cancel running command / clear draft / cancel submode (never exits) |
+| **Exit** | `qq` / `:q` | Press `q` twice in any non-typing pane (Table, `browse/`, `Session`, Editor `VIEW`), or run `:q` in Terminal |
+
+---
+
+## Running `.pytae` Scripts Outside `-i`
+
+From your normal OS shell (`zsh` / `bash`), run a saved `.pytae` file or pass a multi-line script via heredoc (don't use leading `%pytae` outside `-i`, because `%` is shell job-control syntax):
+
+```bash
+# Run a saved script
+pytae report.pytae
+
+# Or run directly via stdin heredoc
+pytae <<'EOF'
+p=sample:tips
+p=-filter "sex=='Male' and size==3"
+p
+EOF
+```
+
+Each statement runs sequentially (ignoring `#` comments and blank lines, joining trailing `\`). A bare table name like `p` selects it as the output printed to stdout. Any error prints `pytae error (<source>, stmt N): ...` to stderr and exits with code `1`.

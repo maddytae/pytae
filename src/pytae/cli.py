@@ -1056,6 +1056,41 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"pytae error: '{raw_argv[0]}' is a Python script; run with 'python {raw_argv[0]}'.\n")
         return 1
 
+    if len(raw_argv) == 1 and raw_argv[0].lower().endswith(".pytae"):
+        script_path = Path(raw_argv[0])
+        if not script_path.is_file():
+            sys.stderr.write(f"pytae error: Script file not found: '{raw_argv[0]}'\n")
+            return 1
+        from pytae.explore.editor import run_pytae_script_headless
+
+        return run_pytae_script_headless(script_path.read_text(encoding="utf-8"), str(script_path))
+
+    if len(raw_argv) == 1 and raw_argv[0].lower().endswith(".sql"):
+        sql_path = Path(raw_argv[0])
+        if not sql_path.is_file():
+            sys.stderr.write(f"pytae error: SQL file not found: '{raw_argv[0]}'\n")
+            return 1
+        from pytae.explore.execution import _run_sql_magic
+        from pytae.explore.terminal import _err_line
+
+        try:
+            res_df = _run_sql_magic(sql_path.read_text(encoding="utf-8"), {}, "")
+            sys.stdout.write(f"{res_df}\n")
+            return 0
+        except Exception as exc:
+            sys.stderr.write(f"pytae error ({sql_path}): {_err_line(exc)}\n")
+            return 1
+
+    if not raw_argv and not sys.stdin.isatty():
+        try:
+            script_text = sys.stdin.read()
+        except OSError:
+            script_text = ""
+        if script_text.strip():
+            from pytae.explore.editor import run_pytae_script_headless
+
+            return run_pytae_script_headless(script_text, "<stdin>")
+
     if len(raw_argv) == 1 and raw_argv[0].lower().endswith(".pt"):
         parser = build_parser()
         parser.error("'.pt' scripts have been retired; use Python scripts ('.py') or IPython ('%export').")

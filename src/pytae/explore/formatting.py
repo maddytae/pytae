@@ -186,9 +186,10 @@ def _format_column_stats(df: pl.DataFrame, col_name: str) -> list[str]:
             mean_v = s.mean()
             med_v = s.median()
             std_v = s.std()
+            sum_v = s.sum()
             fmt = lambda v: "null" if v is None else (f"{v:,.4g}" if isinstance(v, float) else f"{v:,}")
             lines.append(
-                f" Min: {fmt(min_v)}  |  Mean: {fmt(mean_v)}  |  Median: {fmt(med_v)}  |  Std: {fmt(std_v)}  |  Max: {fmt(max_v)}"
+                f" Min: {fmt(min_v)}  |  Mean: {fmt(mean_v)}  |  Median: {fmt(med_v)}  |  Std: {fmt(std_v)}  |  Max: {fmt(max_v)}  |  Sum: {fmt(sum_v)}"
             )
         except Exception:
             pass

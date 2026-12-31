@@ -133,16 +133,31 @@ def eval_cli(
         seen_flag = True
         cli_tokens.append(tok)
 
-    # Standalone `-sql` across all namespace DataFrames (only when no trailing pipeline flags follow)
+    # Standalone `-sql` across all namespace DataFrames and disk file paths (when no trailing pipeline flags follow)
     if source_df is None and cli_tokens and cli_tokens[0] == "-sql" and len(cli_tokens) == 2:
-        if not memory_tables_pl:
-            raise ValueError("No DataFrames found in namespace for -sql query.")
         from pytae.cli_parsing import normalize_sql
+        from pytae.explore.execution import _register_sql_file_refs
 
-        ctx = pl.SQLContext()
-        for tname, tframe in memory_tables_pl.items():
-            ctx.register(tname, tframe)
-        sql_res = ctx.execute(normalize_sql(cli_tokens[1]))
+        raw_sql = normalize_sql(cli_tokens[1])
+
+        def _build_sql_ctx() -> pl.SQLContext:
+            c = pl.SQLContext()
+            for tname, tframe in memory_tables_pl.items():
+                c.register(tname, tframe)
+            return c
+
+        ctx = _build_sql_ctx()
+        resolved_sql = _register_sql_file_refs(raw_sql, ctx, memory_tables_pl, csv_infer_schema=True)
+        if not memory_tables_pl and resolved_sql == raw_sql:
+            raise ValueError("No DataFrames found in namespace for -sql query.")
+        try:
+            sql_res = ctx.execute(resolved_sql, eager=True)
+        except pl.exceptions.ComputeError as exc:
+            if "could not parse" not in str(exc).lower():
+                raise
+            ctx = _build_sql_ctx()
+            resolved_sql = _register_sql_file_refs(raw_sql, ctx, memory_tables_pl, csv_infer_schema=False)
+            sql_res = ctx.execute(resolved_sql, eager=True)
         return PytaeDataFrame(sql_res.collect() if isinstance(sql_res, pl.LazyFrame) else sql_res)
 
     exec_argv = _normalize_cli_args(cli_tokens)

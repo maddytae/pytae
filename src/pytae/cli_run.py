@@ -5,13 +5,12 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pytae._pandas_compat import is_pandas_df, is_pandas_obj, is_pandas_series, lazy_pd
 from pytae.cli_parsing import (
-    normalize_git_bash_path,
     parse_agg,
     parse_clean_columns_arg,
     parse_columns,
@@ -343,8 +342,10 @@ def _extract_metadata(path: Path, *, sep: str | None = None, encoding: str | Non
 
 
 from pytae.cli_diff import (  # noqa: E402,F401
+    _COMMON_ENCODINGS,
     _compute_diff,
     _diff_spec_wants_rows,
+    _encoding_error_message,
     _extract_polars_schema_and_nulls,
     _parse_diff_arg,
     _parse_diff_spec,
@@ -352,7 +353,6 @@ from pytae.cli_diff import (  # noqa: E402,F401
     _polars_na_expr,
     _to_polars_for_diff,
 )
-
 
 # Ops whose pandas equivalent does not return a DataFrame (shape -> tuple, cols -> Index,
 # dtype -> Series, nulls -> Series, info() -> None, meta -> str, diff -> str). Like real method
@@ -442,15 +442,6 @@ def _fail(parser: argparse.ArgumentParser, batch: bool, msg: str) -> bool:
     else:
         print(f"pytae: {msg}", file=sys.stderr)
     return True
-
-
-_COMMON_ENCODINGS = ("utf-8", "utf-8-sig", "latin-1", "cp1252")
-
-
-def _encoding_error_message(path: Path | str, encoding: str | None, exc: UnicodeError) -> str:
-    used = encoding or "utf-8"
-    suggestions = ", ".join(enc for enc in _COMMON_ENCODINGS if enc != used)
-    return f"can't decode '{path}' with encoding '{used}'; try -encoding {suggestions}"
 
 
 def _resolve_alias(
