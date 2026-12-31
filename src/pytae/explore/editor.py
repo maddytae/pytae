@@ -615,11 +615,20 @@ def handle_editor_key(st: Any, buf: EditorBuffer, key: str, visible_rows: int, c
         elif key == "\x0f":
             st.last_source_tab = buf.name
             st.activate_tab(_OUTPUT_TAB, restore_view=True, update_target=False, clear_selection=True)
-        elif key in (":", "esc"):
+        elif key == ":":
             st.cmd_mode = True
             st.cmd_pane_open = True
             st.vars_mode = False
             st.grid_cursor_visible = False
+        elif key == "esc":
+            if st.cmd_pane_open:
+                st.cmd_pane_open = False
+                st.cmd_mode = False
+                st.vars_mode = False
+        elif key == "?":
+            from .ui import _build_help_df
+
+            st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="table"), cmd_label="?", clear_selection=True)
         elif key in ("q", "Q"):
             st.quit_confirm = True
             st.notice_msg = "Press q again to exit (any other key to cancel)"

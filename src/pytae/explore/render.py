@@ -622,7 +622,7 @@ def render_frame(
         if ed_lang in ("py", "pytae", "sql", "sh") or st.title.lower().endswith((".bat", ".cmd")):
             ribbon_items.append(("Ctrl+d", "Run"))
         ribbon_items.extend([
-            ("Ctrl+a", "Copy All"),
+            ("Ctrl+a", "Sel All" if ed_editing else "Copy All"),
             ("Ctrl+n", "Nums"),
             ("Ctrl+x", "Close"),
             ("Ctrl+w", "Next Pane"),
@@ -680,8 +680,6 @@ def render_frame(
             ribbon_items.append(("0", "Reset"))
         if st.tab_undo.get(st.title):
             ribbon_items.append(("u", "Undo"))
-        if st.title == _OUTPUT_TAB and total_rows > 0:
-            ribbon_items.append(("X", "Clear"))
         ribbon_tail = [("?", "Help"), ("qq", "Exit")]
     help_rendered = _format_help_ribbon(ribbon_items, ribbon_tail, term_w, theme=theme)
     has_below = (

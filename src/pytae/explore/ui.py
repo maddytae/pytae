@@ -440,7 +440,8 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
     if scope == "terminal":
         rows: list[tuple[str, str, str]] = [
             ("Modes", "Enter (2x / Ctrl+d for %)", "Unified prompt: shell & :cmd run on 1x Enter (\\ cont.); %py/%sql/%pytae run on 2x Enter or Ctrl+d"),
-            ("Files", ":browse", "Open browse/ tab (Enter expand/open, / recursive find, a all Excel sheets, 0 collapse all, Ctrl+x close)"),
+            ("Modes", "Ctrl+y", "Copy pure multi-line command buffer from Terminal (no prompt padding or Session bleed)"),
+            ("Files", ":browse", "Open browse/ tab (Enter expand/open, E expand +1 level, / recursive find, a all Excel sheets, 0 collapse all, Ctrl+x close)"),
             ("Files", ":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
             ("Files", ":save_session <path>", "Save open file-linked tables, editors & JSON-safe vars (<path>.pytae.json; tracked in recent_sessions)"),
             ("Files", ":load_session <path>", "Restore a saved .pytae.json session (also opens on Enter in browse/; tracked in recent_sessions)"),
@@ -457,9 +458,9 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
             ("Editor", ":w [path]", "Save active editor tab (default: current path or ./scratch.py)"),
             ("Editor", ":y [line|a-b|*]", "Copy line, line range, or all (*) pure code from active editor tab"),
             ("Editor", "Ctrl+n", "Toggle line-number gutter in editor (OFF enables native mouse copy)"),
-            ("Data (%)", "%pytae <pipeline | name = src>", "Run in-memory Pytae pipeline or load/assign tab directly from unified prompt"),
-            ("Data (%)", "%py <python>  (@var)", "Persistent Python (DataFrames -> tabs; del x removes var; @var inspects/expands)"),
-            ("Data (%)", "%sql <query>", "Polars SQL across all open tabs (\\ continues line)"),
+            ("Data (%)", "%pytae <pipeline | name = src>", "Run in-memory Pytae pipeline or multi-line block (2x Enter / Ctrl+d; stays 1 ↑ history entry)"),
+            ("Data (%)", "%py <python>  (@var)", "Persistent Python (2x Enter / Ctrl+d; DataFrames -> tabs; del x removes var; @var inspects)"),
+            ("Data (%)", "%sql <query>", "Polars SQL across open tabs & disk file paths in FROM (e.g. FROM tips.parquet; 2x Enter / Ctrl+d)"),
             ("Theme", ":banner_color = '#HEX'", "Set inactive section banner background color ('default' for auto)"),
             ("Theme", ":banner_text_color = '#HEX'", "Set banner text color ('default' for auto-contrast)"),
             ("Theme", ":active_color = '#HEX'", "Set active section banner background color ('default' for auto)"),
@@ -483,8 +484,8 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("Home / End / g / G", "First/last row, cycle 4 corners (g), jump to row,col (G)"),
         ("Tab / Shift+Tab", "Cycle tabs inside Tabs zone (next / prev)"),
         ("Shift+T", "Jump directly to an open table by name"),
-        ("Ctrl+o", "Toggle > output tab"),
-        ("Ctrl+b", "Toggle browse/ folder browser tab (re-opens at left if closed)"),
+        ("Ctrl+o", "Focus > output tab"),
+        ("Ctrl+b", "Focus browse/ folder browser tab (re-opens at left if closed)"),
         ("Ctrl+x", "Close active table/editor/browse tab (or clear > output tab) & release RAM"),
         ("/  (n / N)", 'Find inside table (abc | "exact" | ~regex | null; / or Tab: col -> all -> header)'),
         ("Enter", "Peek full untruncated cell value"),
@@ -496,11 +497,11 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("i  (2x i)", "Column stats drawer; 2nd tap promotes full freq / 10-bin hist to >"),
         (", / p / m / . / t", "Per-tab format: commas, %/bps, K/M/B, 0-6dp, UPPER/lower/Proper"),
         ("0", "Reset in context: table formats/view -> browse/ collapse all -> Session sort"),
-        ("u", "Undo last view change (filter, sort, format, zoom, pin, 0, :refresh)"),
+        ("u", "Undo last view change (filter, sort, H hide, format, zoom, pin, 0, :refresh)"),
         ("v  (Esc)", "Cycle selection: Block -> Row -> Col -> Off (live Count/Sum/Avg; Esc snaps to anchor)"),
         ("c / a / E / Ctrl+y", "Copy cell/selection (+headers), copy all (+headers), export raw (E), copy CLI (Ctrl+y)"),
         ("Ctrl+w / Ctrl+l / Ctrl+t", "Cycle: Terminal -> Top -> > -> Session (Ctrl+w) | Session (Ctrl+l) | Terminal (Ctrl+t)"),
-        ("? / qq", "Toggle this table help (?) / qq exits from any non-typing pane"),
+        ("? / qq", "Toggle quick help (?) / qq exits — both work from any non-typing pane"),
     ]
     return pl.DataFrame(
         {

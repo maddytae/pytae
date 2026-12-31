@@ -331,7 +331,7 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `/` | Recursive substring find from highlighted folder (or `root_dir`; skips `.git`/`__pycache__`/`node_modules`/caches) |
 | | `a` (on Excel workbook) | Open all sheets as separate tabs (`<stem>_<sheet>`) |
 | | `Bksp` / `h` / `←` | Collapse folder/workbook / jump to parent |
-| | `0` / `.` | Collapse all folders & Excel workbooks / toggle dotfiles |
+| | `E` / `0` / `.` | Expand visible folders +1 level / collapse all / toggle dotfiles |
 | **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
 | | `Ctrl+s` / `Ctrl+d` | Save file (auto-refreshes `browse/`) / run `.py`, `.pytae`, `.sql`, `.sh`, `.bat`, `.cmd` |
 | | `Ctrl+a` / `Ctrl+c` | Select all (EDIT, does not overwrite clipboard) / copy selection (`:y [a-b\|*]` copies lines without gutter) |
@@ -340,6 +340,7 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `n` / `N` | Next / previous match |
 | | `Enter` | Peek full cell content |
 | | `z` | Zoom focused column |
+| | `H` | Hide focused column (`0` / `:refresh` / `u` to restore) |
 | | `P` | Cycle pin: Column → Row → Both → Off (cleared by `0`) |
 | | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
 | | `?` | Quick Help drawer |

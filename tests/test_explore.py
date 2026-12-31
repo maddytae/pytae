@@ -4773,6 +4773,68 @@ def test_browser_E_expands_one_level_per_press(tmp_path):
     assert not b.expanded
 
 
+def test_tui_consistency_esc_help_paging_and_editor_ribbon(tmp_path):
+    """Verify Esc closes split in browse/ & Editor VIEW, ? opens help everywhere, U/D page Session, and Editor ribbon Ctrl+a label."""
+    from pytae.explore.browser import BrowserState, handle_browser_key
+    from pytae.explore.cmd_handlers import handle_vars_key
+    from pytae.explore.editor import EditorBuffer, _empty_editor_frame, handle_editor_key
+    from pytae.explore.render import render_frame
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _OUTPUT_TAB
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    ed = EditorBuffer(name="a.py", lines=["x = 1"], editing=False, lang="py")
+    st = _ExploreState(
+        tab_names=["browse/", "a.py", _OUTPUT_TAB],
+        tab_frames={"browse/": _empty_editor_frame(), "a.py": _empty_editor_frame(), _OUTPUT_TAB: pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=True,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+        tab_editors={"a.py": ed},
+        py_ns={f"v{i}": i for i in range(10)},
+    )
+
+    # Esc in browse/ closes bottom split instead of focusing Terminal
+    handle_browser_key(st, b, "esc", 20)
+    assert st.cmd_pane_open is False and st.cmd_mode is False
+
+    # ? in browse/ opens help in >
+    handle_browser_key(st, b, "?", 20)
+    assert st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) == "?"
+
+    # Editor VIEW: Esc closes split; ribbon says Copy All; EDIT ribbon says Sel All; ? opens help
+    st.activate_tab("a.py", restore_view=False, update_target=False)
+    st.cmd_pane_open = True
+    handle_editor_key(st, ed, "esc", 20)
+    assert st.cmd_pane_open is False and st.cmd_mode is False
+    f_view, *_ = render_frame(st, 140, 24)
+    assert "Copy All" in _strip_ansi(f_view)
+    ed.editing = True
+    f_edit, *_ = render_frame(st, 140, 24)
+    assert "Sel All" in _strip_ansi(f_edit)
+    ed.editing = False
+    handle_editor_key(st, ed, "?", 20)
+    assert st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) == "?"
+
+    # Session: U/D page up/down and ? opens help
+    st.vars_mode = True
+    st.vars_idx = 0
+    handle_vars_key(st, "D")
+    assert st.vars_idx == 5
+    handle_vars_key(st, "U")
+    assert st.vars_idx == 0
+    handle_vars_key(st, "?")
+    assert st.vars_mode is False and st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) == "?"
+
+
 
 
 

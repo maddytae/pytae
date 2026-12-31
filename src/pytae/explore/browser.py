@@ -617,16 +617,25 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
             b.filter_root = b.root_dir.resolve()
         b._filter_cache = b._build_filter_cache(b.filter_root)
         b.filter_mode = True
-    elif key == "esc" and b.filter_query:
-        b.filter_query = ""
-        b.filter_root = None
-        b._filter_cache = []
-        b.refresh()
-    elif key in (":", "esc"):
+    elif key == "esc":
+        if b.filter_query:
+            b.filter_query = ""
+            b.filter_root = None
+            b._filter_cache = []
+            b.refresh()
+        elif st.cmd_pane_open:
+            st.cmd_pane_open = False
+            st.cmd_mode = False
+            st.vars_mode = False
+    elif key == ":":
         st.cmd_mode = True
         st.cmd_pane_open = True
         st.vars_mode = False
         st.grid_cursor_visible = False
+    elif key == "?":
+        from .ui import _build_help_df
+
+        st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="table"), cmd_label="?", clear_selection=True)
     elif key in ("q", "Q"):
         st.quit_confirm = True
         st.notice_msg = "Press q again to exit (any other key to cancel)"

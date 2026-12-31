@@ -797,6 +797,12 @@ def handle_vars_key(st: _ExploreState, key: str) -> bool:
     elif key in ("\x17", "ctrl_c"):  # Ctrl-W / Ctrl-C -> return focus to Table keeping split open
         st.vars_mode = False
         st.grid_cursor_visible = True
+    elif key == "?":
+        from .ui import _build_help_df
+
+        st.vars_mode = False
+        st.grid_cursor_visible = True
+        st.set_tab_df(_OUTPUT_TAB, _build_help_df(scope="table"), cmd_label="?", clear_selection=True)
     elif key == ":":
         st.vars_mode = False
         st.cmd_mode = True
@@ -828,10 +834,10 @@ def handle_vars_key(st: _ExploreState, key: str) -> bool:
     elif key in ("down", "j"):
         if total > 0:
             st.vars_idx = min(total - 1, st.vars_idx + 1)
-    elif key in ("page_up", "u"):
+    elif key in ("page_up", "U", "u"):
         if total > 0:
             st.vars_idx = max(0, st.vars_idx - 5)
-    elif key in ("page_down", "d"):
+    elif key in ("page_down", "D", "d"):
         if total > 0:
             st.vars_idx = min(total - 1, st.vars_idx + 5)
     elif key in ("home", "g"):
