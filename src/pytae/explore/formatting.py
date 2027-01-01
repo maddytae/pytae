@@ -227,6 +227,74 @@ def _default_clipboard_copy(text: str) -> bool:
 
 
 
+def _coerce_filter_scalar(raw: str, dtype: pl.DataType) -> Any:
+    """Coerce a raw user token to a Python scalar matching *dtype* where appropriate."""
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        return s[1:-1]
+    if dtype.is_numeric():
+        try:
+            return int(s) if dtype.is_integer() else float(s)
+        except ValueError:
+            try:
+                return float(s)
+            except ValueError as exc:
+                raise ValueError(f"Expected a number for numeric column, got '{s}'") from exc
+    if dtype == pl.Boolean:
+        low = s.lower()
+        if low in ("true", "1", "yes"):
+            return True
+        if low in ("false", "0", "no"):
+            return False
+        raise ValueError(f"Expected true/false for boolean column, got '{s}'")
+    return s
+
+
+def _parse_column_filter_expr(raw: str, dtype: pl.DataType) -> tuple[str, Any]:
+    """Parse an inline column filter like ``> 100``, ``!= null``, ``~^NY``, or ``in A, B``."""
+    s = raw.strip()
+    if not s:
+        raise ValueError("Empty filter expression")
+    low = s.lower()
+    if low in ("null", "== null", "= null", "is null"):
+        return ("==", None)
+    if low in ("!null", "!= null", "not null", "is not null"):
+        return ("!=", None)
+    if s.startswith("!~"):
+        pat = s[2:].strip()
+        if not pat:
+            raise ValueError("Expected regex pattern after '!~'")
+        re.compile(pat)
+        return ("!~", pat)
+    if s.startswith("~"):
+        pat = s[1:].strip()
+        if not pat:
+            raise ValueError("Expected regex pattern after '~'")
+        re.compile(pat)
+        return ("~", pat)
+    m_not_in = re.match(r"^not\s+in\s+(.+)$", s, re.IGNORECASE)
+    if m_not_in:
+        items = [_coerce_filter_scalar(tok, dtype) for tok in m_not_in.group(1).split(",") if tok.strip()]
+        if not items:
+            raise ValueError("Expected comma-separated values after 'not in'")
+        return ("not in", items)
+    m_in = re.match(r"^in\s+(.+)$", s, re.IGNORECASE)
+    if m_in:
+        items = [_coerce_filter_scalar(tok, dtype) for tok in m_in.group(1).split(",") if tok.strip()]
+        if not items:
+            raise ValueError("Expected comma-separated values after 'in'")
+        return ("in", items)
+    m_cmp = re.match(r"^(>=|<=|!=|==|=|>|<)\s*(.+)$", s)
+    if m_cmp:
+        op_raw, rhs = m_cmp.group(1), m_cmp.group(2).strip()
+        op = "==" if op_raw == "=" else op_raw
+        if rhs.lower() == "null" and op in ("==", "!="):
+            return (op, None)
+        return (op, _coerce_filter_scalar(rhs, dtype))
+    # Bare value -> equality
+    return ("==", _coerce_filter_scalar(s, dtype))
+
+
 def _apply_quick_filters_and_sort(
     base_df: pl.DataFrame,
     quick_filters: dict[str, tuple[str, Any]],
@@ -242,12 +310,30 @@ def _apply_quick_filters_and_sort(
             expr = col_expr.is_null() if op == "==" else col_expr.is_not_null()
         elif isinstance(val, float) and math.isnan(val):
             expr = col_expr.is_nan() if op == "==" else col_expr.is_not_nan()
+        elif op == "~":
+            expr = col_expr.cast(pl.String).str.contains(f"(?i){val}").fill_null(False)
+        elif op == "!~":
+            expr = (~col_expr.cast(pl.String).str.contains(f"(?i){val}")).fill_null(True)
+        elif op == "in":
+            expr = col_expr.is_in(val).fill_null(False)
+        elif op == "not in":
+            expr = (~col_expr.is_in(val)).fill_null(True)
         else:
             lit_val = pl.lit(val)
             if op == "==":
                 expr = col_expr.eq(lit_val).fill_null(False)
-            else:
+            elif op == "!=":
                 expr = col_expr.ne(lit_val).fill_null(True)
+            elif op == ">":
+                expr = col_expr.gt(lit_val).fill_null(False)
+            elif op == ">=":
+                expr = col_expr.ge(lit_val).fill_null(False)
+            elif op == "<":
+                expr = col_expr.lt(lit_val).fill_null(False)
+            elif op == "<=":
+                expr = col_expr.le(lit_val).fill_null(False)
+            else:
+                expr = col_expr.eq(lit_val).fill_null(False)
         out = out.filter(expr)
     valid_sorts = [(c, d) for c, d in sorts if c in out.columns]
     if valid_sorts:
@@ -277,6 +363,19 @@ def _build_pytae_view_cli(
             c_ref = _quote_filter_col(col_name)
             if val is None or (isinstance(val, float) and math.isnan(val)):
                 f_clauses.append(f"{c_ref}.isna()" if op == "==" else f"{c_ref}.notna()")
+            elif op in ("~", "!~"):
+                esc_p = str(val).replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
+                base_c = f"{c_ref}.str.contains('{esc_p}', case=False)"
+                f_clauses.append(f"~{base_c}" if op == "!~" else base_c)
+            elif op in ("in", "not in"):
+                fmt_items = [
+                    "'" + str(x).replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"') + "'"
+                    if isinstance(x, str)
+                    else str(x)
+                    for x in val
+                ]
+                base_in = f"{c_ref}.isin([{', '.join(fmt_items)}])"
+                f_clauses.append(f"~{base_in}" if op == "not in" else base_in)
             elif isinstance(val, str):
                 escaped = val.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
                 f_clauses.append(f"{c_ref} {op} '{escaped}'")

@@ -77,6 +77,8 @@ class _ExploreState:
     jump_buf: str = ""
     save_mode: bool = False
     save_buf: str = ""
+    filter_expr_mode: bool = False
+    filter_expr_buf: str = ""
     quit_confirm: bool = False
     banner_color: str | None = None
     banner_text_color: str | None = None

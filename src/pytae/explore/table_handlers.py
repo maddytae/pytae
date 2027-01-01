@@ -455,6 +455,13 @@ def handle_table_key(
             st.shell_overlay = []
             st.jump_mode = True
             st.jump_buf = ""
+    elif key == "\\":
+        if total_cols > 0:
+            st.sel_anchor = None
+            st.show_stats = False
+            st.shell_overlay = []
+            st.filter_expr_mode = True
+            st.filter_expr_buf = ""
     elif key == "E":
         if total_cols > 0:
             st.show_stats = False

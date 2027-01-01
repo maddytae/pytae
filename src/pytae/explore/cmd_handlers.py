@@ -29,7 +29,10 @@ from .execution import (
     _text_to_output_df,
 )
 from .formatting import (
+    _apply_quick_filters_and_sort,
+    _format_view_cli_notice,
     _match_series_find,
+    _parse_column_filter_expr,
     _parse_find_query,
     _parse_jump_target,
 )
@@ -83,6 +86,53 @@ def handle_submode_key(st: _ExploreState, key: str, visible_data_rows: int) -> b
             st.jump_buf = st.jump_buf[:-1]
         elif len(key) == 1 and ord(key) >= 32:
             st.jump_buf += key
+        return True
+
+    if st.filter_expr_mode:
+        if key in ("esc", "ctrl_c"):
+            st.filter_expr_mode = False
+            st.filter_expr_buf = ""
+        elif key == "enter":
+            raw_expr = st.filter_expr_buf.strip()
+            st.filter_expr_mode = False
+            st.filter_expr_buf = ""
+            if raw_expr and total_cols > 0:
+                target_c = cur_col_name
+                cur_filters = st.cur_filters()
+                cur_sorts = st.cur_sorts()
+                snap = st.snapshot_view_state(st.title)
+                prev_entry = cur_filters.get(target_c)
+                try:
+                    parsed_op, parsed_val = _parse_column_filter_expr(raw_expr, display_df.schema[target_c])
+                    cur_filters[target_c] = (parsed_op, parsed_val)
+                    st.tab_pin_row.pop(st.title, None)
+                    filtered_df = _apply_quick_filters_and_sort(st.raw_df, cur_filters, cur_sorts)
+                    hidden = st.tab_hidden_cols.get(st.title)
+                    if hidden:
+                        keep = [c for c in filtered_df.columns if c not in hidden]
+                        if keep:
+                            filtered_df = filtered_df.select(keep)
+                    st.display_df = filtered_df
+                    st.selected_row_idx = 0
+                    st.row_offset = 0
+                    st.sel_anchor = None
+                    st.find_matches = []
+                    st.find_match_pos = 0
+                    if st.snapshot_view_state(st.title) != snap:
+                        st.push_undo(snap, st.title)
+                    st.notice_msg = _format_view_cli_notice(
+                        cur_filters, cur_sorts, st.display_df.shape[0], 120, cleared_kind="filter"
+                    )
+                except Exception as exc:
+                    if prev_entry is None:
+                        cur_filters.pop(target_c, None)
+                    else:
+                        cur_filters[target_c] = prev_entry
+                    st.notice_msg = f"Filter error on '{target_c}': {_err_line(exc)}"
+        elif key in ("backspace", "\x7f", "\b"):
+            st.filter_expr_buf = st.filter_expr_buf[:-1]
+        elif len(key) == 1 and key.isprintable():
+            st.filter_expr_buf += key
         return True
 
     if st.save_mode:
@@ -291,6 +341,7 @@ def _run_shell_streaming(st: _ExploreState, sh_cmd: str, label: str, *, tmp_path
                         b_st.cwd = new_cwd
                         b_st.expanded.clear()
                         b_st.excel_expanded.clear()
+                        b_st.db_expanded.clear()
                         b_st.filter_query = ""
                         b_st.filter_mode = False
                         b_st.filter_root = None

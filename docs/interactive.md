@@ -327,9 +327,9 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `:drop [tab\|tables\|editors\|*]` | Clear `>` or close active, named, group, or all (`*`) tabs (keeps `browse/`) & release RAM |
 | | `:save_session` / `:load_session <path>` | Save/restore file-linked tables, editor paths, JSON-safe `%py` vars, and `active_tab` (`*.pytae.json`, auto-appended; `Enter` in `browse/` loads it; records path in `recent_sessions`) |
 | | `:sessions` | List up to 20 **recently saved or loaded** sessions (`name \| file_path`) tracked in `~/.pytae/config.json` (skips deleted files). Does **not** scan the disk for arbitrary `*.pytae.json` files |
-| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder or multi-sheet Excel workbook (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`), or open file (tables reload from disk; `.csv`/`.txt`/`.dat` auto-sniff `\|`/`;`/`\t`; already-open editors keep unsaved edits; `*.pytae.json` loads session; `Ctrl+c` opens 500-line preview) |
+| **Browser (`browse/`)** | `Enter` / `l` / `→` | Expand folder, Excel workbook (`.xlsx`/`.xls`/`.xlsm`/`.xlsb`), or SQLite/DuckDB database (`.sqlite`/`.db`/`.duckdb`), or open file (`pytae <dir> -i` roots `browse/` at `<dir>`) |
 | | `/` | Recursive substring find from highlighted folder (or `root_dir`; skips `.git`/`__pycache__`/`node_modules`/caches) |
-| | `a` (on Excel workbook) | Open all sheets as separate tabs (`<stem>_<sheet>`) |
+| | `a` (on Excel / DB) | Open all sheets or database tables as separate tabs (`<stem>_<name>`) |
 | | `Bksp` / `h` / `←` | Collapse folder/workbook / jump to parent |
 | | `E` / `0` / `.` | Expand visible folders +1 level / collapse all / toggle dotfiles |
 | **Editor** | `i` / `Esc` | Unlock **`EDIT`** mode from `VIEW` (blinking bar `\x1b[5 q`) / return to **`VIEW`** (steady bar `\x1b[6 q`; `:edit` starts in `EDIT`) |
@@ -344,7 +344,7 @@ pytae> :active_color = default        # reset any setting back to its built-in d
 | | `P` | Cycle pin: Column → Row → Both → Off (cleared by `0`) |
 | | `i` | Column stats drawer (2nd tap promotes `freq`/`hist` to `>`) |
 | | `?` | Quick Help drawer |
-| **Filter & Sort** | `f` / `F` | Quick cell filter (`==` → `!=` → off) / clear all filters |
+| **Filter & Sort** | `f` / `\` / `F` | Quick cell filter (`==` → `!=` → off) / inline expression filter (`> 100`, `!= null`, `~regex`, `in A,B`) / clear all filters |
 | | `s` / `S` | Cumulative column sort (`▲` → `▼` → off) / clear all sorts |
 | | `Ctrl+y` | Copy active `-filter ... -arrange ...` CLI command |
 | **Formatting** | `,` | Toggle thousands separators |

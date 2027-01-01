@@ -346,10 +346,41 @@ def _parse_file_load_rhs(rhs: str, tab_names: set[str]) -> tuple[str, dict[str, 
     return resolved, read_opts
 
 
+def _read_db_table_df(db_path: Path, table_name: str, nrows: int | None = None) -> pl.DataFrame:
+    """Read a table or view from a SQLite or DuckDB file into a Polars DataFrame (read-only)."""
+    escaped = table_name.replace('"', '""')
+    limit_sql = f" LIMIT {int(nrows)}" if nrows is not None else ""
+    if db_path.suffix.lower() == ".duckdb":
+        import duckdb
+
+        con = duckdb.connect(str(db_path), read_only=True)
+        try:
+            return con.execute(f'SELECT * FROM "{escaped}"{limit_sql}').pl()
+        finally:
+            con.close()
+    import sqlite3
+
+    con_s = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        cur = con_s.execute(f'SELECT * FROM "{escaped}"{limit_sql}')
+        cols = [d[0] for d in (cur.description or ())]
+        rows = cur.fetchall()
+        if not cols:
+            return pl.DataFrame()
+        if not rows:
+            return pl.DataFrame({c: [] for c in cols})
+        return pl.DataFrame(rows, schema=cols, orient="row")
+    finally:
+        con_s.close()
+
+
 def _reload_source_df(source_path: str, read_opts: dict[str, Any] | None = None) -> pl.DataFrame:
     """Reload a file-linked or ``sample:*`` table using its saved source path and reader options."""
     opts = dict(read_opts or {})
     nrows = opts.pop("nrows", None)
+    db_table = opts.pop("db_table", None)
+    if db_table is not None:
+        return _read_db_table_df(Path(source_path), str(db_table), nrows=int(nrows) if nrows is not None else None)
     if source_path.startswith("sample:"):
         import pytae as pt
 

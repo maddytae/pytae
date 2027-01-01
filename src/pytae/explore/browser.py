@@ -13,11 +13,13 @@ from .terminal import _err_line
 from .themes import _OUTPUT_TAB, _Theme
 
 _EXCEL_EXTS = frozenset({".xlsx", ".xls", ".xlsm", ".xlsb"})
+_DB_EXTS = frozenset({".sqlite", ".sqlite3", ".db", ".duckdb"})
 _SKIP_DIRS = frozenset({".git", "__pycache__", "node_modules", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 _TABULAR_EXTS = frozenset(
     {
         ".csv", ".tsv", ".dat", ".parquet", ".pq", ".ipc", ".feather",
         ".jsonl", ".ndjson", ".xlsx", ".xlsm", ".xls", ".xlsb", ".sas7bdat",
+        ".sqlite", ".sqlite3", ".db", ".duckdb",
     }
 )
 
@@ -44,9 +46,10 @@ class BrowserState:
     filter_mode: bool = False
     filter_root: Path | None = None
     _filter_cache: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
-    # Inline expandable Excel workbooks (resolved workbook path -> cached sheet names)
+    # Inline expandable Excel workbooks & SQLite/DuckDB databases (resolved path -> cached sheet/table names)
     excel_expanded: dict[Path, list[str]] = field(default_factory=dict)
-    # (label, path, is_dir, size, depth)  [size == -1 denotes an Excel sheet child row]
+    db_expanded: dict[Path, list[str]] = field(default_factory=dict)
+    # (label, path, is_dir, size, depth)  [size == -1 denotes an Excel sheet or DB table child row]
     entries: list[tuple[str, Path, bool, int, int]] = field(default_factory=list)
 
     def _walk_dir(
@@ -93,7 +96,8 @@ class BrowserState:
             if is_exp and resolved not in seen:
                 self._walk_dir(resolved, depth + 1, out, seen)
         for name, p, sz in files:
-            if p.suffix.lower() in _EXCEL_EXTS:
+            ext_l = p.suffix.lower()
+            if ext_l in _EXCEL_EXTS:
                 try:
                     f_res = p.resolve()
                 except OSError:
@@ -102,6 +106,17 @@ class BrowserState:
                     out.append((f"▾ {name}", p, False, sz, depth))
                     for sh_name in self.excel_expanded[f_res]:
                         out.append((f"  {sh_name}", p, False, -1, depth + 1))
+                else:
+                    out.append((f"▸ {name}", p, False, sz, depth))
+            elif ext_l in _DB_EXTS:
+                try:
+                    f_res = p.resolve()
+                except OSError:
+                    f_res = p
+                if f_res in self.db_expanded:
+                    out.append((f"▾ {name}", p, False, sz, depth))
+                    for tbl_name in self.db_expanded[f_res]:
+                        out.append((f"  {tbl_name}", p, False, -1, depth + 1))
                 else:
                     out.append((f"▸ {name}", p, False, sz, depth))
             else:
@@ -201,7 +216,12 @@ def render_browser_viewport(
         f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m",
     ]
     # Size name and tag columns tightly to content instead of pushing sizes to the far edge.
-    tags = ["dir" if d else ("sheet" if sz == -1 else _format_mem_size(sz)) for _, _, d, sz, _ in b.entries]
+    tags = [
+        "dir"
+        if d
+        else (("table" if ep.suffix.lower() in _DB_EXTS else "sheet") if sz == -1 else _format_mem_size(sz))
+        for _, ep, d, sz, _ in b.entries
+    ]
     tag_w = max((len(t) for t in tags), default=3)
     max_name_w = max((1 + 2 * depth + len(lbl) for lbl, _, _, _, depth in b.entries), default=12)
     name_col_w = max(12, min(max_name_w, term_w - tag_w - 6))
@@ -232,6 +252,42 @@ def _list_excel_sheets(path: Path) -> list[str]:
         return ExcelReader(path).sheet_names()
     except Exception:
         return []
+
+
+def _list_db_tables(path: Path) -> tuple[list[str], str]:
+    """Return ``(table_and_view_names, err_msg)`` for a SQLite or DuckDB database file (read-only)."""
+    ext = path.suffix.lower()
+    if ext == ".duckdb":
+        try:
+            import duckdb
+        except ImportError:
+            return [], "Install duckdb ('pip install duckdb') to browse .duckdb files"
+        try:
+            con = duckdb.connect(str(path), read_only=True)
+            try:
+                rows = con.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = 'main' ORDER BY table_name"
+                ).fetchall()
+                return [str(r[0]) for r in rows], ""
+            finally:
+                con.close()
+        except Exception as exc:
+            return [], _err_line(exc)
+    import sqlite3
+
+    try:
+        con_s = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            rows = con_s.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+            return [str(r[0]) for r in rows], ""
+        finally:
+            con_s.close()
+    except Exception as exc:
+        return [], _err_line(exc)
 
 
 def _open_selected_entry(
@@ -289,13 +345,33 @@ def _open_selected_entry(
             b.excel_expanded[resolved_path] = sheets
             b.refresh()
             return
+    # Expand/collapse SQLite / DuckDB database files inline like folders.
+    if ext in _DB_EXTS and forced_sheet is None:
+        if resolved_path in b.db_expanded:
+            b.db_expanded.pop(resolved_path, None)
+            b.refresh()
+            return
+        tables, db_err = _list_db_tables(resolved_path)
+        if db_err:
+            st.notice_msg = f"Cannot open '{target.name}': {db_err}"
+            return
+        if not tables:
+            st.notice_msg = f"No tables or views in '{target.name}'"
+            return
+        if len(tables) == 1:
+            forced_sheet = tables[0]
+        else:
+            b.db_expanded[resolved_path] = tables
+            b.refresh()
+            return
     # Check if this file is already open as a table tab.
     existing_tbl: str | None = None
     for t_k, src_p in st.tab_sources.items():
         if src_p and not src_p.startswith("sample:") and "://" not in src_p:
             try:
                 if Path(src_p).resolve() == resolved_path:
-                    if forced_sheet is None or st.tab_source_opts.get(t_k, {}).get("sheet_name") == forced_sheet:
+                    opt_key = "db_table" if ext in _DB_EXTS else "sheet_name"
+                    if forced_sheet is None or st.tab_source_opts.get(t_k, {}).get(opt_key) == forced_sheet:
                         existing_tbl = t_k
                         break
             except OSError:
@@ -313,7 +389,7 @@ def _open_selected_entry(
         df = None
         source_opts: dict[str, Any] = {}
         if forced_sheet is not None:
-            source_opts["sheet_name"] = forced_sheet
+            source_opts["db_table" if ext in _DB_EXTS else "sheet_name"] = forced_sheet
         import threading
         import time
 
@@ -547,6 +623,9 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
             elif not is_dir and cur_sz != -1 and resolved in b.excel_expanded:
                 b.excel_expanded.pop(resolved, None)
                 b.refresh()
+            elif not is_dir and cur_sz != -1 and resolved in b.db_expanded:
+                b.db_expanded.pop(resolved, None)
+                b.refresh()
             elif not is_dir and cur_sz == -1:
                 for i, (_, ep, ed, esz, _) in enumerate(b.entries):
                     if not ed and esz != -1 and ep.resolve() == resolved:
@@ -567,6 +646,16 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
                 sheets = b.excel_expanded.get(wb_res) or _list_excel_sheets(wb_res)
                 for sh_name in sheets:
                     _open_selected_entry(st, b, forced_target=wb_res, forced_sheet=sh_name)
+            elif not is_dir and cur_sz != -1 and cur_p.suffix.lower() in _DB_EXTS:
+                db_res = cur_p.resolve()
+                tables = b.db_expanded.get(db_res)
+                if tables is None:
+                    tables, db_err = _list_db_tables(db_res)
+                    if db_err:
+                        st.notice_msg = f"Cannot open '{cur_p.name}': {db_err}"
+                        return False
+                for tbl_name in tables:
+                    _open_selected_entry(st, b, forced_target=db_res, forced_sheet=tbl_name)
     elif key == "E":
         added = 0
         for _, cur_p, is_dir, _, _ in list(b.entries):
@@ -587,6 +676,7 @@ def handle_browser_key(st: Any, b: BrowserState, key: str, visible_rows: int) ->
     elif key == "0":
         b.expanded.clear()
         b.excel_expanded.clear()
+        b.db_expanded.clear()
         b.selected_idx = 0
         b.row_offset = 0
         b.refresh()

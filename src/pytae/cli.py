@@ -1268,6 +1268,18 @@ def main(argv: list[str] | None = None) -> int:
         else:
             parser.error("the following arguments are required: path")
 
+    if args.interactive and len(raw_paths) == 1 and not any(
+        getattr(args, attr, None)
+        for attr in ("filter", "mutate", "select", "agg", "arrange", "sql", "join", "concat", "head", "tail")
+    ):
+        dir_cand = Path(os.path.expandvars(os.path.expanduser(raw_paths[0])))
+        if dir_cand.is_dir():
+            from pytae.explore import explore_dataframe
+
+            os.chdir(dir_cand.resolve())
+            explore_dataframe(None, title="pytae", allow_empty=True)
+            return 0
+
     is_relational = bool(args.join or args.concat or ((args.sql or args.interactive) and len(raw_paths) > 1))
 
     if args.meta and (is_relational or len(raw_paths) > 1):

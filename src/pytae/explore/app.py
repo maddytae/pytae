@@ -355,7 +355,7 @@ def explore_dataframe(
                 and not st.vars_mode
                 and not in_editor_edit
                 and not in_editor_prompt
-                and not (st.find_mode or st.jump_mode or st.save_mode)
+                and not (st.find_mode or st.jump_mode or st.save_mode or st.filter_expr_mode)
             )
             if key in ("shift_tab", "\t", "tab") and in_tab_nav_mode:
                 # Tab -> next tab (+1), Shift+Tab -> prev tab (-1) inside the Tabs zone only

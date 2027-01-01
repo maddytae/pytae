@@ -4834,6 +4834,152 @@ def test_tui_consistency_esc_help_paging_and_editor_ribbon(tmp_path):
     assert st.vars_mode is False and st.title == _OUTPUT_TAB and st.tab_cmds.get(_OUTPUT_TAB) == "?"
 
 
+def test_browser_sqlite_expand_open_reload_and_open_all(tmp_path):
+    """Verify SQLite .db files expand inline in browse/, open tables, reload via db_table, and `a` opens all."""
+    import sqlite3
+
+    from pytae.explore.browser import BrowserState, handle_browser_key
+    from pytae.explore.editor import _empty_editor_frame
+    from pytae.explore.execution import _reload_source_df
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.themes import _OUTPUT_TAB
+
+    db_path = tmp_path / "shop.db"
+    con = sqlite3.connect(db_path)
+    con.execute("CREATE TABLE customers (id INTEGER, name TEXT)")
+    con.execute("INSERT INTO customers VALUES (1, 'Alice'), (2, 'Bob')")
+    con.execute("CREATE TABLE orders (oid INTEGER, total REAL)")
+    con.execute("INSERT INTO orders VALUES (10, 99.5)")
+    con.commit()
+    con.close()
+
+    b = BrowserState(name="browse/", cwd=tmp_path, root_dir=tmp_path)
+    b.refresh()
+    st = _ExploreState(
+        tab_names=["browse/", _OUTPUT_TAB],
+        tab_frames={"browse/": _empty_editor_frame(), _OUTPUT_TAB: pl.DataFrame()},
+        title="browse/",
+        active_tab_idx=0,
+        raw_df=pl.DataFrame(),
+        display_df=pl.DataFrame(),
+        last_source_tab="browse/",
+        cmd_target_tab="",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+        tab_browsers={"browse/": b},
+    )
+
+    # Enter expands shop.db inline showing customers & orders
+    handle_browser_key(st, b, "enter", 20)
+    assert db_path.resolve() in b.db_expanded
+    assert b.db_expanded[db_path.resolve()] == ["customers", "orders"]
+
+    # Move down to `customers` child row and open it
+    handle_browser_key(st, b, "down", 20)
+    handle_browser_key(st, b, "enter", 20)
+    assert "shop_customers" in st.tab_frames
+    assert st.tab_frames["shop_customers"]["name"].to_list() == ["Alice", "Bob"]
+    assert st.tab_source_opts["shop_customers"]["db_table"] == "customers"
+    # _reload_source_df supports db_table for :reload & :load_session
+    reloaded = _reload_source_df(str(db_path), {"db_table": "orders"})
+    assert reloaded["total"].to_list() == [99.5]
+
+    # Back to browse/, move to shop.db, press `a` to open all tables, then `0` collapses all
+    st.activate_tab("browse/", restore_view=False, update_target=False)
+    b.selected_idx = 0
+    handle_browser_key(st, b, "a", 20)
+    assert "shop_orders" in st.tab_frames
+    handle_browser_key(st, b, "0", 20)
+    assert not b.db_expanded
+
+
+def test_table_inline_expression_filter_and_cli_export():
+    """Verify `\\` inline column filter supports comparisons, null checks, ~regex, in-lists, undo, and Ctrl+y CLI."""
+    from pytae.explore.cmd_handlers import handle_submode_key
+    from pytae.explore.state import _ExploreState
+    from pytae.explore.table_handlers import handle_table_key
+
+    df = pl.DataFrame({"city": ["NYC", "Boston", "Austin", None], "amt": [10, 50, 120, 200]})
+    st = _ExploreState(
+        tab_names=["t", ">"],
+        tab_frames={"t": df, ">": pl.DataFrame()},
+        title="t",
+        active_tab_idx=0,
+        raw_df=df,
+        display_df=df,
+        last_source_tab="t",
+        cmd_target_tab="t",
+        cmd_mode=False,
+        cmd_pane_open=False,
+        cmd_history=[],
+    )
+    copied: list[str] = []
+
+    def _press_tbl(k: str) -> None:
+        handle_table_key(
+            st,
+            k,
+            visible_data_rows=10,
+            visible_cols=[0, 1],
+            max_row_offset=0,
+            max_notice_lines=2,
+            term_w=120,
+            term_h=24,
+            copy_fn=lambda s: (copied.append(s) or True),
+            max_copy_rows=1000,
+        )
+
+    def _apply_expr(expr: str) -> None:
+        _press_tbl("\\")
+        assert st.filter_expr_mode is True
+        for ch in expr:
+            handle_submode_key(st, ch, 10)
+        handle_submode_key(st, "enter", 10)
+        assert st.filter_expr_mode is False
+
+    # 1. Numeric comparison on `amt`
+    _press_tbl("right")
+    _apply_expr(">= 50")
+    assert st.display_df["amt"].to_list() == [50, 120, 200]
+
+    # 2. Stack regex filter on `city`
+    _press_tbl("left")
+    _apply_expr("~^a|ny")
+    assert st.display_df["city"].to_list() == ["Austin"]
+
+    # 3. Ctrl+y exports runnable CLI snippet
+    _press_tbl("\x19")
+    assert copied and "amt >= 50" in copied[-1] and "str.contains" in copied[-1]
+
+    # 4. Undo removes last filter, `in` filter works, `F` clears all
+    _press_tbl("u")
+    assert st.display_df["amt"].to_list() == [50, 120, 200]
+    _apply_expr("in Boston, NYC")
+    assert st.display_df["city"].to_list() == ["Boston"]
+    _press_tbl("F")
+    assert st.display_df.height == 4
+
+
+def test_cli_dir_interactive_roots_browse(tmp_path, monkeypatch):
+    """Verify `pytae <dir> -i` changes cwd to <dir> and launches interactive explorer in browse/."""
+    from pathlib import Path
+
+    from pytae.cli import main
+
+    sub = tmp_path / "my_folder"
+    sub.mkdir()
+    seen_cwd: list[Path] = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "pytae.explore.explore_dataframe",
+        lambda *_a, **_kw: seen_cwd.append(Path.cwd().resolve()),
+    )
+    rc = main([str(sub), "-i"])
+    assert rc == 0
+    assert seen_cwd == [sub.resolve()]
+
+
 
 
 

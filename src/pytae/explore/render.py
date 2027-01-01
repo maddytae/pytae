@@ -114,7 +114,7 @@ def render_frame(
     # Base chrome (8): Section Banner, Tab Row, Header, Dtype, Divider, Top Help Rule, Help Bar, Bottom Help Rule
     max_notice_lines = min(3, max(1, term_h - 9))
     prompt_extra = 0
-    if st.find_mode or st.jump_mode or st.save_mode:
+    if st.find_mode or st.jump_mode or st.save_mode or st.filter_expr_mode:
         prompt_extra = 1
     elif st.cmd_mode or st.cmd_pane_open:
         prompt_extra = max(4, min(int(term_h * 0.3), term_h - 11))
@@ -285,6 +285,7 @@ def render_frame(
         and not st.find_mode
         and not st.jump_mode
         and not st.save_mode
+        and not st.filter_expr_mode
         and (cur_filters or cur_sorts)
     ):
         st.notice_msg = _format_view_cli_notice(
@@ -580,6 +581,9 @@ def render_frame(
     elif st.jump_mode:
         ribbon_items.append(("Enter", "Jump (row, col)"))
         ribbon_tail = [("Esc", "Cancel")]
+    elif st.filter_expr_mode:
+        ribbon_items.append(("Enter", "Apply Filter"))
+        ribbon_tail = [("Esc", "Cancel")]
     elif st.save_mode:
         ribbon_items.append(("Enter", "Save View"))
         ribbon_tail = [("Esc", "Cancel")]
@@ -689,6 +693,7 @@ def render_frame(
         or st.find_mode
         or st.jump_mode
         or st.save_mode
+        or st.filter_expr_mode
         or bool(st.notice_msg)
     )
     out.append(f"\x1b[2K{theme.rule}{'─' * term_w}\x1b[0m\n")
@@ -747,7 +752,7 @@ def render_frame(
             st.vars_scroll = st.vars_idx - vars_body_rows + 1
     st.vars_scroll = max(0, min(st.vars_scroll, max_vars_scroll))
     var_rows_vis = var_rows_all[st.vars_scroll : st.vars_scroll + vars_body_rows]
-    if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
+    if (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode or st.filter_expr_mode):
         show_vars_hdr = vars_pane_w > 0
         vars_hdr_w = vars_pane_w
         term_hdr_w = (term_w - vars_hdr_w - 3) if show_vars_hdr else term_w
@@ -792,6 +797,7 @@ def render_frame(
             or st.find_mode
             or st.jump_mode
             or st.save_mode
+            or st.filter_expr_mode
             or bool(st.notice_msg)
         )
         drawer_style = theme.drawer_text if st.shell_overlay else theme.drawer_stats
@@ -827,7 +833,7 @@ def render_frame(
                 rendered = "\x1b[2K"
             out.append(rendered + ("" if is_last_p else "\n"))
         cursor_seq = f"\x1b[{h_row};{h_col}H\x1b[?25h"
-    elif (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode):
+    elif (st.cmd_mode or st.cmd_pane_open) and not (st.find_mode or st.jump_mode or st.save_mode or st.filter_expr_mode):
         st.cmd_cursor = max(0, min(st.cmd_cursor, len(st.cmd_buf)))
         c_lines, cur_li, cur_ci = _cursor_line_col(st.cmd_buf, st.cmd_cursor)
         show_vars_pane = vars_pane_w > 0
@@ -1030,6 +1036,16 @@ def render_frame(
         out.append(
             f"\x1b[2K{theme.prompt}{j_prefix}{j_vis}\x1b[7m \x1b[27m"
             f"{theme.ribbon_lbl}{' ' * j_pad}{j_suffix}\x1b[0m"
+        )
+    elif st.filter_expr_mode:
+        fe_prefix = f" Filter '{cur_col_name}'> "
+        fe_suffix = "  (> 100 | != null | ~regex | in a,b | Esc: cancel)"
+        fe_avail = max(8, term_w - len(fe_prefix) - len(fe_suffix) - 1)
+        fe_vis = st.filter_expr_buf[-fe_avail:] if len(st.filter_expr_buf) > fe_avail else st.filter_expr_buf
+        fe_pad = max(0, term_w - len(fe_prefix) - len(fe_vis) - 1 - len(fe_suffix))
+        out.append(
+            f"\x1b[2K{theme.prompt}{fe_prefix}{fe_vis}\x1b[7m \x1b[27m"
+            f"{theme.ribbon_lbl}{' ' * fe_pad}{fe_suffix}\x1b[0m"
         )
     elif st.save_mode:
         w_prefix = " Save view> "

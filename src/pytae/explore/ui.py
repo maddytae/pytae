@@ -441,7 +441,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         rows: list[tuple[str, str, str]] = [
             ("Modes", "Enter (2x / Ctrl+d for %)", "Unified prompt: shell & :cmd run on 1x Enter (\\ cont.); %py/%sql/%pytae run on 2x Enter or Ctrl+d"),
             ("Modes", "Ctrl+y", "Copy pure multi-line command buffer from Terminal (no prompt padding or Session bleed)"),
-            ("Files", ":browse", "Open browse/ tab (Enter expand/open, E expand +1 level, / recursive find, a all Excel sheets, 0 collapse all, Ctrl+x close)"),
+            ("Files", ":browse", "Open browse/ tab (Enter expand/open Excel & SQLite/DuckDB, E +1, / find, a all sheets/tables, 0 collapse)"),
             ("Files", ":load <dir|glob|file>", "Load matching tabular files as file-linked tabs (supports -opts)"),
             ("Files", ":save_session <path>", "Save open file-linked tables, editors & JSON-safe vars (<path>.pytae.json; tracked in recent_sessions)"),
             ("Files", ":load_session <path>", "Restore a saved .pytae.json session (also opens on Enter in browse/; tracked in recent_sessions)"),
@@ -492,7 +492,7 @@ def _build_help_df(*, scope: str = "table") -> pl.DataFrame:
         ("z", "Toggle full-width zoom on focused column"),
         ("H", "Hide focused column (0 / :refresh / u to restore)"),
         ("P", "Cycle freeze panes: Cols 1..c -> Rows 1..r -> Both -> Off"),
-        ("f / F", "Quick AND-stacked cell filter (== -> != -> off) / clear all filters"),
+        ("f / \\ / F", "Quick cell filter (f: ==/!=/off), inline expr filter (\\: > 100, != null, ~re, in a,b), clear all (F)"),
         ("s / S", "Cumulative multi-column sort (asc -> desc -> off) / clear all sorts"),
         ("i  (2x i)", "Column stats drawer; 2nd tap promotes full freq / 10-bin hist to >"),
         (", / p / m / . / t", "Per-tab format: commas, %/bps, K/M/B, 0-6dp, UPPER/lower/Proper"),
